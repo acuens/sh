@@ -1,0 +1,1181 @@
+{
+"schema": "acuens-parity/1",
+"reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10",
+"cases": {
+"shell: alias of true in conditions": {
+"out": "has\nhasnt\nbanana\n",
+"err": "",
+"status": 0
+},
+"shell: ansi-c quoting": {
+"out": "   [   a  \\t   b  \\n   ]   [   A   A 303 251 360 237 230 200   ]\n   [   '   ]   [   \\   ]   [   a 001   b   ]   [ 033   [   0   m\n   ]   [   ?   ]   [   \"   ]   [   x   ]\n",
+"err": "",
+"status": 0
+},
+"shell: append": {
+"out": "abcd\n8\n14 2 3\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic": {
+"out": "6 7 2 2 -5 -6 0 20 2 4 13 4 1 0 1 0 10 9 16 8 8 8 7 14 4 1 8 9 1 6 6\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic arrays": {
+"out": "13 5 6 9 9\n16\n6\n6\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic bash": {
+"out": "5 7 7 5 1024 4 512 255 5 35 63 3 0 6 3\n0\n1\n20 21\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic errors": {
+"out": "next 1\n1\n",
+"err": "t.sh: line 1: 1/0: division by 0 (error token is \"0\")\nt.sh: line 3: 5%0: division by 0 (error token is \"0\")\nt.sh: line 4: 1+: syntax error: operand expected (error token is \"+\")\nt.sh: line 5: 08: value too great for base (error token is \"08\")\nt.sh: line 6: 1 = 2: attempted assignment to non-variable (error token is \"= 2\")\nt.sh: line 7: 2 ** -1: exponent less than 0 (error token is \"1\")\nt.sh: line 8: 3#9: value too great for base (error token is \"3#9\")\nt.sh: line 9: a b: syntax error in expression (error token is \"b\")\nt.sh: line 10: 1 ? 2: `:' expected for conditional expression (error token is \"2\")\n",
+"status": 0
+},
+"shell: arithmetic limits": {
+"out": "9223372036854775807 -9223372036854775808 -9223372036854775808 -9223372036854775808 -9223372036854775808 1 2\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic min by minus one": {
+"out": "0\n",
+"err": "",
+"status": 0
+},
+"shell: arithmetic names": {
+"out": "3 3 4 1 7 7\n",
+"err": "",
+"status": 0
+},
+"shell: array bad index": {
+"out": "\n0\n",
+"err": "t.sh: line 1: a: bad array subscript\nt.sh: line 1: a[-9]: bad array subscript\n",
+"status": 1
+},
+"shell: array edges": {
+"out": "0 .\n1 2x 3\n3\n2x 3 2x\n1 2 3 a b c\na\n3\n0 2\n",
+"err": "",
+"status": 0
+},
+"shell: arrays": {
+"out": "one two three 3 9 one two three four one\n0 1 2 7 4\n0 1 2 7 8 9\n0 2 7 8 9\n5\n",
+"err": "",
+"status": 0
+},
+"shell: assignment before commands": {
+"out": "1\nf 3\np|q r\nx=5\ny=6\n7\n",
+"err": "",
+"status": 0
+},
+"shell: assignments": {
+"out": "12\nx\nsub old\nhome\na b\na:/:b\n[]\n",
+"err": "",
+"status": 0
+},
+"shell: background": {
+"out": "0\n7\nearly\nlate\nend\n127\n",
+"err": "",
+"status": 0
+},
+"shell: bad substitution": {
+"out": "next 1\nlast 1\n",
+"err": "t.sh: line 1: ${x!}: bad substitution\nt.sh: line 3: ${}: bad substitution\n",
+"status": 0
+},
+"shell: brace expansion": {
+"out": "a1 a2 a3 b1 b2 b3 a b c d e a c e 01 02 03 3 2 1 x xy {a} {a,b 3 1 abf acdf acef {a,b} -1 0 1 a.txt bin {x,y} {a,b} 1a 1b 2a 2b 3a 3b p q ab b\n",
+"err": "",
+"status": 0
+},
+"shell: break and continue outside": {
+"out": "0\n0\n1\n",
+"err": "t.sh: line 1: break: only meaningful in a `for', `while', or `until' loop\nt.sh: line 1: continue: only meaningful in a `for', `while', or `until' loop\nt.sh: line 1: break: 0: loop count out of range\nt.sh: line 1: break: a: numeric argument required\n",
+"status": 128
+},
+"shell: build script idioms": {
+"out": "3 obj/main.o obj/test_util.o obj/util.o\nf0a7b7d0\nknown\n3\ncleaned\n",
+"err": "build: stop here\n",
+"status": 1
+},
+"shell: case": {
+"out": "ab\nab\nstar\nnum\none\ntxt\nempty\nother\nparen\n0\n0\n",
+"err": "",
+"status": 0
+},
+"shell: case conversion": {
+"out": "Hello World HELLO WORLD hello World hello world heLLO WOrLd\n",
+"err": "",
+"status": 0
+},
+"shell: case fallthrough": {
+"out": "1\n2\n1\n2\n4\n",
+"err": "",
+"status": 0
+},
+"shell: case with quotes in patterns": {
+"out": "lit\nglob\nbr\ndash\nbr2\nnot\n",
+"err": "",
+"status": 0
+},
+"shell: cd and pwd": {
+"out": "/tree\n/tree/sub/deep\n/tree/sub\n/tree/sub/deep\nR\n/tree/sub\n1\n1\n",
+"err": "",
+"status": 0
+},
+"shell: cd errors": {
+"out": "1\n1\n1\n1\n1\n0\nT/sub\n",
+"err": "t.sh: line 1: cd: nosuch: No such file or directory\nt.sh: line 1: cd: a.txt: Not a directory\nt.sh: line 1: cd: too many arguments\nt.sh: line 1: cd: OLDPWD not set\nt.sh: line 1: cd: HOME not set\n",
+"status": 0
+},
+"shell: command and type": {
+"out": "echo is a shell builtin\nif is a shell keyword\nf is a function\nfunction\nbuiltin\nkeyword\nf\ncd\nif\n0\ncd is a shell builtin\nx\nmine\na\nb\n",
+"err": "t.sh: line 1: type: f: not found\nt.sh: line 1: type: ls-no: not found\nt.sh: line 1: type: nosuch: not found\n",
+"status": 0
+},
+"shell: command not found": {
+"out": "127\n127\n126\n126\n127\n127\n",
+"err": "t.sh: line 1: nosuchcmd: command not found\nt.sh: line 1: ./nosuch: No such file or directory\nt.sh: line 1: ./tree: Is a directory\nt.sh: line 1: ./a.txt: Permission denied\nt.sh: line 1: nosuch/x: No such file or directory\nt.sh: line 1: : command not found\n",
+"status": 0
+},
+"shell: command substitution": {
+"out": "a\n\nb\ndeep old nested\n1\n3\nno newline\n",
+"err": "",
+"status": 0
+},
+"shell: comments": {
+"out": "a#b\n# # # x#\n",
+"err": "",
+"status": 0
+},
+"shell: coproc like background output": {
+"out": "a\nb\nc\n",
+"err": "",
+"status": 0
+},
+"shell: crlf script lines": {
+"out": "   o   n   e  \\r  \\n   t   w   o  \\r  \\n\n",
+"err": "",
+"status": 0
+},
+"shell: declare": {
+"out": "7\n14\ndeclare -a a=([2]=\"x\")\ndeclare -i n=\"14\"\ndeclare -r c=\"1\"\n1\ng\n5\nf\n",
+"err": "t.sh: line 1: declare: nosuch: not found\n",
+"status": 0
+},
+"shell: deep nesting": {
+"out": "bottom\ndeep\nin\n",
+"err": "",
+"status": 0
+},
+"shell: dollar edges": {
+"out": "$ $ a$ a$ $ $% $ x \n",
+"err": "",
+"status": 0
+},
+"shell: dollar underscore and lines": {
+"out": "1\n1\n\ng 2\nt.sh 0\n1\n",
+"err": "",
+"status": 0
+},
+"shell: double brackets": {
+"out": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n",
+"err": "",
+"status": 0
+},
+"shell: early reader exit": {
+"out": "y\ny\n1\nabc\nabc\n0\n",
+"err": "",
+"status": 0
+},
+"shell: echo": {
+"out": "a\na\tb\na\\tb\nx\ny\n-x\n-\n--\n   A   A   \\   1   0   1 033  \\n\na  b c\n\\n\n",
+"err": "",
+"status": 0
+},
+"shell: empty at": {
+"out": "<x>\nab 0\n",
+"err": "",
+"status": 0
+},
+"shell: empty substitutions": {
+"out": " x \n0\n<> 0\n",
+"err": "",
+"status": 0
+},
+"shell: errexit": {
+"out": "a\nb\nc\nin\ne\ng\nok\n",
+"err": "",
+"status": 1
+},
+"shell: errexit and pipes": {
+"out": "a\nb\n",
+"err": "",
+"status": 1
+},
+"shell: errexit in functions": {
+"out": "one\ntwo\ncond\none\ntwo\nand\none\n",
+"err": "",
+"status": 1
+},
+"shell: errexit in substitution": {
+"out": "sub\nno\nafter\n",
+"err": "",
+"status": 3
+},
+"shell: eval": {
+"out": "a\nb\n5\n5\n0\n",
+"err": "",
+"status": 3
+},
+"shell: eval status": {
+"out": "1\nmade\na\nb\n2\n2\n",
+"err": "t.sh: eval: line 2: syntax error near unexpected token `)'\nt.sh: eval: line 2: `echo )'\nt.sh: eval: line 3: syntax error: unexpected end of file\n",
+"status": 0
+},
+"shell: exec replaces": {
+"out": "replaced\n0\n127\n",
+"err": "no\n",
+"status": 0
+},
+"shell: exit bad argument": {
+"out": "",
+"err": "t.sh: line 1: exit: abc: numeric argument required\n",
+"status": 2
+},
+"shell: exit codes": {
+"out": "44\n127\n126\n9\n",
+"err": "",
+"status": 0
+},
+"shell: exit in pipeline": {
+"out": "a\n3\n0\n0\n7\n",
+"err": "",
+"status": 0
+},
+"shell: export": {
+"out": "A=1\nA=1\nB=3\nC=x y\nA=9\n1\n0\n",
+"err": "",
+"status": 1
+},
+"shell: export names": {
+"out": "1\ndeclare -x A=\"5\"\ndeclare -x A=\"5\"\nD=4\n1\n",
+"err": "t.sh: line 1: export: `1x=3': not a valid identifier\nt.sh: line 1: export: `x y=1': not a valid identifier\n",
+"status": 0
+},
+"shell: failures that do not end the shell": {
+"out": "1\n1\n1\n1\n1\n1\n2\n2\n2\n0\n2\non\n",
+"err": "t.sh: line 1: nodir/w: No such file or directory\nt.sh: line 1: 9: Bad file descriptor\nt.sh: line 1: nodir/x: No such file or directory\nt.sh: line 1: nodir/x: No such file or directory\nt.sh: line 1: export: `1a=2': not a valid identifier\nt.sh: line 1: return: can only `return' from a function or sourced script\nt.sh: line 1: break: only meaningful in a `for', `while', or `until' loop\nt.sh: eval: line 2: syntax error: unexpected end of file\nt.sh: line 2: exec: nosuchprog: not found\n",
+"status": 127
+},
+"shell: for": {
+"out": "a\nb c\nd\ne\n0\n1\n2\n1\nafter 2\n",
+"err": "",
+"status": 0
+},
+"shell: for with C syntax": {
+"out": "0125 0\n4 1\n3 2\n0\n1\n",
+"err": "",
+"status": 0
+},
+"shell: function syntax": {
+"out": "a\nb\nc\nd\nout\n",
+"err": "",
+"status": 0
+},
+"shell: functions": {
+"out": "2 a\n3\nx\ny\nz\none\ninner\nredefined\nsub\n127\n",
+"err": "",
+"status": 0
+},
+"shell: getopts": {
+"out": "a none 2\nb val 4\nc none 5\n? 5\nx\nbad z\ny=v\nmissing y\n",
+"err": "",
+"status": 0
+},
+"shell: getopts errors": {
+"out": "?\n?\n",
+"err": "t.sh: illegal option -- c\nt.sh: option requires an argument -- b\n",
+"status": 0
+},
+"shell: glob classes": {
+"out": "tree/main.c tree/test_util.c tree/util.c a.txt n.txt u.txt a.txt n.txt u.txt\na[b x*y x*y [-]f\né.x 中.x é.x 中.x\n",
+"err": "",
+"status": 0
+},
+"shell: globs": {
+"out": "a.txt n.txt u.txt\ntree/main.c tree/test_util.c tree/util.c tree/sub/deep tree/sub/z z.txt tree/void/keep\nnosuch*\na.txt n.txt\ntree/util.c tree/util.h\ntree/test_util.c tree/util.c\ntree/.hidden\ntree/\n*.txt *.txt\ntree/sub/z z.txt\n./a.txt\ntree//main.c\n",
+"err": "",
+"status": 0
+},
+"shell: globstar and dotglob": {
+"out": "tree/main.c tree/sub/deep/x.c tree/test_util.c tree/util.c\ntree/ tree/main.c tree/none tree/sub tree/sub/deep tree/sub/deep/x.c tree/sub/deep/y.txt tree/sub/z z.txt tree/test_util.c tree/util.c tree/util.h tree/void tree/void/keep\ntree/.hidden tree/main.c tree/none tree/sub tree/test_util.c tree/util.c tree/util.h tree/void\nTREE/M*.C\n",
+"err": "",
+"status": 0
+},
+"shell: hash": {
+"out": "0\nbuiltin\n",
+"err": "",
+"status": 0
+},
+"shell: here document in functions and loops": {
+"out": "in f 1\nin f 2\nloop a\nloop b\ncond\nok\n[l1]\n[l2]\nin sub\n",
+"err": "",
+"status": 0
+},
+"shell: here document without end": {
+"out": "abc\n",
+"err": "t.sh: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')\n",
+"status": 0
+},
+"shell: here documents": {
+"out": "val valx cmd old 3 $v \\ \\a \"q\" 'q'\njoined line\n$v $(echo no) \\$v \\\ntabs\tkept\ngone\nfirst\nsecond\nPIPED\nquoted end\n",
+"err": "",
+"status": 0
+},
+"shell: here string": {
+"out": "a  b\na  b x\n1|2 3\n1\nABC\n",
+"err": "",
+"status": 0
+},
+"shell: if": {
+"out": "a\nc\nd\n0\nf\ng\n",
+"err": "",
+"status": 0
+},
+"shell: ifs edges": {
+"out": "5\n<a><b><c><><d>\n2 a b\na b\n",
+"err": "",
+"status": 0
+},
+"shell: indirect": {
+"out": "c\n0 1 2\npre_1 pre_2\n2\n",
+"err": "",
+"status": 0
+},
+"shell: jobs": {
+"out": "1\n0\n",
+"err": "",
+"status": 0
+},
+"shell: kill own children": {
+"out": "143\n137\n",
+"err": "",
+"status": 0
+},
+"shell: large data": {
+"out": "108893\n20000\n108894\n20000\n",
+"err": "",
+"status": 0
+},
+"shell: line continuation": {
+"out": "ab cd e\\\nf\ndone\nnext\n",
+"err": "",
+"status": 0
+},
+"shell: lines without a newline at the end": {
+"out": "a\nb\n",
+"err": "",
+"status": 0
+},
+"shell: list parameters without values": {
+"out": "<0><y><w><x><><><r>\n<1><x><><><w><x><><q><>\n<2><x><z><a><b c><a><b c><xz><z><q><a b c>\n",
+"err": "",
+"status": 0
+},
+"shell: lists": {
+"out": "a\nb\nd\ne\nf\ng\n0\nh\ni\n",
+"err": "",
+"status": 0
+},
+"shell: local": {
+"out": "2 3\nunset unset\nun\nun2\no\n5\n2\nnone\n",
+"err": "",
+"status": 0
+},
+"shell: local outside": {
+"out": "1\n",
+"err": "t.sh: line 1: local: can only be used in a function\nt.sh: line 1: z: readonly variable\n",
+"status": 1
+},
+"shell: long pipeline of builtins": {
+"out": "91\n",
+"err": "",
+"status": 0
+},
+"shell: many positional": {
+"out": "10 ten eleven 11\n",
+"err": "",
+"status": 0
+},
+"shell: nested data": {
+"out": "141 ann bob cy ann 4\n",
+"err": "",
+"status": 0
+},
+"shell: nested quotes": {
+"out": "ab c 'd' q r 's' s  t xy\n",
+"err": "",
+"status": 0
+},
+"shell: nounset": {
+"out": "ok one two three 2\n1\n\n0\n1\n1\n",
+"err": "t.sh: line 1: x: unbound variable\nt.sh: line 1: nosuch: unbound variable\nt.sh: line 1: nosuch: unbound variable\nt.sh: line 1: x: unbound variable\n",
+"status": 1
+},
+"shell: option parsing loop": {
+"out": "1 x out 2 file1 file2\n",
+"err": "",
+"status": 0
+},
+"shell: parameter error text": {
+"out": "1\n1\n",
+"err": "t.sh: line 1: u: parameter not set\nt.sh: line 1: u: message here\nt.sh: line 1: e: parameter null or not set\n",
+"status": 1
+},
+"shell: parameters default": {
+"out": "ab. bc. ww 1 2 3\n",
+"err": "",
+"status": 0
+},
+"shell: parameters error": {
+"out": "1\n1\n",
+"err": "",
+"status": 0
+},
+"shell: pattern matching at both ends": {
+"out": "||||<>|x|y|z|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||\na||a||<a>|x|y|z|||||<a>|x|y|z|||||<a>|x|y|z|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|||||<a>|x|y|z|||||<a>|x|y|z|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|a|\nab||ab||<ab>|x|y|z|b|b|a|a|<a>b|xx|yb|az|b||||<ab>|x|y|z|||||<ab>|x|y|z|||a||<ab>|x|y|z|b|b|a|a|<a>b|xx|yb|az|b||a||<ab>|x|y|z|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|ab|||||<ab>|x|y|z|ab|ab|ab|ab|ab|ab|ab|ab|||a||<ab>|x|y|z|||||<ab>|x|y|z|\naabb||aabb||<aabb>|x|y|z|abb|abb|aab|aab|<a>abb|xxxx|yabb|aabz|abb||a||<aabb>|x|y|z|b||a||<aabb>|x|y|z|b||aab||<aabb>|x|y|z|abb|abb|aab|aab|<a>abb|xxxx|yabb|aabz|abb||aab||<aabb>|x|y|z|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|bb||aa||<aabb>|x|y|z|aabb|aabb|aabb|aabb|aabb|aabb|aabb|aabb|b||aab||<aabb>|x|y|z|bb||a||<aabb>|x|y|z|\na*b*c||a*b*c||<a*b*c>|x|y|z|*b*c|*b*c|a*b*|a*b*|<a>*b*c|xxxxx|y*b*c|a*b*z|*b*c||||<a*b*c>|x|y|z|*c|*c|a*b*c|a*b*c|<a*b>*c|x*c|y*c|a*b*c|b*c||a*b*||<a*b*c>|x|y|z|*b*c|*b*c|a*b*c|a*b*c|<a>*b*c|x*x*c|y*b*c|a*b*c|*b*c||a*||<a*b*c>|x|y|z|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|b*c||a*b||<a*b*c>|x|y|z|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|a*b*c|*c|*c|a*b*c|a*b*c|<a*b>*c|x*c|y*c|a*b*c|b*c||||<a*b*c>|x|y|z|\n/usr/lib/x.tar.gz||/usr/lib/x.tar.gz||</usr/lib/x.tar.gz>|x|y|z|usr/lib/x.tar.gz|usr/lib/x.tar.gz|/usr/lib/x.tar.g|/usr/lib/x.tar.g|</>usr/lib/x.tar.gz|xxxxxxxxxxxxxxxxx|yusr/lib/x.tar.gz|/usr/lib/x.tar.gz|r.gz||/usr/lib/x.t||</usr/lib/x.tar.gz>|x|y|z|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|usr/lib/x.tar.gz||/usr/lib/x.tar.g||</usr/lib/x.tar.gz>|x|y|z|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/li<b>/x.tar.gz|/usr/lix/x.txr.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/x.tar.gz||/usr/lib/x.t||</usr/lib/x.tar.gz>|x|y|z|usr/lib/x.tar.gz|x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|</usr/lib/>x.tar.gz|xx.tar.gz|yx.tar.gz|/usr/lib/x.tar.gz|tar.gz||/usr/lib/x.tar||</usr/lib/x.tar.gz>|x|y|z|sr/lib/x.tar.gz||/usr/lib/x.tar.||</usr/lib/x.tar.gz>|x|y|z|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/x.tar.gz|/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|</usr/lib>/x.tar.gz|x/x.tar.gz|y/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.tar.gz|/usr/lib/x.t|/usr/lib/x.t|/usr/lib/x.t<ar.gz>|/usr/lib/x.tx|/usr/lib/x.tar.gz|/usr/lib/x.tz|\nhéllo||héllo||<héllo>|x|y|z|éllo|éllo|héll|héll|<h>éllo|xxxxx|yéllo|héllz|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|éllo||héll||<héllo>|x|y|z|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|llo||hél||<héllo>|x|y|z|héllo|héllo|h|h|h<éllo>|hx|héllo|hz|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|héllo|\n",
+"err": "",
+"status": 0
+},
+"shell: pipe both": {
+"out": "1\ne\no\ne\no\n4\ne\no\n",
+"err": "",
+"status": 0
+},
+"shell: pipelines": {
+"out": "b a\n[]\n5\n4\n1\n0\n0\n1\n",
+"err": "",
+"status": 0
+},
+"shell: pipestatus": {
+"out": "0 1 3\n1 0\n1\n3\n",
+"err": "",
+"status": 0
+},
+"shell: positional": {
+"out": "2 one two three t.sh\n1 two three\n<a>\n<b c>\n<d>\n[a]\n[b]\n[c]\n[d]\n(a)\n(b c)\n(d)\nd\n0\n",
+"err": "",
+"status": 0
+},
+"shell: positional in arithmetic": {
+"out": "20 9 2\n12\n",
+"err": "",
+"status": 0
+},
+"shell: prefix and suffix": {
+"out": "x.tar.gz usr/local/lib/x.tar.gz /usr/local/lib . /usr/local/lib/x.tar /usr/local/lib/x /local/lib/x.tar.gz /usr/local/lib/x.tar /usr/local/lib/x.tar.gz\n",
+"err": "",
+"status": 0
+},
+"shell: prefix with quotes": {
+"out": "a*b b*c c\n*b*c b*c\n",
+"err": "",
+"status": 0
+},
+"shell: printf": {
+"out": "plain\nstr 42 -7 10 ff FF 3 x %\n[   ab][ab   ][00042][ab][+5][ 5]\na\nb\nc\n1-2\n3-\n0\n\nA\t|\\|\na\tb\n3.142 1.234568e+04 0.0001\n",
+"err": "",
+"status": 0
+},
+"shell: printf bash": {
+"out": "a\\ b\nit\\'s\n''\n\\$x\na\\,b\né\n$'a\\nb'\n007\n    1|2    |\nAé\n97 98\n  a\tb|x\\ y  |\n",
+"err": "",
+"status": 0
+},
+"shell: printf errors": {
+"out": "0\n1\n1\n2\n12\n9223372036854775807\n0\n1\n",
+"err": "t.sh: line 1: printf: abc: invalid number\nt.sh: line 1: printf: `\\': invalid format character\nt.sh: line 1: printf: 12x: invalid number\nt.sh: line 1: printf: warning: 99999999999999999999: Numerical result out of range\nt.sh: line 1: printf: `%': missing format character\n",
+"status": 0
+},
+"shell: process substitution": {
+"out": "a\nb\n2c2\n< 2\n---\n> 3\n1\n",
+"err": "",
+"status": 0
+},
+"shell: quoting": {
+"out": "<x>\n<y>\n<x  y>\n<its>\n<p\"q>\n<a b>\n<$a>\n<$a>\n<a\\b>\n<\\n>\n<>\n",
+"err": "",
+"status": 0
+},
+"shell: random and seconds": {
+"out": "ok\nsame\nsec\nepoch\n",
+"err": "",
+"status": 0
+},
+"shell: read": {
+"out": "one|two three\na\\tb\natb\n1|2|3,4\nx||y\n[ keep ]\n1\n0 one\n1 a b\n",
+"err": "",
+"status": 0
+},
+"shell: read from script stdin": {
+"out": "1 one\ntwo\nthree\n1 \n",
+"err": "",
+"status": 0
+},
+"shell: read leaves the rest": {
+"out": "got l1\ngot l2\nl3\nend\n",
+"err": "",
+"status": 0
+},
+"shell: read options": {
+"out": "x y\nabc\n3 2\n<a>\n<b>\nz\nab\nthree\n1\n",
+"err": "t.sh: line 2: read: `1x': not a valid identifier\n",
+"status": 0
+},
+"shell: read write": {
+"out": "hello\nhello\nmore\n1\nz\n",
+"err": "t.sh: line 1: f: cannot overwrite existing file\n",
+"status": 0
+},
+"shell: readonly": {
+"out": "next 1\n1\n1\n1\ndeclare -rx r=\"1\"\n",
+"err": "t.sh: line 1: r: readonly variable\nt.sh: line 2: unset: r: cannot unset: readonly variable\nt.sh: line 2: r: readonly variable\n",
+"status": 0
+},
+"shell: recursion": {
+"out": "3628800\n34\n",
+"err": "",
+"status": 0
+},
+"shell: redirection errors": {
+"out": "1\n1\n1\n1 1\n1\n1\n1\n1\n",
+"err": "t.sh: line 1: nosuch: No such file or directory\nt.sh: line 1: nosuch/x: No such file or directory\nt.sh: line 1: tree: Is a directory\nt.sh: line 1: nosuch: No such file or directory\nt.sh: line 1: nosuch: No such file or directory\nt.sh: line 1: nosuch/y: No such file or directory\nt.sh: line 1: nosuch: No such file or directory\nt.sh: line 1: $nosuchv: ambiguous redirect\n",
+"status": 0
+},
+"shell: redirection of compounds": {
+"out": "1\n2\n<1>\n<2>\ni\ns\nfn\nc\n",
+"err": "",
+"status": 0
+},
+"shell: redirection order": {
+"out": "b\na\nto3\n1\napple\nbanana\n1\n",
+"err": "t.sh: line 1: 3: Bad file descriptor\nt.sh: line 1: 4: Bad file descriptor\n",
+"status": 0
+},
+"shell: redirections": {
+"out": "a\nb\nc\nc\no\ne\ne\n2\nd\n0\nto1\nto3\n",
+"err": "x\n",
+"status": 0
+},
+"shell: regex match": {
+"out": "abc123 abc 123 3\noo\n1 0\nsp\nlit\nnolit\n2\n01\n<>\n",
+"err": "",
+"status": 0
+},
+"shell: replacement": {
+"out": "hell0 world hell0 w0rld Jello world hello worlD hll wrld hello_world hello world heLrld hello worldworld\n",
+"err": "",
+"status": 0
+},
+"shell: reserved words as arguments": {
+"out": "if then else fi for do done case esac while until in { } !\nin\n1\n",
+"err": "",
+"status": 0
+},
+"shell: return outside": {
+"out": "2\n",
+"err": "t.sh: line 1: return: can only `return' from a function or sourced script\n",
+"status": 0
+},
+"shell: script edits a config": {
+"out": "key=1\n42\n0\n",
+"err": "",
+"status": 0
+},
+"shell: select glob in case and quoting in brackets": {
+"out": "set\nlit\nhy\nrb\nbs\nbs2\nesc\n",
+"err": "",
+"status": 0
+},
+"shell: semicolons and newlines": {
+"out": "a\nb\nc\nd\ne\nf\ng\nh\ni\n",
+"err": "",
+"status": 0
+},
+"shell: set minus n": {
+"out": "before\n",
+"err": "",
+"status": 0
+},
+"shell: set options": {
+"out": "errexit        \toff\nnounset        \toff\npipefail       \toff\nehB\nset +o errexit\nset -o nounset\n-x\n-b\n0\n",
+"err": "",
+"status": 0
+},
+"shell: shift errors": {
+"out": "1\n1\n1\n0 0\n",
+"err": "t.sh: line 1: shift: a: numeric argument required\nt.sh: line 1: shift: -1: shift count out of range\n",
+"status": 0
+},
+"shell: shopt": {
+"out": "nullglob       \toff\n1\nnullglob       \ton\n0\nend\n*.zz\n1\n1\n",
+"err": "t.sh: line 1: shopt: nosuch: invalid shell option name\n",
+"status": 0
+},
+"shell: source": {
+"out": "src one 2\n4 set\nsrc x 2\none\nsrc one 2\n1\n2\n",
+"err": "t.sh: line 1: ./nosuch: No such file or directory\n",
+"status": 0
+},
+"shell: source in function": {
+"out": "1 arg\n1\n1\n",
+"err": "",
+"status": 0
+},
+"shell: special variables": {
+"out": "0\n1\nhB\npid\nbg\n",
+"err": "",
+"status": 0
+},
+"shell: splitting and globbing of results": {
+"out": "main.c test_util.c util.c *.c\n*.c\n*.c\n",
+"err": "",
+"status": 0
+},
+"shell: star and at": {
+"out": "a b c \na,b c,\na b c\nab c\n<a><b c><><xa><b c><y><a><b c><a><b c><>\n",
+"err": "",
+"status": 0
+},
+"shell: subshells": {
+"out": "2\n4 1\nutil.c\ntree/util.c\n3\n*.zz\n0\n",
+"err": "",
+"status": 0
+},
+"shell: substitution of file": {
+"out": "5\none two three\n",
+"err": "",
+"status": 0
+},
+"shell: substitution with case and comments": {
+"out": "yes\na c\nsub\n",
+"err": "",
+"status": 0
+},
+"shell: substring error": {
+"out": "",
+"err": "t.sh: line 1: -9: substring expression < 0\n",
+"status": 1
+},
+"shell: substrings": {
+"out": "bc ef cdef abcde . cd de\nb c d . a b . d . c . t.sh\n",
+"err": "",
+"status": 0
+},
+"shell: syntax error ampersand": {
+"out": "",
+"err": "t.sh: line 2: syntax error: unexpected end of file\n",
+"status": 2
+},
+"shell: syntax error do": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `done'\nt.sh: line 1: `while true; done'\n",
+"status": 2
+},
+"shell: syntax error dollar paren": {
+"out": "",
+"err": "t.sh: line 3: unexpected EOF while looking for matching `)'\n",
+"status": 2
+},
+"shell: syntax error fi": {
+"out": "first\n",
+"err": "t.sh: line 2: syntax error near unexpected token `fi'\nt.sh: line 2: `fi'\n",
+"status": 2
+},
+"shell: syntax error for": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `echo'\nt.sh: line 1: `for x in a; echo'\n",
+"status": 2
+},
+"shell: syntax error function": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `echo'\nt.sh: line 1: `a() echo x'\n",
+"status": 2
+},
+"shell: syntax error if": {
+"out": "",
+"err": "t.sh: line 3: syntax error: unexpected end of file\n",
+"status": 2
+},
+"shell: syntax error paren": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `)'\nt.sh: line 1: `echo a )'\n",
+"status": 2
+},
+"shell: syntax error pipe": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `|'\nt.sh: line 1: `| cat'\n",
+"status": 2
+},
+"shell: syntax error quote": {
+"out": "ok\n",
+"err": "t.sh: line 2: unexpected EOF while looking for matching `\"'\n",
+"status": 2
+},
+"shell: syntax error semicolons": {
+"out": "",
+"err": "t.sh: line 1: syntax error near unexpected token `;;'\nt.sh: line 1: `echo a;; echo b'\n",
+"status": 2
+},
+"shell: test": {
+"out": "0\n1\n1\n0\n0\n0\n1\n0\n0\n1\n0\n0\n1\n1\n0\n1\n0\n0\n0\n1\n0\n0\n0\n1\n0\n",
+"err": "",
+"status": 0
+},
+"shell: test errors": {
+"out": "2\n2\n2\n2\n2\n2\n2\n2\n",
+"err": "t.sh: line 1: test: a: integer expression expected\nt.sh: line 1: [: missing `]'\nt.sh: line 1: [: a: unary operator expected\nt.sh: line 1: [: b: binary operator expected\nt.sh: line 1: [: -foo: binary operator expected\nt.sh: line 1: [: -Q: unary operator expected\nt.sh: line 1: [: too many arguments\nt.sh: line 1: [: : integer expression expected\n",
+"status": 0
+},
+"shell: test files": {
+"out": "nt\not\nef\nL\nh\nx\nv\nlt\nw\ndangling\n",
+"err": "",
+"status": 0
+},
+"shell: tilde": {
+"out": "/h /h/x a~ ~ <WORK> x=/h\nw\n",
+"err": "",
+"status": 0
+},
+"shell: time words": {
+"out": "4\n2\n1\n0\n",
+"err": "\nreal\t0m0.000s\nuser\t0m0.000s\nsys\t0m0.000s\n\nreal\t0m0.000s\nuser\t0m0.000s\nsys\t0m0.000s\n",
+"status": 0
+},
+"shell: trap err": {
+"out": "err 1\nerr 3\nerr 1\nerr 1\nend\n",
+"err": "",
+"status": 0
+},
+"shell: trap exit": {
+"out": "in\nsub\ninherits\nf\nbye 5\n",
+"err": "",
+"status": 5
+},
+"shell: trap replaced": {
+"out": "three\n",
+"err": "",
+"status": 9
+},
+"shell: trap signals": {
+"out": "got TERM\nafter\nignored\nhup one\ntrap -- 'echo hup $1' SIGHUP\ntrap -- '' SIGINT\ntrap -- 'echo hup $1' SIGHUP\ntrap -- 'echo hup $1' SIGHUP\ntrap -- 'echo x' SIGINT\n1\n",
+"err": "t.sh: line 1: trap: NOSUCH: invalid signal specification\n",
+"status": 0
+},
+"shell: umask and permissions": {
+"out": "0022\n0027\nu=rwx,g=rx,o=\n640\n750\n0077\n1\n666\n600\n",
+"err": "t.sh: line 1: umask: 999: octal number out of range\n",
+"status": 0
+},
+"shell: unicode": {
+"out": "3 文 文é 中文 中xé\nthree\nα;β;\né  |中|\n中文É\nàé\n",
+"err": "",
+"status": 0
+},
+"shell: unset": {
+"out": "gone\n0\ngone\n",
+"err": "",
+"status": 0
+},
+"shell: unset in subshell and pipes": {
+"out": "un\n1\nun\n1\n",
+"err": "",
+"status": 0
+},
+"shell: variables in here string and quotes": {
+"out": "4\n1 21 2\n2 1\n",
+"err": "",
+"status": 0
+},
+"shell: wait and kill messages": {
+"out": "127\n1\n0\n127\n1\n2\n",
+"err": "t.sh: line 1: wait: pid 999999 is not a child of this shell\nt.sh: line 1: kill: (999999) - No such process\nt.sh: line 1: wait: %3: no such job\nt.sh: line 1: kill: %3: no such job\nt.sh: line 1: kill: FOO: invalid signal specification\n",
+"status": 0
+},
+"shell: while and until": {
+"out": "1\n3\n0\n0\n11\n21\n",
+"err": "",
+"status": 0
+},
+"shell: word splitting": {
+"out": "a b c  a  b   c \n3\n4\n<a><b><><c>\n<a><b><c><><d>\n",
+"err": "",
+"status": 0
+},
+"shell: xtrace": {
+"out": "a b 1 q\nend\n",
+"err": "+ x=1\n+ echo 'a b' 1 q\n+ for i in a\n+ :\n+ case $x in\n+ :\n+ z=3\n+ true '' 'it'\\''s'\n++ echo sub\n+ echo sub\n+ x+=2\n+ '[' 12 = 12 ']'\n+ :\n+ false\n+ f\n+ local q=1\n+ :\n+ set +x\n",
+"status": 0
+},
+"tools: basename and dirname": {
+"out": "c.txt\nc\nb\n/\n\nx\ny\n1\n2\nc.txt\n/a/b\n.\na\n/\n/\n.\na\nx\n.\n1\n1\n",
+"err": "basename: missing operand\nTry 'basename --help' for more information.\ndirname: missing operand\nTry 'dirname --help' for more information.\n",
+"status": 0
+},
+"tools: cat": {
+"out": "apple\nbanana\ncherry\napple pie\nBanana split\none\ntwo\nthree     1\tapple\n     2\tbanana\n     3\tcherry\n     4\tapple pie\n     5\tBanana split\n     6\tone\n     7\ttwo\n     8\tthree\nhéllo wörld\n中文 测试\nÉtoile\nplain\napple\nbanana\ncherry\napple pie\nBanana split\none\ntwo\nthree\n     1\t[one]\n     2\tkey = 1\n     3\t# note\n     4\t[two]\n     5\tkey=2\n     6\tother = x y\na^Ib^Ic$\nd^Ie^If$\n^Ix^I$\nnotab$\none$\ntwo$\nthree\na^Ib^Ic\nd^Ie^If\n^Ix^I\nnotab\nx^M\ny^M\nz^M\na\n\nb\napple\nbanana\ncherry\napple pie\nBanana split\n1\n1\n",
+"err": "cat: nosuch: No such file or directory\ncat: tree: Is a directory\n",
+"status": 0
+},
+"tools: chmod and stat": {
+"out": "600\n711 -rwx--x--x\n4700 -rws------\n444\n664\n700 tree\n600 tree/main.c\n700 tree/sub/deep\n711 tree\n600 tree/main.c\n1\n1\n1\n1\n1\n664\ndrwx--x--t\n",
+"err": "chmod: invalid mode: '999'\nTry 'chmod --help' for more information.\nchmod: invalid mode: 'u=z'\nTry 'chmod --help' for more information.\nchmod: cannot access 'nosuch': No such file or directory\nchmod: missing operand\nTry 'chmod --help' for more information.\nchmod: missing operand after '644'\nTry 'chmod --help' for more information.\n",
+"status": 0
+},
+"tools: cp": {
+"out": "tree/a.txt\na.txt\nkeep\nn.txt\n1\nx:\na.txt\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n\nx/none:\n\nx/sub:\ndeep\nz z.txt\n\nx/sub/deep:\nx.c\ny.txt\n\nx/void:\na.txt\nkeep\nn.txt\na.txt\nmain.c\nnone\nsub\ntest_util.c\ntree\nutil.c\nutil.h\nvoid\n1\n1\n1\n1\n1\n'a.txt' -> 'c'\n5\na.txt\n1\n1\na.txt\ninside\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n",
+"err": "cp: -r not specified; omitting directory 'tree'\ncp: cannot stat 'nosuch': No such file or directory\ncp: 'a.txt' and 'a.txt' are the same file\ncp: target 'b': Not a directory\ncp: missing file operand\nTry 'cp --help' for more information.\ncp: missing destination file operand after 'a.txt'\nTry 'cp --help' for more information.\ncp: cannot copy a directory, 'tree', into itself, 'tree/inside'\ncp: cannot create regular file 'nosuch/x': No such file or directory\n",
+"status": 0
+},
+"tools: cp attributes": {
+"out": "640 1700000000\n640\nregular file\nsymbolic link\nsymbolic link\n1700000000\nregular file\n0\na.txt\nregular file\n",
+"err": "",
+"status": 0
+},
+"tools: cut": {
+"out": "name\nann\nbob\ncy\nann\nid,qty\n1,30\n2,4\n3,100\n4,7\nname,qty\nann,30\nbob,4\ncy,100\nann,7\nid,name\n1,ann\n2,bob\n3,cy\n4,ann\nid,qty\n1,30\n2,4\n3,100\n4,7\nb\ne\nx\nnotab\nb\ne\nx\napp\nban\nche\napp\nBan\npl\naa\nhr\npl\naa\nple\nnana\nerry\nple pie\nnana split\nap\nba\nch\nap\nBa\nid:name\n1:ann\n2:bob\n3:cy\n4:ann\napple\nbanana\ncherry\npie\nsplit\nid,qty\n1,30\n2,4\n3,100\n4,7\no\nt\nt\n\n\n\n\n\n1\n1\n1\n1\n1\n",
+"err": "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\ncut: invalid field value 'a'\nTry 'cut --help' for more information.\ncut: the delimiter must be a single character\nTry 'cut --help' for more information.\n",
+"status": 0
+},
+"tools: date": {
+"out": "Thu Jan  1 00:00:00 UTC 1970\n2023-11-14T22:13:20Z\n060 Thu Thursday Feb February 29 29 2024-02-29 00 12 00 AM 00 1709164800 00:00:00 4 4 24 2024 %\nWed Jan 31 10:20:30 2024\n1\n1\n 8| 8|08\n1704047400\n01 2025 52 53\n1577836800\n1577829600\n1700000000\n1\n2\n1.500000000\n1970-01-01T00:00:00+00:00\nThu, 01 Jan 1970 00:00:00 +0000\n[00001] [1] [ 1] [0000000000]\n",
+"err": "date: invalid date '2024-02-30'\ndate: invalid date '2024-13-01'\ndate: invalid date 'nonsense'\n",
+"status": 0
+},
+"tools: date now": {
+"out": "ok\nok\n11\n12:34:00\n",
+"err": "",
+"status": 0
+},
+"tools: dates at the edge": {
+"out": "2000-02-28 19:32:03 250000000\n-8520336000\n7258118400\n97445\n",
+"err": "",
+"status": 0
+},
+"tools: diff": {
+"out": "5a6\n> extra\n1\n2d1\n< banana\n5a5\n> extra\nFiles a.txt and b.txt differ\n1\n0\nFiles a.txt and a.txt are identical\n2\n3c3\n< three\n\\ No newline at end of file\n---\n> three\nBinary files bin and zero differ\n1\n0\n0a1,5\n> apple\n",
+"err": "diff: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: diff directories": {
+"out": "diff -r tree/main.c t2/main.c\n1a2\n> changed\nOnly in t2: new\nOnly in tree: util.h\n1\nFiles tree/main.c and t2/main.c differ\nOnly in t2: new\nOnly in tree: util.h\ndiff tree/main.c t2/main.c\n1a2\n> changed\nOnly in t2: new\nCommon subdirectories: tree/none and t2/none\nCommon subdirectories: tree/sub and t2/sub\nOnly in tree: util.h\nCommon subdirectories: tree/void and t2/void\n1\n0\ndiff -rN tree/main.c t2/main.c\n1a2\n> changed\ndiff -rN tree/new t2/new\n0a1\n> n\ndiff -rN tree/util.h t2/util.h\n1d0\n< int util(int a);\ndiff -ruN --label x --label y x y\n--- x\n+++ y\n@@ -1 +1,2 @@\n int main(void) { return 0; }\n+changed\ndiff -ruN --label x --label y x y\n--- x\n+++ y\n@@ -0,0 +1 @@\n+n\ndiff -ruN --label x --label y x y\n--- x\n+++ y\n@@ -1 +0,0 @@\n-int util(int a);\nOnly in t2: new\nOnly in tree: util.h\n2\n0\n",
+"err": "diff: tree/a.txt: No such file or directory\n",
+"status": 0
+},
+"tools: diff unified": {
+"out": "--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -1,6 +1,6 @@\n 1\n 2\n-3\n+3x\n 4\n 5\n 6\n@@ -12,7 +12,6 @@\n 12\n 13\n 14\n-15\n 16\n 17\n 18\n@@ -26,5 +25,6 @@\n 26\n 27\n 28\n+new\n 29\n 30\n1\n--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -2,3 +2,3 @@\n 2\n-3\n+3x\n 4\n@@ -14,3 +14,2 @@\n 14\n-15\n 16\n@@ -28,2 +27,3 @@\n 28\n+new\n 29\n--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -3 +3 @@\n-3\n+3x\n@@ -15 +14,0 @@\n-15\n@@ -28,0 +28 @@\n+new\n--- a\n+++ b\n@@ -1,6 +1,6 @@\n 1\n@@ -1,3 +1 @@\n one\n-two\n-three\n\\ No newline at end of file\n@@ -0,0 +1 @@\n+one\n@@ -1,7 +1,7 @@\n-1\n 2\n 3\n 4\n 5\n 6\n 7\n+8\n@@ -1,2 +1 @@\n-1\n 2\n@@ -7 +6,2 @@\n 7\n+8\n",
+"err": "",
+"status": 0
+},
+"tools: du": {
+"out": "43\ta.txt\n0\ttree/none\n0\ttree/void\n17\ttree/sub/deep\n23\ttree/sub\n131\ttree\n131\ttree\n0\tempty\n0\ttree/void/keep\n0\ttree/void\n1\n0\ttree/none\n0\ttree/void\n23\ttree/sub\n131\ttree\n43\ta.txt\n32\tn.txt\n75\ttotal\n0\tempty\n768\tbin\n",
+"err": "du: cannot access 'nosuch': No such file or directory\n",
+"status": 0
+},
+"tools: egrep names and options": {
+"out": "1:apple\n2:banana\n4:apple pie\n5:Banana split\n1:apple\n2:banana\n4:apple pie\n5:Banana split\n1:apple\n4:apple pie\n2\n2\n2\n2\n2\n2\n2\n2\n2\n",
+"err": "grep: Unmatched ( or \\(\ngrep: Unmatched ( or \\(\ngrep: Unmatched [, [^, [:, [., or [=\ngrep: Invalid content of \\{\\}\ngrep: Invalid back reference\ngrep: Invalid character class name\ngrep: Invalid range end\n",
+"status": 0
+},
+"tools: env": {
+"out": "A=1\nB=2\n5\nnone\n127\nunset\n0\n1\n",
+"err": "env: 'nosuchcmd': No such file or directory\n",
+"status": 0
+},
+"tools: expr": {
+"out": "3\n-2\n12\n3\n1\n1\n0\n1\n1\n1\nb\n0\n1\n3\n5\nell\n9\n1\n0\n1\n0\nx\n2\n2\n2\n2\n",
+"err": "expr: division by zero\nexpr: non-integer argument\nexpr: missing operand\nTry 'expr --help' for more information.\nexpr: syntax error: missing argument after '+'\n",
+"status": 0
+},
+"tools: find": {
+"out": "tree\ntree/none\ntree/void\ntree/void/keep\ntree/sub\ntree/sub/z z.txt\ntree/sub/deep\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\ntree/main.c\ntree/void/keep\ntree/sub/z z.txt\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree\ntree/none\ntree/void\ntree/sub\ntree/sub/deep\ntree\ntree/none\ntree/void\ntree/sub\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/void/keep\ntree/sub/z z.txt\ntree/sub/deep\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/main.c\ntree/sub\ntree/sub/z z.txt\ntree/sub/deep\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/void/keep\ntree/sub/z z.txt\ntree/sub/deep/y.txt\ntree/.hidden\ntree/util.h\ntree/void/keep\ntree/sub/z z.txt\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\n./a.txt\ntree/void/keep\ntree/sub/deep/y.txt\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/void/keep\ntree/sub/z z.txt\ntree/sub/deep/x.c\ntree/.hidden\ntree/sub/z z.txt\ntree/sub/deep/y.txt\ntree/sub/deep/x.c\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\n14\nsub\nsub/z z.txt\nsub/deep\nsub/deep/y.txt\nsub/deep/x.c\nvoid\nvoid/keep\n",
+"err": "",
+"status": 0
+},
+"tools: find actions": {
+"out": "tree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\ntree/main.c\nx tree/sub/deep/x.c\nx tree/test_util.c\nx tree/util.c\nx tree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\ntree/main.c\nx\ntree/sub/deep/x.c\ntree/void/keep\ntree/.hidden\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/main.c\ntree/sub\ntree/test_util.c\ntree/util.h\ntree/util.c\ntree/none\ntree/void/keep\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nvoid\ntree/void/keep\ntree/sub\ntree\ntree/none\ntree/void\ntree/sub\ntree/sub/deep\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\ntree/main.c\n./deep\n",
+"err": "",
+"status": 0
+},
+"tools: find errors": {
+"out": "1\n1\n1\n1\n1\n1\n1\na.txt\ntree/void\ntree/void/keep\n1\n1\n1\n1\n",
+"err": "find: 'nosuch': No such file or directory\nfind: missing argument to `-name'\nfind: unknown predicate `-foo'\nfind: Unknown argument to -type: z\nfind: invalid expression; I was expecting to find a ')' somewhere but did not see one.\nfind: you have too many ')'\nfind: Expected a positive decimal integer argument to -maxdepth, but got 'x'\nfind: 'nosuch': No such file or directory\nfind: missing argument to `-exec'\nfind: paths must precede expression: `y'\nfind: invalid -size type `x'\n",
+"status": 0
+},
+"tools: find times and permissions": {
+"out": "tree/util.c\ntree/main.c\ntree/util.c\ntree/main.c\ntree/util.c\ntree/util.c\ntree/sub/deep/x.c\ntree/util.c\ntree/main.c\ntree/l\ntree/l\ntree/main.c\n./tree/sub/z z.txt\n./tree/sub/deep/y.txt\n",
+"err": "",
+"status": 0
+},
+"tools: grep basics": {
+"out": "banana\nBanana split\napple\ncherry\napple pie\n2\nbanana\nBanana split\n1:apple\n2:banana\n4:apple pie\n5:Banana split\na.txt\nnoeol\n0\n0\n1\n2\n2\none\ntwo\nhéllo wörld\nÉtoile\nnoeol:one\nan\nan\nan\nan\napple\napple pie\napple\nx\n",
+"err": "grep: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: grep binary and zero": {
+"out": "0\n   a  \\0   b  \\n\n1\n   b  \\n   c  \\0\ny\n   a   .   t   x   t  \\0\n",
+"err": "grep: zero: binary file matches\n",
+"status": 0
+},
+"tools: grep color and only": {
+"out": "1:p\n1:p\n4:p\n4:p\n4:p\n5:p\n8\nbanana\nBanana split\n1:apple\n3:cherry\n4:apple pie\n3\n0\n1:o\n1:e\n2:o\n3:e\n3:e\n",
+"err": "",
+"status": 0
+},
+"tools: grep context": {
+"out": "5\n6\n7\n--\n15\n16\n17\n7\n8\n9\n2\n3\n4\n5\n--\n11\n12\n13\n7:7\n8-8\n--\n17:17\n18-18\n3\n4\n5\n6\n7\n1\n2\n--\n10\n11\nini:2:key = 1\nini-3-# note\n--\nini:5:key=2\nini-6-other = x y\n1\n2\n3\n4\n5\n",
+"err": "",
+"status": 0
+},
+"tools: grep patterns": {
+"out": "apple\ncherry\napple\napple pie\napple\napple pie\na.b\napple pie\nBanana split\napple pie\nBanana split\none\ntwo\nthree\n0\n1\n10\n9\n2\n1\n-5\n3.5\n100\n2\n0x1f\n1e2\napple\napple pie\nBanana split\napple\napple pie\nabab\nabab\napple\napple pie\n      6 a\n      2 app\na+b\na?b\n",
+"err": "",
+"status": 0
+},
+"tools: grep recursion": {
+"out": "tree/sub/deep/y.txt:TODO later\ntree/test_util.c:// test TODO\ntree/util.c:int util(int a) { return a + 1; } // TODO\ntree/sub/deep/y.txt\ntree/test_util.c\ntree/util.c\ntree/sub/deep/y.txt:2:TODO later\ntree/test_util.c:1:// test TODO\ntree/util.c:1:int util(int a) { return a + 1; } // TODO\nsub/deep/y.txt:TODO later\ntest_util.c:// test TODO\nutil.c:int util(int a) { return a + 1; } // TODO\n./sub/deep/y.txt:TODO later\n./test_util.c:// test TODO\n./util.c:int util(int a) { return a + 1; } // TODO\nsub/z z.txt:0\nsub/deep/y.txt:0\nsub/deep/x.c:1\n./test_util.c:// test TODO\n./util.c:int util(int a) { return a + 1; } // TODO\n./sub/deep/y.txt:TODO later\n./test_util.c:// test TODO\n./util.c:int util(int a) { return a + 1; } // TODO\n2\nwhy\nsub/deep/y.txt:why\n",
+"err": "grep: .: Is a directory\n",
+"status": 0
+},
+"tools: grep unicode": {
+"out": "héllo wörld\n中文\nhéllo wörld\nÉtoile\nhéllo wörld\n4\n中文 测试\nhéllo wörld\n中文 测试\na\né\n中\né\n \nö\n中文 测试\nÉ\n",
+"err": "",
+"status": 0
+},
+"tools: gzip files of other programs": {
+"out": "1\n1700000000\n1700000000\n",
+"err": "",
+"status": 0
+},
+"tools: gzip round trips": {
+"out": "a.txt\na.txt.gz\nnoeol.gz\none\ntwo\nthree\napple\n0\n2\na.txt.gz\n10\n26\n1\n2\n1\n2\n0\n",
+"err": "gzip: a.txt.gz already exists;\tnot overwritten\ngzip: nosuch: No such file or directory\ngzip: dup: unknown suffix -- ignored\n\ngzip: stdin: not in gzip format\ngzip: tree is a directory -- ignored\ngzip: a.txt.gz already has .gz suffix -- unchanged\n",
+"status": 0
+},
+"tools: head": {
+"out": "apple\nbanana\napple\nbanana\napple\nbanana\napple\nb\napple\nbanana\n\n==> a.txt <==\napple\n\n==> noeol <==\none\napple\none\n==> a.txt <==\napple\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\none\ntwo\nthree\n768\n1\n1\n",
+"err": "head: cannot open 'nosuch' for reading: No such file or directory\nhead: invalid number of lines: 'x'\n",
+"status": 0
+},
+"tools: invalid options": {
+"out": "1\n2\n2\n1\n1\n1\n1\n1\n1\n1\n1\n1\n     1\tapple\n0\n",
+"err": "cat: invalid option -- 'Y'\nTry 'cat --help' for more information.\nls: unrecognized option '--nosuch'\nTry 'ls --help' for more information.\nsort: invalid option -- 'Y'\nTry 'sort --help' for more information.\nwc: unrecognized option '--bad'\nTry 'wc --help' for more information.\nhead: invalid option -- 'Y'\nTry 'head --help' for more information.\ncp: unrecognized option '--bad'\nTry 'cp --help' for more information.\nrm: invalid option -- 'Y'\nTry 'rm --help' for more information.\nmkdir: invalid option -- 'Y'\nTry 'mkdir --help' for more information.\ntr: invalid option -- 'Y'\nTry 'tr --help' for more information.\nuniq: invalid option -- 'Y'\nTry 'uniq --help' for more information.\ncut: invalid option -- 'Y'\nTry 'cut --help' for more information.\ntail: option requires an argument -- 'n'\nTry 'tail --help' for more information.\n",
+"status": 0
+},
+"tools: ln and readlink": {
+"out": "a.txt\napple\nbanana\ncherry\napple pie\nBanana split\nnosuch\n1\nn.txt\n1\n../a.txt\n1\nn.txt\nn.txt\nn.txt\n1\n1\nnosuch\n1\n'v' -> 'a.txt'\nd@\nl@\ntd@\nv@\n",
+"err": "ln: failed to create symbolic link 'l': File exists\nln: failed to access 'nosuch': No such file or directory\nln: missing file operand\nTry 'ln --help' for more information.\nln: tree: hard link not allowed for directory\n",
+"status": 0
+},
+"tools: long pipelines of files": {
+"out": "20\n[tree/main.c]\n100\n4\n3\n",
+"err": "sha256sum: ./tree/sub/z: No such file or directory\nsha256sum: z.txt: No such file or directory\n",
+"status": 0
+},
+"tools: ls": {
+"out": "a.txt\nbin\ncrlf\ncsv\ndup\nempty\nini\nn.txt\nnoeol\nt.sh\ntab\ntree\nu.txt\nzero\n.\n..\n.hidden\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n.hidden\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\ntree/sub:\ndeep\nz z.txt\n\ntree/void:\nkeep\ntree\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\nvoid\nutil.h\nutil.c\ntest_util.c\nsub\nnone\nmain.c\ntree:\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n\ntree/none:\n\ntree/sub:\ndeep\nz z.txt\n\ntree/sub/deep:\nx.c\ny.txt\n\ntree/void:\nkeep\nmain.c\nnone/\nsub/\ntest_util.c\nutil.c\nutil.h\nvoid/\nmain.c\nnone/\nsub/\ntest_util.c\nutil.c\nutil.h\nvoid/\na.txt\nn.txt\n\ntree:\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\nbin\na.txt\nn.txt\nempty\n2\na.txt\n2\ntree/\ntree\na.txt\noldest\noldest\na.txt\n2\n",
+"err": "ls: cannot access 'nosuch': No such file or directory\nls: cannot access 'nosuch': No such file or directory\n",
+"status": 0
+},
+"tools: mkdir and rmdir": {
+"out": "0\n1\n0\n1\nmkdir: created directory 'd3'\nmkdir: created directory 'd4'\nmkdir: created directory 'd4/e'\n1\n1\n1\n1\n1\na b\né\n1\n",
+"err": "mkdir: cannot create directory 'd1': File exists\nmkdir: cannot create directory 'd2/x': No such file or directory\nrmdir: failed to remove 'd1': Directory not empty\nls: cannot access 'd1': No such file or directory\nrmdir: failed to remove 'nosuch': No such file or directory\nmkdir: missing operand\nTry 'mkdir --help' for more information.\nmkdir: cannot create directory 'a.txt': Not a directory\nmkdir: cannot create directory 'a.txt': File exists\nrmdir: failed to remove 'a.txt': Not a directory\n",
+"status": 0
+},
+"tools: mkdir modes": {
+"out": "700\n700\n700\n700\n700\n",
+"err": "",
+"status": 0
+},
+"tools: mktemp": {
+"out": "file\ndir\n9\n6\n1\ndry\nc\n0\ntree/z\n1\n",
+"err": "mktemp: too few X's in template 'aXX'\nmktemp: failed to create file via template 'nosuch/aXXXX': No such file or directory\nmktemp: too many templates\nTry 'mktemp --help' for more information.\n",
+"status": 0
+},
+"tools: mktemp error": {
+"out": "1\nmktemp: fa: No such file or directory\n",
+"err": "mktemp: too few X's in template 'aX'\n",
+"status": 0
+},
+"tools: mv": {
+"out": "b\ntree/b\nt2\n1\nkeep\nn.txt\nu.txt\n1\n1\n1\n1\nrenamed 'f2' -> 'f3'\n1\n1\n1\nx\nx\ncsv\ndup\nempty\nf\n1\n",
+"err": "ls: cannot access 'a.txt': No such file or directory\nmv: cannot stat 'nosuch': No such file or directory\nmv: 'noeol' and 'noeol' are the same file\nmv: cannot move 'd' to a subdirectory of itself, 'd/e'\nmv: cannot move 'f3' to 'nosuch/x': No such file or directory\nmv: missing file operand\nTry 'mv --help' for more information.\nmv: missing destination file operand after 'f3'\nTry 'mv --help' for more information.\nmv: target 'nosuchd': No such file or directory\n",
+"status": 0
+},
+"tools: mv directories over others": {
+"out": "f\n1\na.txt\na.txt\nzero\nr\n",
+"err": "mv: cannot overwrite 'd/c': Directory not empty\n",
+"status": 0
+},
+"tools: options after operands": {
+"out": "1:apple\n4:apple pie\ncherry\napple\n5 a.txt\n10\n'a.txt' -> 'z'\nremoved 'z'\n-5\n5\napple\na\n",
+"err": "",
+"status": 0
+},
+"tools: realpath": {
+"out": "R/a.txt\nR/a.txt\nR/tree\nR/a.txt\nR/nosuch\n1\n1\nR/nosuch/x\n/\n1\n1\n",
+"err": "realpath: nosuch: No such file or directory\nrealpath: nosuch/x: No such file or directory\nrealpath: missing operand\nTry 'realpath --help' for more information.\nrealpath: loop: Too many levels of symbolic links\n",
+"status": 0
+},
+"tools: rm": {
+"out": "1\n0\n1\n0\n0\n1\n0\nremoved 'n.txt'\nremoved 'v/w/x'\nremoved directory 'v/w'\nremoved directory 'v'\n0\n1\n1\n1\n",
+"err": "ls: cannot access 'a.txt': No such file or directory\nrm: cannot remove 'a.txt': No such file or directory\nrm: cannot remove 'tree': Is a directory\nls: cannot access 'tree': No such file or directory\nrm: missing operand\nTry 'rm --help' for more information.\nrm: cannot remove '.': Is a directory\nrm: refusing to remove '.' or '..' directory: skipping '..'\nrm: cannot remove 'k': Directory not empty\n",
+"status": 0
+},
+"tools: rm symbolic links": {
+"out": "f\nf\nf\n",
+"err": "",
+"status": 0
+},
+"tools: sed addresses": {
+"out": "banana\nthree\napple\ncherry\napple pie\nBanana split\napple\nBanana split\napple\ncherry\napple pie\nBanana split\nbanana\ncherry\napple pie\napple\napple\ncherry\napple pie\nBanana split\nApple\nbanana\ncherry\nApple pie\nBAnana split\n1\n4\n7\n10\n4\n8\n2\n3\n4\n3\n4\n5\n2\n9\n3\n4\n5\n3\n",
+"err": "",
+"status": 0
+},
+"tools: sed branches": {
+"out": "ab\nc\n1 2 3 4 5\nbbb\naYc\n1 !\n2\n3 !\ny1x\ny2\ny3x\n",
+"err": "",
+"status": 0
+},
+"tools: sed commands": {
+"out": "1\nafter\n2\nafter\n3\nafter\n1\nbefore\n2\n3\n1\nchanged\n3\n1\nrange\n5\n1\n2\n3\n1\n2\n1\n1\n2\n7\n1+2\n3+4\n1\n2\n3\n4\n1\n3\n1\n\n2\n\n3\n\n,1,2,3\n3\n2\n1\na\nb\nc\na\\tb\\tc$\nd\\te\\tf$\n\\tx\\t$\nnotab$\nh\\303\\251llo w\\303\\266rld$\n\\344\\270\\255\\346\\226\\207 \\346\\265\\213\\350\\257\\225$\n\\303\\211toile$\nplain$\n9\n1\ntwo\ntwo\n3\n1\n2\nthree\nempty\na.txt\n",
+"err": "",
+"status": 0
+},
+"tools: sed errors": {
+"out": "1\n1\n1\n1\n1\n4\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n",
+"err": "sed: -e expression #1, char 1: unknown command: `k'\nsed: -e expression #1, char 5: unterminated `s' command\nsed: -e expression #1, char 7: unknown option to `s'\nsed: -e expression #1, char 0: unmatched `{'\nsed: -e expression #1, char 2: unexpected `}'\nsed: can't find label for jump to `nolabel'\nsed: -e expression #1, char 7: invalid reference \\1 on `s' command's RHS\nsed: -e expression #1, char 3: unexpected `,'\nsed: -e expression #1, char 2: unterminated address regex\nsed: -e expression #1, char 7: strings for `y' command are different lengths\nsed: -e expression #1, char 8: Unmatched ( or \\(\nsed: -e expression #1, char 2: invalid usage of line address 0\nsed: -e expression #1, char 3: extra characters after command\nsed: -e expression #1, char 0: no previous regular expression\nsed: -e expression #1, char 12: unterminated `s' command\nsed: -e expression #1, char 1: missing filename in r/R/w/W commands\n",
+"status": 0
+},
+"tools: sed files": {
+"out": "pear\nbanana\ncherry\npear pie\nBanana split\ntwo\nthree\none\ntwo\nthree\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\npear\nbanana\ntwo\nthreecherry\npear pie\nBanana split\nBanana split\n1e2\nadded\n2 o2\n2\n2\nid,name,qty\n1,ann,30\nZ\nZ\nid,name,qty\na\n1,ann,30\na\n",
+"err": "sed: can't read nosuch: No such file or directory\nsed: can't read nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: sed scripts in parts": {
+"out": "1\n1\ncherry\napple pie\nBanana split\none\ntwo\ntwo\ntwo\nthree\ntwo\nBanana split\nthree",
+"err": "sed: -e expression #2, char 1: unknown command: `k'\nsed: file bad.sed line 2: unknown command: `k'\n",
+"status": 0
+},
+"tools: sed substitution": {
+"out": "Xpple\nbXnana\ncherry\nXpple pie\nBXnana split\nXpple\nbXnXnX\ncherry\nXpple pie\nBXnXnX split\napple\nbanXna\ncherry\napple pie\nBanXna split\napple\nbanXnX\ncherry\napple pie\nBanXnX split\npear\npear pie\npaple\nbnaana\ncherry\npaple pie\nBnaana split\npaple\nbnanaa\ncherry\npaple pie\nBnana asplit\npear\nbanana\ncherry\npear pie\nBanana split\n[one]\n[two]\n[three]\na:b:c\n#ppl#\nb#n#n#\nch#rry\n#ppl# pi#\nB#n#n# split\n> one <\n> two <\n> three <\n-a-b-c-\na-c\naxb\n",
+"err": "",
+"status": 0
+},
+"tools: sed text escapes": {
+"out": "x\ty\nz\na\n  lead\na\n  one\n  two\n  x\na\na-b+c\na|b\ntabTx\n&\\\naandb\nheL<o>\na_W\nHellOXo World\nx=2\n",
+"err": "",
+"status": 0
+},
+"tools: sed unicode": {
+"out": "Xéllo wörld\nX文 测试\nXtoile\nXlain\nh_llo wörld\n_文 测试\nÉtoile\nplain\nhello wörld\n#文 测试\nÉtoile\nplain\néhllo wörld\n文中 测试\ntÉoile\nlpain\nHÉLLO WÖRLD\n中文 测试\nÉTOILE\nPLAIN\nhéllo wö\n中文\nÉto\npl\n",
+"err": "",
+"status": 0
+},
+"tools: sed with a very large number": {
+"out": "a\nb\nb\n",
+"err": "",
+"status": 0
+},
+"tools: seq": {
+"out": "1\n2\n3\n2\n3\n4\n5\n1\n3\n5\n7\n9\n5\n3\n1\n08\n09\n10\n1,2,3\n0.5\n1.0\n1.5\n2.0\n1.0\n1.1\n1.2\n1.3\n-3\n-2\n-1\n1\n1\n0\n10\n7\n4\n1\n100\n101\n-5\n00\n05\n999999\n1000000\n1000001\n1.0\n2.0\n3.0\n",
+"err": "seq: missing operand\nTry 'seq --help' for more information.\nseq: invalid floating point argument: 'a'\nTry 'seq --help' for more information.\nseq: invalid Zero increment value: '0'\nTry 'seq --help' for more information.\n",
+"status": 0
+},
+"tools: seq with large numbers": {
+"out": "3000000000\n3000000001\n3000000002\n09999999999\n10000000000\n10000000001\n100000000000000\n100000000000001\n0.50\n0.75\n1.00\n1000000000.5\n",
+"err": "",
+"status": 0
+},
+"tools: sha256sum": {
+"out": "f0a7b7d0370bb05200a35872c72c651f8a24c2186c22e7cfd7c8029eeec434e0  a.txt\na.txt: OK\nnoeol: OK\nf0a7b7d0370bb05200a35872c72c651f8a24c2186c22e7cfd7c8029eeec434e0  -\nf0a7b7d0370bb05200a35872c72c651f8a24c2186c22e7cfd7c8029eeec434e0 *a.txt\nSHA256 (a.txt) = f0a7b7d0370bb05200a35872c72c651f8a24c2186c22e7cfd7c8029eeec434e0\na.txt: FAILED\nnoeol: OK\n1\na.txt: FAILED\n1\n1\na.txt: FAILED\nnoeol: FAILED open or read\n1\na.txt: FAILED\n1\na.txt: FAILED\nnoeol: FAILED open or read\n1\n1\n1\n1\nbin: OK\n514aa832d639cf7dc4caaea0bdef9aa135b49c6257bf4dbcc67c1e9f4300e7f0  a.txt\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty\nf3a25aa93aa2fbba28d79260535bbd6a5eb0fc1c24a8b0f04e12b484c1dfe363  bin\n\\a\\\\b: OK\n",
+"err": "sha256sum: WARNING: 1 computed checksum did NOT match\nsha256sum: WARNING: 1 computed checksum did NOT match\nsha256sum: noeol: No such file or directory\nsha256sum: WARNING: 1 listed file could not be read\nsha256sum: WARNING: 1 computed checksum did NOT match\nsha256sum: WARNING: 1 computed checksum did NOT match\nsha256sum: sums: no file was verified\nsha256sum: noeol: No such file or directory\nsha256sum: WARNING: 1 line is improperly formatted\nsha256sum: WARNING: 1 listed file could not be read\nsha256sum: WARNING: 1 computed checksum did NOT match\nsha256sum: a.txt: no properly formatted checksum lines found\nsha256sum: nosuch: No such file or directory\nsha256sum: tree: Is a directory\n",
+"status": 0
+},
+"tools: sleep and timeout": {
+"out": "0\n1\n1\nhi\n124\n1\n125\n125\n127\n0\n",
+"err": "sleep: invalid time interval 'x'\nTry 'sleep --help' for more information.\nsleep: missing operand\nTry 'sleep --help' for more information.\ntimeout: invalid time interval 'x'\nTry 'timeout --help' for more information.\nTry 'timeout --help' for more information.\ntimeout: failed to run command 'nosuchcmd': No such file or directory\n",
+"status": 0
+},
+"tools: sort": {
+"out": "Banana split\napple\napple pie\nbanana\ncherry\ncherry\nbanana\napple pie\napple\nBanana split\n-5\n\n0x1f\n1\n1e2\n2\n2\n3.5\n9\n10\n100\n100\n10\n9\n3.5\n2\n2\n1e2\n1\n0x1f\n\n-5\nB\na\nb\nc\na\na\nB\nb\nb\nc\nc\nc\na\nb\nc\none\nthree\ntwo\nBanana split\napple\napple pie\napple\nbanana\ncherry\napple pie\nBanana split\nid,name,qty\n2,bob,4\n4,ann,7\n1,ann,30\n3,cy,100\n1,ann,30\n4,ann,7\n2,bob,4\n3,cy,100\nid,name,qty\nid,name,qty\n1,ann,30\n4,ann,7\n2,bob,4\n3,cy,100\na\tb\tc\nd\te\tf\nnotab\n\tx\t\nB\na\na\nb\nb\nc\nc\nc\n1\n1\nBanana split\n2\n",
+"err": "sort: a.txt:4: disorder: apple pie\nsort: cannot read: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: sort versions and human": {
+"out": "1.0\n1.0-rc1\nv1.2\nv1.2.3\nv1.9\nv1.10\n500\n1K\n3K\n2M\n1G\na 9\na 10\nb 2\nx1\nx3\nx20\n  b\n a\nc\n a\n  b\nc\na\nb\n-1\n-.5\n+1\n0\n.5\nA\na\nB\nb\n",
+"err": "",
+"status": 0
+},
+"tools: stat formats": {
+"out": "a.txt 43 regular file 1\ntree 200 directory 5\nempty 0 regular empty file 1\n1700000000 1700000000\n2023-11-14 22:13:20.000000000 +0000\nsymbolic link 'l' -> 'a.txt'\nregular file\nroot root 0 0\n43\na.txt\t|\n81a4 644 -rw-r--r--\n41ed 755 drwxr-xr-x\na1ff 777 lrwxrwxrwx\n1\n00043|43   |   43|\n1\n%\n  File: a.txt\n  Size: 43        \tBlocks: 8          IO Block: 4096   regular file\n",
+"err": "stat: cannot statx 'nosuch': No such file or directory\nstat: missing operand\nTry 'stat --help' for more information.\n",
+"status": 0
+},
+"tools: tail": {
+"out": "apple pie\nBanana split\napple pie\nBanana split\napple pie\nBanana split\n split\nlit\n==> a.txt <==\nBanana split\n\n==> noeol <==\nthree\nBanana split\nthree\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n18\n19\n20\none\ntwo\nthree\n1\n4\n5\n1\n",
+"err": "tail: cannot open 'nosuch' for reading: No such file or directory\ntail: invalid number of lines: 'x'\n",
+"status": 0
+},
+"tools: tee and cmp": {
+"out": "hi\nhi\nhi\nhi\nmore\n0\na.txt noeol differ: byte 1, line 1\n1\n1\n1\n2\nx\n1\nBanana split\napple pie\ncherry\nbanana\napple\nthreetwo\none\n\n3\n2\n1\n",
+"err": "cmp: EOF on t2 after byte 3, line 1\ncmp: nosuch: No such file or directory\ntee: nosuch/a: No such file or directory\n",
+"status": 0
+},
+"tools: test program names": {
+"out": "0\n0\n0\n1\n",
+"err": "",
+"status": 0
+},
+"tools: touch": {
+"out": "new\n0\n2020-01-02 03:04:05.000000000 +0000\n2021-03-04 05:06:07.000000000 +0000\n2021-03-04 05:06:07.000000000 +0000\n86400\n86400 5\n1\n1\n1\na b\né\n",
+"err": "ls: cannot access 'nosuch': No such file or directory\ntouch: cannot touch 'nosuch/x': No such file or directory\ntouch: missing file operand\nTry 'touch --help' for more information.\ntouch: invalid date format 'nonsense'\n",
+"status": 0
+},
+"tools: tr": {
+"out": "APPLE\nBANANA\nCHERRY\nAPPLE PIE\nBANANA SPLIT\nppl\nbnn\nchrry\nppl p\nBnn splt\naple\nbanana\ncherry\naple pie\nBanana split\napple\nbanana\ncherry\napplepie\nananasplit\napple banana cherry apple pie Banana split \napple\nbanana\ncherry\napple\npie\nBanana\nsplit\nAPPLE\nBANANA\nCHERRY\nAPPLE PIE\nBANANA SPLIT\nid_name_qty\n1_ann_30\n2_bob_4\n3_cy_100\n4_ann_7\nxxxxxx\nabcd\n   x  \\n   y  \\n   z  \\n\nxbc\nB\nxxxd\nbcc\nb\n1\n1\n1\n1\n",
+"err": "tr: missing operand\nTry 'tr --help' for more information.\ntr: range-endpoints of 'c-a' are in reverse collating sequence order\n",
+"status": 0
+},
+"tools: uname and friends": {
+"out": "Linux\nLinux\nx86_64\n1\n1\n1\n4\nGNU/Linux\nLinux x86_64\n1\n",
+"err": "uname: invalid option -- 'z'\nTry 'uname --help' for more information.\n",
+"status": 0
+},
+"tools: uniq": {
+"out": "a\nb\nB\nb\nc\n      2 a\n      1 b\n      1 B\n      1 b\n      3 c\na\nc\nb\nB\nb\na\nb\nc\n      2 a\n      3 b\n      3 c\none\ntwo\nthree\na\nb\nB\nb\nc\n1\na.b.",
+"err": "uniq: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: wc": {
+"out": " 5  7 43 a.txt\n 5 a.txt\n 2 noeol\n 7 total\n 5  7 43\n6 u.txt\n31 u.txt\n42 u.txt\n      5       7      43\n0 0 0 empty\n 5 a.txt\n 5 total\n1\n  5   7  43 a.txt\n 11  10  32 n.txt\n  3   7 768 bin\n 19  24 843 total\n      2       4       9\n",
+"err": "wc: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: xargs": {
+"out": "a b c\nx a\nx b\nx c\n<a b>\n<c>\na b\nc\na b\nc d\ne f\n1 2\n3 4\n5\nnone\n123\n1\n2\n3\n127\nl a\nl b\n1 a b\n4\n",
+"err": "xargs: nosuchcmd: No such file or directory\n",
+"status": 0
+},
+"tools: yes and true": {
+"out": "y\ny\na b\n0\n1\n0\n",
+"err": "",
+"status": 0
+}
+}
+}

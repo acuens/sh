@@ -1,0 +1,31 @@
+{
+  "schema": "acuens-invariants/1",
+  "library": "acuens-sh",
+  "version": "1.0.0",
+  "max_call_depth": 64,
+  "max_parse_depth": 64,
+  "max_expand_bytes": 33554432,
+  "max_pipe_bytes": 67108864,
+  "max_untrusted_alloc_bytes": 1073758208,
+  "max_brace_words": 100000,
+  "max_regex_backtrack_steps": 4000000,
+  "max_exit_status": 255,
+  "forks": 0,
+  "restricted_writes_files": false,
+  "sandbox_reads_files": false,
+  "thread_safety": "one ash_shell: one thread at a time, but ash_cancel from any; different shells: any threads, no global state",
+  "allow_aliasing": "inputs are copied before a call returns; what ash_get_var gives is good until the next call for that shell",
+  "fail_closed_on_corrupt_header": true,
+  "notes": {
+    "max_call_depth": "functions, eval, source and traps inside each other; one more is an error message and status 1, never a crash",
+    "max_parse_depth": "compound commands, groups and substitutions inside each other; one more is a syntax error, status 2",
+    "max_expand_bytes": "the words of one command, or one $(...); ash_opts.max_expand_bytes can only lower it",
+    "max_pipe_bytes": "all pipes of a shell together; then writers wait, nothing is lost",
+    "max_untrusted_alloc_bytes": "one allocation, for one line or for an input that is held whole (sort, tail of a pipe, diff); it grows with bytes that have really come, then 'File too large'; the window a Zstandard frame asks for: at most 128 MiB",
+    "max_regex_backtrack_steps": "only for patterns with \\1 in them; all others take time linear in pattern x text",
+    "max_steps": "ash_opts.max_steps and --max-steps: commands, loop rounds, forked contexts (16), threads (48) and KiB of data; then ASH_ERR_LIMIT or status 124",
+    "out_of_memory": "every allocation may fail: the script ends with ASH_ERR_NOMEM or a message, nothing leaks, the shell stays usable",
+    "fail_closed_on_corrupt_header": "gunzip and unzstd write nothing of a member or frame whose check does not match",
+    "arguments": "argv given to a program on Windows comes out of CommandLineToArgvW byte for byte"
+  }
+}

@@ -1,0 +1,115 @@
+# Architecture
+
+About 16,000 lines of C99 in 22 files, one public header, one dependency: acuens/pack.
+
+| File | What it holds |
+| --- | --- |
+| `src/ash_internal.h` | shared declarations |
+| `src/ash_api.c` | the public functions; input and output in memory |
+| `src/ash_parse.c` | text to a tree, one complete command at a time |
+| `src/ash_expand.c`, `src/ash_glob.c`, `src/ash_arith.c` | words; patterns and file names; `$((...))` |
+| `src/ash_eval.c` | runs the tree: control flow, functions, pipelines, jobs, traps |
+| `src/ash_vars.c` | variables, arrays, functions, positional parameters |
+| `src/ash_pipe.c` | what commands read from and write to; rings; who may be stopped |
+| `src/ash_regex.c` | regular expressions |
+| `src/ash_tool.c` | what the built-in commands share: options, input, output, messages, cleaning up |
+| `src/ash_builtins_sh.c`, `src/ash_builtins_sys.c` | the shell's own commands; `env`, `xargs`, `date`, `timeout`, ... |
+| `src/ash_builtins_fs.c`, `src/ash_find.c` | files and names; `find` and `du` |
+| `src/ash_builtins_text.c`, `src/ash_sed.c`, `src/ash_diff.c` | text |
+| `src/ash_builtins_pack.c`, `src/ash_dep.h` | SHA-256, and what acuens/pack does |
+| `src/ash_os.c` | files, programs, threads, clocks: the only one with system calls |
+| `src/ash_util.c` | memory, buffers, sorting, UTF-8, SHA-256, formats |
+| `src/ash_self.c` | the self-test, part of the library |
+| `src/ash_cli.c` | the program: options, signals, the terminal, the benchmark |
+
+## No fork
+
+What other shells ask of `fork()` is a copy of the shell that can change without the original noticing. `ash_i_fork`
+makes one directly: a second `ash_shell` whose table of variables points to the same entries. Whoever changes an
+entry first makes a copy of it. Files are counted references, the directory is a string, options are copied. It costs
+a few microseconds, on Windows as well as on Linux.
+
+* `( ... )` and `$(...)` run in such a context on the same thread; the output of `$(...)` goes to memory.
+* Each stage of a pipeline but the last gets a context and a thread; so does a background job.
+* Only programs that are not built in are started (`posix_spawn`, `CreateProcessW`), with real pipes where they
+  meet a built-in tool. Two programs next to each other share one pipe of the system.
+
+So nothing the shell does touches the process: not its directory, not its environment, not descriptors 0, 1, 2. That is
+what lets a program hold several shells at once.
+
+## Rings
+
+Between two stages that stay in the process there is a ring of memory: 64 KiB at first, doubled up to 1 MiB while
+its reader is slower, all rings of a shell together at most `max_pipe_bytes`. A writer that finds it full waits. When
+the reader goes away writes fail as on a closed pipe and the writer ends with status 141, as after SIGPIPE; `yes |
+head` ends at once. A tool that waits for input first writes out what it knows.
+
+## Stopping
+
+`ash_cancel`, `timeout`, `kill %1`, a signal and the end of a script stop what runs through tokens: each job and
+each `timeout` has one, whose parent is the token around it. Everything that loops asks `ash_i_tick`, everything that
+waits is woken. The programs a token has started are ended with it: on Windows each is in a job object, with all it
+started itself; elsewhere in a process group.
+
+The same function counts steps: a command or loop round is 1, a context 16, a thread 48, a KiB of data 1. With
+`max_steps` a script that never ends does end, after about the same amount of work on every machine.
+
+## Tools that cannot leak
+
+A tool is written as if nothing could fail. `ash_i_xopen`, `ash_i_xnew`, `ash_i_die` and the like jump (`longjmp`) back
+to the call when something does; whatever must be released has been registered with `ash_i_later` before. Memory of a call
+is an arena that goes as a whole. No tool has a path for errors of its own to forget something on.
+
+`test/test_sh.c` runs nine scripts that use every part and lets the first, second, third ... allocation fail, more
+than 2,500 in turn: each time the script must end with an error or a message, the shell must work afterwards, nothing may be
+left in memory or on disk.
+
+## Words
+
+Next to the text that comes out of an expansion runs a second one of the same length: was this byte quoted, did it
+come out of a variable? Those are the two questions that splitting at `IFS` and patterns ask. Patterns are matched
+without recursion; `${x#...}` and `${x//...}` find all lengths at which a prefix matches in one pass.
+
+## Regular expressions
+
+A pattern becomes a small program. One machine tries one way after another and notes at which fork of the program it has
+been at which place of the text; no way is gone twice, so the time is at most length of the text times length of the
+pattern. `(a+)+b` against fifty `a` is a few hundred steps. With `\1` it matters how one got to a place; those patterns
+have a budget of steps instead. Submatches are those of the GNU C library, UTF-8 throughout.
+
+## Windows
+
+Paths are UTF-8 inside and UTF-16 with `\\?\` at the system, so their length does not matter. `/c/x`, `C:/x` and `C:\x` name
+the same file, `/tmp` the folder for temporary files, `/dev/null` and its like what one expects. `pwd` says `C:/x`.
+Files opened by a script can be renamed and deleted meanwhile, as on other systems. A `#!` line is read by the
+shell; `#!/bin/sh`, `bash` and `env bash` scripts run in this process.
+
+A command line on Windows is one string that each program takes apart itself. `ash_os.c` quotes by the rules of
+`CommandLineToArgvW`; for `.bat` and `.cmd` by those of cmd.exe, and refuses what cannot be passed safely (a line break).
+`test/cli_test.py` sends hundreds of hostile arguments both ways.
+
+## acuens/pack: used, not copied
+
+gzip, Zstandard, BLAKE3 and CRC-32 are public functions of acuens/pack 1.0.0. `deps.lock` holds its version, commit, URL
+and the SHA-256 of the seven files used. `./build.sh deps` takes them from `ACUENS_PACK_DIR`, from the cache in
+`build/_deps/`, or from the release (at most 2 MB/s, the tarball's hash first), and checks every file each time.
+The four sources are compiled as they are into an archive of their own, `libacuens_pack.a`; `libacuens_sh.a` holds
+`ash_*.o` only, so a program that links acuens/pack itself has it once. `ash_dep.h`, included in front of them, gives
+their allocator a home and small tables. With `-DASH_NO_PACK` those commands are not there and nothing of it is needed.
+
+## Size
+
+The program is compiled with `-Oz`, as one unit, and with the optimizations turned off that copy code or move values out
+of loops: each was measured. Speed comes from algorithms and from not starting processes. `./build.sh bench` has the gate.
+
+## Tests
+
+| Part | What it does |
+| --- | --- |
+| `test/cases/*.txt` | 236 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, restricted shells, arguments, shells side by side, failing allocations; under ASan, UBSan, LSan, TSan |
+| `test/embed_test.c` | the public header and the archives alone |
+| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |
+| `test/interop_parity.py` | gzip, zstd, hashes, text tools and `diff` against other implementations |
+| `test/fuzz_entry.c` | scripts, patterns, sed, arithmetic and compressed data for a coverage-guided fuzzer, in a sandbox |
+| `test/audit.py` | size, imports, symbols, sources, the lock, workflows, privacy |

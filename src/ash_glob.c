@@ -1,0 +1,330 @@
+/*
+ * ash_glob.c - * ? [a-z] [[:alpha:]] against text, and against the names in directories. Characters
+ * are UTF-8, a backslash takes the next one as it is. No recursion on the pattern: at worst the length
+ * of the text times that of the pattern.
+ */
+#include "ash_internal.h"
+
+/* a letter in its other case; what has none stays as it is */
+static uint32_t fold(uint32_t c, int up) {
+    static const int16_t R[][3] = {{'A', 26, 32}, {0xc0, 23, 32}, {0xd8, 7, 32}, {0x391, 17, 32}, {0x3a3, 7, 32}, {0x410, 32, 32}, {0x400, 16, 80}, {0x178, 1, 0xff - 0x178},
+                                   {0x100, 56, 1}, {0x14a, 46, 1}, {0x139, 16, 1}, {0x179, 6, 1}}; /* by 1: pairs */
+    size_t i;
+    for (i = 0; i < COUNT(R); i++) {
+        const uint32_t k = c - (uint32_t)(R[i][0] + (up && R[i][2] != 1 ? R[i][2] : 0));
+        if (k < (uint32_t)R[i][1] && (R[i][2] != 1 || (int)(k & 1) == up)) return up ? c - (uint32_t)R[i][2] : c + (uint32_t)R[i][2];
+    }
+    return c;
+}
+uint32_t ash_i_lower(uint32_t c) { return fold(c, 0); }
+uint32_t ash_i_upper(uint32_t c) { return fold(c, 1); }
+
+/* letters as far as folding knows them; the rest of the planet counts as letters too */
+unsigned ash_i_kind(uint32_t c) {
+    if (c < 128) {
+        if (IS_DIGIT(c)) return K_DIGIT;
+        if (IS_ALPHA(c)) return (IS_LOWER(c) ? K_LOWER : K_UPPER) | ((c | 32) < 'g' ? K_HEX : 0);
+        return c == ' ' ? K_BLANK : c == '\t' ? K_TAB : IS_SPACE(c) ? K_LINE : c < 32 || c == 127 ? K_CNTRL : K_PUNCT;
+    }
+    if (c < 0xa0) return K_CNTRL;
+    if (c >= ASH_BAD_CHAR) return 0;
+    if (c == 0x3000 || c == 0x1680 || c == 0x205f || (c >= 0x2000 && c < 0x200b && c != 0x2007)) return K_BLANK | K_OTHER;
+    if (c == 0x2028 || c == 0x2029) return K_WRAP | K_OTHER;
+    if (fold(c, 0) != c) return K_UPPER;
+    if (fold(c, 1) != c || c == 0xdf) return K_LOWER;
+    if (c == 0xaa || c == 0xb5 || c == 0xba || c >= 0xe000 || (c >= 0x2000 && c < 0x2010)) return K_OTHER;
+    return c < 0xc0 || c == 0xd7 || c == 0xf7 || (c >= 0x2010 && c < 0x2e80) || (c > 0x3000 && c < 0x3021) ? K_PUNCT : K_LETTER;
+}
+int ash_i_class(const char *name, size_t n, uint32_t c) {
+    static const uint16_t MASK[] = {
+        K_UPPER | K_LOWER | K_LETTER, K_DIGIT, K_ALNUM, K_UPPER, K_LOWER, K_SPACE, K_BLANK | K_TAB, K_PUNCT, K_ALNUM | K_PUNCT | K_BLANK | K_OTHER,
+        K_ALNUM | K_PUNCT | K_OTHER, K_CNTRL | K_TAB | K_LINE, K_DIGIT | K_HEX};
+    const int i = ash_i_index("alpha\0digit\0alnum\0upper\0lower\0space\0blank\0punct\0print\0graph\0cntrl\0xdigit\0", name, n);
+    return i < 0 ? -1 : (ash_i_kind(c) & MASK[i]) != 0;
+}
+
+/* p behind [: whether c is in it (0, 1), and where it ends; below 0: it is wrong */
+int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
+    const char *p = *at, *q;
+    const int glob = how & M_GLOB, neg = p < e && (*p == '^' || (glob && *p == '!'));
+    const uint32_t lo = how & M_NOCASE ? ash_i_lower(c) : c, up = how & M_NOCASE ? ash_i_upper(c) : c;
+    int in = 0, k;
+    for (p += neg, q = p;;) {
+        uint32_t v[2];
+        int n = 0;
+        if (p >= e) return -1;
+        if (*p == ']' && p != q) break;
+        do {
+            const char kind = p + 1 < e && *p == '[' ? p[1] : 0;
+            q = NULL;
+            if (kind == ':' || kind == '.' || kind == '=') {
+                for (q = p + 2; q + 1 < e && (*q != kind || q[1] != ']'); q++) {
+                }
+                if (q + 1 >= e) {
+                    if (!glob) return -1;
+                    q = NULL;
+                }
+            }
+            if (q && kind == ':') {
+                p += 2;
+                k = ash_i_class(p, (size_t)(q - p), c);
+                if (k < 0 && !glob) return -2;
+                if (k > 0 || ash_i_class(p, (size_t)(q - p), lo) > 0 || ash_i_class(p, (size_t)(q - p), up) > 0) in = 1;
+                p = q + 2;
+                if (n || (p + 1 < e && *p == '-' && p[1] != ']')) return -4;
+                v[0] = 1, v[1] = 0, n = 2;
+                break;
+            }
+            if (q) {
+                p += 2;
+                v[n] = ash_i_char(&p, q);
+                if (p != q) return -3;
+                p = q + 2;
+            } else {
+                if (glob && *p == '\\' && p + 1 < e) p++;
+                v[n] = ash_i_char(&p, e);
+            }
+        } while (!n++ && p + 1 < e && *p == '-' && p[1] != ']' && p++);
+        if (n == 1) v[1] = v[0];
+        if ((v[0] <= lo && lo <= v[1]) || (v[0] <= up && up <= v[1])) in = 1;
+        if (n == 2 && v[1] < v[0] && v[1] && !glob) return -4;
+    }
+    *at = p + 1;
+    return in != neg;
+}
+static uint32_t pat_char(const char **p) {
+    if (**p == '\\' && (*p)[1]) ++*p;
+    return ash_i_char(p, strchr(*p, 0));
+}
+
+/* the item at *p, anything but a *: whether it takes c. *p is behind it then. */
+static int one(const char **p, uint32_t c, int nocase) {
+    const char *q = *p + 1;
+    int ok = **p == '?' ? 1 : **p == '[' ? ash_i_bracket(&q, strchr(q, 0), c, nocase | M_GLOB) : -1;
+    if (ok < 0) {
+        uint32_t d;
+        q = *p;
+        d = pat_char(&q);
+        ok = c == d || (nocase && ash_i_lower(c) == ash_i_lower(d));
+    }
+    *p = q;
+    return ok;
+}
+
+int ash_i_match_n(ash_shell *sh, const char *p, const char *s, size_t n, int flags) {
+    const char *const e = s + n, *star = NULL, *from = NULL;
+    unsigned rounds = 0;
+    if (flags & M_PERIOD && n && *s == '.' && *p != '.' && !(*p == '\\' && p[1] == '.')) return 0;
+    while (s < e) {
+        const char *q = p, *t = s;
+        if (*p == '*') {
+            while (*p == '*') p++;
+            if (!*p) return 1;
+            star = p, from = s;
+            continue;
+        }
+        if (!(++rounds & 4095) && ash_i_tick(sh, 1)) return 0;
+        if (*p && one(&q, ash_i_char(&t, e), flags & M_NOCASE)) {
+            p = q, s = t;
+        } else if (star) {
+            p = star;
+            ash_i_char(&from, e);
+            s = from;
+        } else {
+            return 0;
+        }
+    }
+    while (*p == '*') p++;
+    return !*p;
+}
+int ash_i_match(ash_shell *sh, const char *p, const char *s, int flags) { return ash_i_match_n(sh, p, s, strlen(s), flags); }
+
+typedef struct item {
+    const char *at;
+    int on; /* the items in front of this one (seen from the end: behind it) match what was read */
+} item;
+ptrdiff_t ash_i_match_part(ash_shell *sh, const char *p, const char *s, size_t n, int end, int longest, ash_buf *b) {
+    item x = {NULL, 1}, *v;
+    size_t m = 0, k, i = end ? n : 0, work = 0;
+    ptrdiff_t best = -1;
+    int live = 1;
+    b->n = 0;
+    do {
+        x.at = p;
+        ash_i_put(b, &x, sizeof x);
+        x.on = 0, m++;
+        if (*p == '*') while (p[1] == '*') p++;
+        if (*p) one(&p, 0, 0);
+    } while (*x.at);
+    if (b->err) return -1;
+    v = (item *)(void *)b->p;
+    m--;
+    for (k = 0; k < m && *v[end ? m - 1 - k : k].at == '*'; k++) v[k + 1].on = 1;
+    for (;;) {
+        const size_t from = i;
+        const char *t;
+        uint32_t c;
+        int was = v[0].on;
+        if (v[m].on) {
+            best = (ptrdiff_t)(end ? n - i : i);
+            if (!longest) break;
+        }
+        if (!live || i == (end ? 0 : n)) break;
+        if ((work += m + 1) > 4096) {
+            if (ash_i_tick(sh, (unsigned)(work >> 12))) return -1;
+            work = 0;
+        }
+        if (end) i = ash_i_back(s, i);
+        t = s + i;
+        c = ash_i_char(&t, s + (end ? from : n));
+        if (!end) i = (size_t)(t - s);
+        for (v[0].on = live = 0, k = 0; k < m; k++) {
+            const char *q = v[end ? m - 1 - k : k].at;
+            const int old = v[k + 1].on;
+            v[k + 1].on = *q == '*' ? v[k].on || old : was && one(&q, c, 0);
+            live |= v[k + 1].on;
+            was = old;
+        }
+    }
+    return best;
+}
+
+int ash_i_has_glob(const char *p) {
+    for (; *p; p++) {
+        const char *q = p + 1;
+        if (*p == '*' || *p == '?' || (*p == '[' && ash_i_bracket(&q, strchr(q, 0), 'a', M_GLOB) >= 0)) return 1;
+        if (*p == '\\' && !*++p) break;
+    }
+    return 0;
+}
+void ash_i_unescape(char *p) {
+    char *d = p;
+    for (; *p; p++) {
+        if (*p == '\\' && p[1]) p++;
+        *d++ = *p;
+    }
+    *d = 0;
+}
+
+/* ------------------------------------------------------------------ in directories */
+
+typedef struct walk {
+    ash_shell *sh;
+    ash_buf path;
+    char **v;
+    int n, cap, err;
+    size_t bytes;
+    int inner; /* below a **: the directory itself has been named */
+} walk;
+
+static void found(walk *w) {
+    char *s;
+    if (w->n == w->cap) {
+        const int cap = w->cap ? w->cap * 2 : 32;
+        char **v = (char **)ash_i_realloc(w->v, (size_t)cap * sizeof *v);
+        if (!v) {
+            w->err = 1;
+            return;
+        }
+        w->v = v, w->cap = cap;
+    }
+    w->bytes += w->path.n + 1;
+    if (w->path.err || !(s = ash_i_adup(&w->sh->mem, ash_i_str(&w->path), w->path.n))) w->err = 1;
+    else w->v[w->n++] = s;
+}
+
+static void step(walk *w, const char *pat) {
+    const size_t keep = w->path.n;
+    size_t n = 0;
+    char *comp;
+    int glob, deep;
+    while (*pat == '/') ash_i_putc(&w->path, *pat++);
+    if (!*pat) {
+        found(w);
+        w->path.n = keep;
+        return;
+    }
+    while (pat[n] && pat[n] != '/') n += pat[n] == '\\' && pat[n + 1] && pat[n + 1] != '/' ? 2 : 1;
+    if (w->err || !(comp = ash_i_dup(pat, n))) {
+        w->err = 1;
+        return;
+    }
+    pat += n;
+    glob = ash_i_has_glob(comp);
+    deep = w->sh->shopts & S_GLOBSTAR && !strcmp(comp, "**");
+    if (!glob) {
+        ash_stat st;
+        ash_i_unescape(comp);
+        ash_i_puts(&w->path, comp);
+        if (!ash_i_stat(w->sh, ash_i_str(&w->path), *pat != 0, &st) && (!*pat || st.type == 'd')) step(w, pat);
+    } else {
+        ash_dir *d;
+        ash_buf names = {0};
+        const size_t base = w->path.n;
+        const int inner = w->inner;
+        int e = ash_i_dir_open(w->sh, base ? w->path.p : ".", &d);
+        w->inner = 0;
+        if (deep && !*pat && base && !inner && !e) found(w); /* dir/ */
+        if (deep && *pat) step(w, !base || w->path.p[base - 1] == '/' ? pat + 1 : pat); /* no directory at all */
+        if (!e) {
+            ash_ent t;
+            const int fl = (w->sh->shopts & S_DOTGLOB ? 0 : M_PERIOD) | (w->sh->shopts & S_NOCASEGLOB ? M_NOCASE : 0);
+            while ((e = ash_i_dir_next(d, &t)) > 0 && !ash_i_tick(w->sh, 1)) {
+                if (*pat && t.type && t.type != 'd' && t.type != 'l') continue;
+                if (deep && *pat && t.type == 'l') continue;
+                if (!ash_i_match(w->sh, comp, t.name, fl)) continue;
+                ash_i_putc(&names, t.type ? t.type : '?');
+                ash_i_put(&names, t.name, strlen(t.name) + 1);
+            }
+            ash_i_dir_close(d);
+            if (e < 0 || names.err || names.n > w->sh->fam->max_expand) w->err = 1;
+        }
+        for (n = 0; n < names.n && !w->err; n += strlen(names.p + n) + 1) {
+            const char type = names.p[n];
+            ash_stat st;
+            w->path.n = base;
+            ash_i_puts(&w->path, names.p + n + 1);
+            if (deep) { /* this one, and below it */
+                if (type == 'd' || (type == '?' && !ash_i_stat(w->sh, ash_i_str(&w->path), 0, &st) && st.type == 'd')) {
+                    ash_buf below = {0};
+                    ash_i_fmt(&below, "/**%s", pat);
+                    if (!*pat) found(w);
+                    if (below.err || w->path.n > 8192) w->err = below.err != 0;
+                    else w->inner = 1, step(w, below.p), w->inner = 0;
+                    ash_i_bfree(&below);
+                } else if (!*pat) {
+                    found(w);
+                }
+            } else if (!*pat) {
+                found(w);
+            } else if (type == 'd' || (!ash_i_stat(w->sh, ash_i_str(&w->path), 1, &st) && st.type == 'd')) {
+                step(w, pat);
+            }
+            if (w->bytes > w->sh->fam->max_expand) w->err = 1;
+        }
+        ash_i_bfree(&names);
+    }
+    ash_i_free(comp);
+    w->path.n = keep;
+    if (w->path.p) w->path.p[keep] = 0;
+}
+
+static int by_name(const void *a, const void *b, void *ctx) {
+    (void)ctx;
+    return strcmp((const char *)a, (const char *)b);
+}
+
+int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l) {
+    walk w;
+    const int n = l->n;
+    int i;
+    memset(&w, 0, sizeof w);
+    w.sh = sh;
+    step(&w, pat);
+    ash_i_bfree(&w.path);
+    if (!w.err) w.err = ash_i_sort((void **)w.v, (size_t)w.n, by_name, NULL);
+    for (i = 0; i < w.n && !w.err; i++)
+        if (!i || strcmp(w.v[i], w.v[i - 1])) w.err = ash_i_add(sh, l, w.v[i]);
+    ash_i_free(w.v);
+    return w.err ? -1 : l->n - n;
+}

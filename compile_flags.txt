@@ -1,0 +1,8 @@
+-std=c99
+-Wall
+-Wextra
+-Wpedantic
+-Iinclude
+-Isrc
+-Ibuild/_deps/acuens-pack-v1.0.0/include
+-Ibuild/_deps/acuens-pack-v1.0.0/src
