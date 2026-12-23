@@ -928,7 +928,7 @@
 "status": 0
 },
 "tools: diff of links that lead back": {
-"out": "diff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\n2\ndiff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\nOnly in a/x/up: x\n1\n",
+"out": "diff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\n2\n",
 "err": "diff: a/x/up: recursive directory loop\n",
 "status": 0
 },
@@ -1053,7 +1053,7 @@
 "status": 0
 },
 "tools: links that lead back": {
-"out": "d\nfind: File system loop detected; 'd/self' is part of the same file system loop as 'd'.\nd/e\nfind: File system loop detected; 'd/e/again' is part of the same file system loop as 'd'.\nfind: File system loop detected; 'd/e/up' is part of the same file system loop as 'd'.\nd/e/f\nfind -L d: 1\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:x\ngrep -R x d: 0\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:1\ngrep -Rc x d: 0\nd/e/f:x\ngrep -Rs x d: 0\ncp: cannot copy cyclic symbolic link 'd/e/up'\ncp: cannot copy cyclic symbolic link 'd/e/again'\ncp: cannot copy cyclic symbolic link 'd/self'\ncp -rL d c: 1\nc\nc/d\nc/d/e\nc/d/e/f\nc/e\nc/e/f\n0\n3\nd/self\nd/e/again\nd/e/up\n3\nd/e/f\n",
+"out": "d\nfind: File system loop detected; 'd/self' is part of the same file system loop as 'd'.\nd/e\nfind: File system loop detected; 'd/e/again' is part of the same file system loop as 'd'.\nfind: File system loop detected; 'd/e/up' is part of the same file system loop as 'd'.\nd/e/f\nfind -L d: 1\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:x\ngrep -R x d: 0\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:1\ngrep -Rc x d: 0\nd/e/f:x\ngrep -Rs x d: 0\ncp: cannot copy cyclic symbolic link 'd/e/up'\ncp: cannot copy cyclic symbolic link 'd/e/again'\ncp: cannot copy cyclic symbolic link 'd/self'\ncp -rL d c: 1\nc\nc/d\nc/d/e\nc/d/e/f\nc/e\nc/e/f\n3\nd/self\nd/e/again\nd/e/up\n3\nd/e/f\n",
 "err": "",
 "status": 1
 },

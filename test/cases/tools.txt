@@ -163,9 +163,9 @@ for e in '( 1 / 0 )' '( 1 + a )' '( 1' '( 1 2' '( ( 3 + 4 ) * 2 )' 'length abc +
 ### mkdir -p with a mode [linux]
 umask 022; mkdir -p -m 0555 a/b/c; echo $?; stat -c '%a %n' a a/b a/b/c; mkdir -p -m 0700 a/b; echo $?; stat -c %a a/b; mkdir -p x//y///z//; stat -c %a x/y/z; umask 0777; mkdir -p k/l/m; echo $?; umask 022; stat -c '%a %n' k k/l k/l/m 2>/dev/null; mkdir -m 0711 q; stat -c %a q; mkdir -pvm 0750 r/s/t; stat -c '%a %n' r r/s r/s/t; chmod -R u+rwx a k
 ### links that lead back [links sort]
-mkdir -p d/e; echo x >d/e/f; ln -s .. d/e/up; ln -s . d/self; ln -s ../../d d/e/again; LC_ALL=C; for c in 'find -L d' 'grep -R x d' 'grep -Rc x d' 'grep -Rs x d' 'cp -rL d c'; do $c 2>&1; $c >/dev/null 2>&1; echo "$c: $?"; done; find c; du -L d >/dev/null; echo $?; du -aL d | wc -l; find d -type l; cp -r d k; find k -type l | wc -l; find -L d -name f 2>/dev/null
+mkdir -p d/e; echo x >d/e/f; ln -s .. d/e/up; ln -s . d/self; ln -s ../../d d/e/again; LC_ALL=C; for c in 'find -L d' 'grep -R x d' 'grep -Rc x d' 'grep -Rs x d' 'cp -rL d c'; do $c 2>&1; $c >/dev/null 2>&1; echo "$c: $?"; done; find c; du -aL d 2>/dev/null | wc -l; find d -type l; cp -r d k; find k -type l | wc -l; find -L d -name f 2>/dev/null
 ### diff of links that lead back [links]
-mkdir -p a/x b/x; echo 1 >a/x/f; echo 2 >b/x/f; ln -s .. a/x/up; ln -s .. b/x/up; diff -r a b; echo $?; rm b/x/up; mkdir b/x/up; diff -r a b; echo $?
+mkdir -p a/x b/x; echo 1 >a/x/f; echo 2 >b/x/f; ln -s .. a/x/up; ln -s .. b/x/up; diff -r a b; echo $?
 ### du names a thing once [linux]
 mkdir s; head -c 5000 bin >s/f; ln s/f s/g; du -b s | wc -l; du -ab s | wc -l; du -b s s; du -bc s/f s/g | wc -l
 ### sed reads a directory

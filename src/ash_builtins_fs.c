@@ -201,7 +201,7 @@ int ash_i_mktemp(ash_shell *sh, const char *tmpl, int dir, int dry, ash_buf *out
     static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     size_t n = strlen(tmpl), at, k = 0;
     int tries, e = E_EXIST;
-    while (n && tmpl[n - 1] != 'X' && tmpl[n - 1] != '/') n--; /* a suffix may follow */
+    while (n && tmpl[n - 1] != 'X' && tmpl[n - 1] != '/' && !(ASH_WIN && tmpl[n - 1] == '\\')) n--; /* a suffix may follow */
     for (at = n; at && tmpl[at - 1] == 'X'; at--) k++;
     if (k < 3) return E_INVAL;
     for (tries = 0; tries < 200 && e == E_EXIST; tries++) {
@@ -765,11 +765,11 @@ static void chmod_one(void *ctx, const ash_ent *x) {
     ash_stat s;
     unsigned mode = 0;
     int e;
-    if (x->type == 'l') return;
-    if ((e = ash_i_stat(c->sh, p, 1, &s)) != 0) {
+    if ((e = ash_i_stat(c->sh, p, !*x->name, &s)) != 0) {
         ash_i_err(c, "cannot access '%s': %e", p, e);
         return;
     }
+    if (s.type == 'l') return; /* x->type may not be known */
     ash_i_mode(c->oa[0], s.mode, s.type == 'd', c->sh->mask, &mode);
     if (mode != s.mode && (e = ash_i_chmod(c->sh, p, mode)) != 0) ash_i_err(c, "changing permissions of '%s': %e", p, e);
     if (c->at && s.type == 'd' && (e = ash_i_each(c, NULL, chmod_one, c)) != 0) ash_i_err(c, "cannot read directory '%s': %e", c->path->p, e);
@@ -888,7 +888,7 @@ FN(mktemp) {
     if (c->argc > 1) ash_i_misuse(c, "too many templates");
     if (end && (!x || x[1])) ash_i_die(c, "with --suffix, template '%s' must end in X", arg);
     if (!end) end = x ? x + 1 : "";
-    if (strchr(end, '/')) ash_i_die(c, "invalid suffix '%s', contains directory separator", end);
+    if (strpbrk(end, ASH_WIN ? "/\\" : "/")) ash_i_die(c, "invalid suffix '%s', contains directory separator", end);
     if (!c->argc || o & (T | P | L)) {
         if (ash_i_is_abs(t)) ash_i_die(c, "invalid template, '%s'; with --tmpdir, it may not be absolute", t);
         if (!base || !*base) base = ash_i_get(c->sh, "TMPDIR");

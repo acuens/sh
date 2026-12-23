@@ -281,7 +281,7 @@ FN(unset) {
         } else {
             bad = ash_i_unset(sh, a);
         }
-        if (bad) ash_i_err_line(c, "%s: cannot unset: readonly variable", a);
+        if (bad) ash_i_err_line(c, bad == 1 ? "%s: cannot unset: readonly variable" : bad == 2 ? "[%s]: bad array subscript" : "%s: not an array variable", bad == 2 ? b + 1 : a);
     }
     return c->st;
 }
@@ -533,10 +533,10 @@ FN(read) {
     int i, r;
     if (c->oa[3] && !ash_i_duration(c->oa[3], &wait)) ash_i_fail(c, "%s: invalid timeout specification", c->oa[3]);
     if (count && (!ash_i_int(count, &max) || max < 0)) ash_i_fail(c, "%s: invalid number", count);
-    if (c->oa[4] && (!ash_i_int(c->oa[4], &fd) || fd < 0 || fd > 9)) fd = ASH_NFD - 1;
+    if (c->oa[4] && (!ash_i_int(c->oa[4], &fd) || fd > 9)) fd = -1;
     for (i = 0; i < n; i++) is_name(c, c->argv[i]);
     if (arr) is_name(c, arr);
-    if (!(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
+    if (fd < 0 || !(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
     if (c->oa[1] && f->tty && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
     if (c->oa[3] && !wait) return !ash_i_ready(f);
     r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw, b);

@@ -368,7 +368,7 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
     ash_ent **v[2] = {NULL, NULL};
     size_t n[2] = {0, 0}, i[2] = {0, 0};
     ash_above up[2];
-    int w, e, bad = 0, loop = gone;
+    int w, e, bad = 0;
     for (w = 0; w < 2; w++) {
         f[w].name = name[w], f[w].gone = gone >> w & 1;
         memset(&f[w].st, 0, sizeof f[w].st);
@@ -380,12 +380,12 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
         } else if ((e = ash_i_stat(sh, name[w], 1, &f[w].st)) != 0) {
             ash_i_err(c, "%s: %e", name[w], e);
             bad = 1;
-        } else if (f[w].st.type == 'd' && ash_i_loop(d->above[w], &f[w].st)) {
-            loop |= 1 << w;
+        } else if (!bad && f[w].st.type == 'd' && ash_i_loop(d->above[w], &f[w].st)) { /* one side is enough; GNU goes on until both do */
+            ash_i_err(c, "%s: recursive directory loop", name[w]);
+            bad = 1;
         }
     }
-    if (loop == 3) ash_i_err(c, "%s: recursive directory loop", name[gone == 1]); /* one alone ends where the other does */
-    if (bad || loop == 3) return;
+    if (bad) return;
     if (gone) f[gone - 1].st.type = f[2 - gone].st.type;
     if (f[0].st.type != 'd' && f[1].st.type != 'd') {
         files(d, depth > 0);

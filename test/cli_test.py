@@ -199,6 +199,7 @@ def signals():
     want(sh("-c", "trap 'echo bye' EXIT; kill -TERM $$; echo never"), -signal.SIGTERM, None, "", "TERM without a trap")
     want(sh("-c", "kill -INT $$; echo never"), -signal.SIGINT, "", "", "INT")
     want(sh("-c", "trap '' INT; kill -INT $$; echo still"), 0, "still\n", "", "INT ignored")
+    want(sh("-c", "PS4='$(kill -TERM $$)%s '; set -x; :; echo never" % ("x" * 3000)), -signal.SIGTERM, "", None, "TERM while PS4 is expanded")
     want(sh("-c", "sleep 100 & kill $!; wait $!; echo $?"), 0, "143\n", None, "kill a job")
     want(sh("-c", "/bin/sleep 100 & kill -9 $!; wait $!; echo $?"), 0, "137\n", None, "kill -9 a program")
     want(sh("-c", "yes | head -n 1; echo ${PIPESTATUS[@]}"), 0, "y\n141 0\n", "", "SIGPIPE inside")

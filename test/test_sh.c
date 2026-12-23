@@ -15,6 +15,7 @@
 
 #include <shellapi.h>
 #else
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -30,6 +31,17 @@ static int check_(int ok, int line, const char *what) {
     return 0;
 }
 #define CHECK(x) check_((x) != 0, __LINE__, #x)
+
+#if defined(__GLIBC__) && defined(__LP64__)
+#define UNTYPED
+static int32_t g_untyped;
+struct dirent *readdir_(DIR *d) __asm__("readdir"); /* what ash_os.c calls is readdir64, the same under another name */
+struct dirent *readdir(DIR *d) { /* in place of that one: some file systems do not tell what a name is */
+    struct dirent *const e = readdir_(d);
+    if (e && A_GET(&g_untyped)) e->d_type = DT_UNKNOWN;
+    return e;
+}
+#endif
 
 /* ------------------------------------------------------------------ running a script in memory */
 
@@ -333,6 +345,7 @@ static void cancelling(void) {
                                       "yes | \"$SELF\" --sleep", "exec < <(yes); \"$SELF\" --sleep", "\"$SELF\" --sleep < <(yes) | cat", "exec 5> >(sleep 100); yes >&5", "[[ a -nt b ]] || sleep 999999d 999999d 999999d", "read -t 999999d x < <(sleep 999999d)",
 #if !ASH_WIN
                                       "cat fifo", "cat <fifo", "echo x >fifo", "cat fifo | wc", "echo $(cat fifo)", "cat <(cat fifo)", "(echo x >fifo) & wait",
+                                      "umask 077; echo x >fifo", "umask 027; echo x >>fifo", "(umask 077; echo x >fifo) & wait", "umask 027; echo x | tee fifo",
 #endif
     };
     size_t i;
@@ -368,7 +381,12 @@ static void cancelling(void) {
         ash_mem_free(&m);
     }
 #if !ASH_WIN /* both ends in one shell: a command in the background does not keep the one in front from opening the other */
-    IS(run(0, "echo a >fifo & read x <fifo; echo $x; wait; cat <fifo & echo b >fifo; wait; echo $(cat fifo) & echo c >fifo; wait; timeout 0.05 cat fifo; echo $?; cat fifo & kill $!; wait $!; echo $?; rm fifo", NULL), 0, "a\nb\nc\n124\n143\n");
+    IS(run(0, "echo a >fifo & read x <fifo; echo $x; wait; cat <fifo & echo b >fifo; wait; echo $(cat fifo) & echo c >fifo; wait; timeout 0.05 cat fifo; echo $?; cat fifo & kill $!; wait $!; echo $?", NULL), 0, "a\nb\nc\n124\n143\n");
+    for (i = 0; i < 2; i++) { /* and at once, whatever the umask */
+        const int64_t t = ash_i_mono();
+        IS(run(0, i ? "umask 027; echo a >fifo & read x <fifo; echo $x; timeout 0.05 tee fifo <<< b; echo $?; rm fifo" : "umask 077; echo a >fifo & read x <fifo; echo $x; timeout 0.05 tee fifo <<< b; echo $?", NULL), 0, "a\n124\n");
+        CHECK(ms_since(t) < 1500 * SLOW);
+    }
 #endif
     IS(run(0, "echo $(sleep 0.2; echo late) & echo now; wait", NULL), 0, "now\nlate\n");
     IS(run(0, "exec 2>&1; sleep 9 | timeout 0.02 cat & timeout 0.02 yes | sleep 0.1; yes | timeout 0.02 sort >/dev/null; echo ${PIPESTATUS[1]}; kill %1", NULL), 0, "124\n"); /* what is stopped says nothing */
@@ -378,6 +396,7 @@ static void cancelling(void) {
 
 static void closing(void) {
     static const char *const S[] = {
+        "trap 'echo bye' EXIT; sleep 100 &", "trap 'echo bye; sleep 100 &' EXIT", "trap 'echo bye; exit 3' EXIT; yes >/dev/null & (sleep 100 | cat) &",
         "exec < <(yes)", "exec < <(yes); for ((i=0;i<600;i++)); do :; done", "exec < <(yes); read x; echo $x", "exec 3< <(yes) 4< <(seq 99999999); read x <&4; echo $x", "exec < <(yes); (read x; echo $x) | cat",
         "exec < <(cat <(yes)); read x", "exec 5> >(sleep 100); echo x >&5", "yes | sleep 100 & yes >/dev/null & sleep 0.01", "f() { exec < <(yes) 3< <(yes); }; f; read x <&3; cat <(echo $x)", "x=$(seq 2000); { read y; cat; } <<< \"$x\" | tail -n 1",
         /* from here on with another program */
@@ -391,7 +410,7 @@ static void closing(void) {
     int64_t base, now, t, most = 0;
     ash_i_alloc_stats(&base, NULL);
     for (sandbox = 0; sandbox < 2; sandbox++)
-        for (i = 0; i < (sandbox ? 10 : COUNT(S)); i++)
+        for (i = 0; i < (sandbox ? 13 : COUNT(S)); i++)
             for (k = 0; k < FAILS; k++) {
                 const ash_opts o = opts_of(sandbox ? ASH_SANDBOX : 0);
                 ash_shell *sh;
@@ -409,6 +428,7 @@ static void closing(void) {
                 t = ash_i_mono();
                 ash_close(sh);
                 t = ash_i_mono() - t, most = MAX(most, t);
+                if (*S[i] == 't') CHECK(m.out && !strcmp(m.out, "bye\n")); /* it runs, what it leaves behind ends */
                 if (!CHECK(st >= 0 && (k || !m.err_n))) printf("%s (%d): %d %s\n", S[i], k, st, m.err_n ? m.err : "");
                 if (!CHECK(t < 2000000000 * (int64_t)SLOW)) printf("%s (%d): closed after %d ms\n", S[i], k, (int)(t / 1000000));
                 ash_mem_free(&m);
@@ -429,6 +449,28 @@ static void closing(void) {
         CHECK(!ash_eval(sh, "{ \"$SELF\" --argv a || echo no; read y; echo $y; } <<< \"$x\"", ASH_NTS));
         ash_i_thread_fail_at(-1, 0);
         if (!CHECK(m.err_n && !strcmp(m.out, "no\n1\n"))) printf("%s%s", m.out ? m.out : "", m.err ? m.err : "");
+        /* nor does one whose time is over before it starts; and what was a file is a pipe then, in every respect */
+        for (k = 0; k < 2; k++) {
+            ash_shell *const s = ash_i_fork(sh);
+            ash_file *f = NULL, *w = NULL;
+            char b[8];
+            ptrdiff_t n = 0, got;
+            if (!CHECK(s && (s->tok = ash_i_token(sh->tok)) != NULL)) return; /* the one it had: below */
+            if (k && CHECK(!ash_i_ospipe(sh, &f, &w))) {
+                CHECK(!ash_i_write(sh, w, "ne\n", 3) && !ash_i_unread(f, "li", 2));
+                ash_i_file_unref(w);
+                f->seek = 1;
+            } else {
+                f = ash_i_file_mem(sh->fam, "line\n", 5);
+            }
+            ash_i_token_stop(sh->fam, s->tok, 124);
+            CHECK(f && !ash_i_osify(s, f) && A_GET(&f->kind) == F_OS && f->pipe && !f->seek);
+            while (f && n < 5 && (got = ash_i_read(sh, f, b + n, sizeof b - (size_t)n)) > 0) n += got;
+            CHECK(n == 5 && !memcmp(b, "line\n", 5));
+            ash_i_file_unref(f);
+            ash_i_unfork(s);
+            ash_i_token_unref(sh->tok);
+        }
         ash_close(sh);
         ash_mem_free(&m);
     }
@@ -450,7 +492,18 @@ static int listens(void *ctx, int fd, const void *p, size_t n) {
     if (fd == 2 && n < sizeof f->err - (size_t)f->n) memcpy(f->err + f->n, p, n), f->n += (int)n;
     return 0;
 }
+static int host_raise(ash_call *c, int argc, char **argv, void *user) { /* ^C, once */
+    (void)argc, (void)argv;
+    if (!++*(int *)user) ash_i_signal(ash_call_shell(c), T_INT);
+    return 0;
+}
 static void edges(void) {
+    /* what a script does before PS4 brings a ^C, how it ends, what it says */
+    static const struct {
+        const char *first;
+        int st;
+        const char *out;
+    } RAISE[] = {{"", 130, ""}, {"trap 'echo T; exit 3' INT", 3, "T\n"}, {"trap 'echo T' INT", 0, "T\nafter\n"}, {"trap '' INT", 0, "after\n"}};
     static const char *const READ[] = {"cat", "cat -A", "tee", "tee nosuch/a", "head -n 9", "head -c -1", "tail -n 1", "tail -c +2", "wc", "wc -m", "wc -l", "grep b", "grep -c x", "grep -r b -",
         "sort", "uniq", "cut -c 1", "tr a b", "cmp - <(printf 'b\\nab\\342\\202c')", "cmp <(printf 'b\\nab\\342\\202c') -", "diff - /dev/null", "sed p", "sed -n '$p'", "xargs echo", "sha256sum", "crc32", "gzip -c", "zstd -c", "zcat -f"};
     static const char *const TIME[] = {"999999999999999999999d", "2300000001", "9223372036", "106751d", "99999999h", "999999999999m"};
@@ -487,6 +540,62 @@ static void edges(void) {
     IS(run(0, "a[9223372036854775806]=x; echo ${!a[@]} ${a[-1]} ${#a[@]}; a+=(y); echo never", NULL), 1, "9223372036854775806 x 1\n");
     IS(run(0, "a=(1 2 3); a[-3]=z; ((a[9223372036854775807]=1)); ((a[-4]=1)); echo ${a[@]} ${a[9223372036854775807]} $((a[-1]))", NULL), 0, "z 2 3 3\n");
     IS(run(0, "a[-1]=x; echo never", NULL), 1, "");
+    /* from the end: as far as the first element and no further, wherever an index may be; the words are those of Bash */
+    IS(run(0, "exec 2>&1; a=({1..16}); unset 'a[-17]'; echo $? ${#a[@]}; unset 'a[-32]' 'a[-16]' 'a[-9223372036854775807]'; echo $? ${#a[@]} ${!a[@]}", NULL), 0,
+       "t: line 1: unset: [-17]: bad array subscript\n1 16\nt: line 1: unset: [-32]: bad array subscript\nt: line 1: unset: [-9223372036854775807]: bad array subscript\n1 15 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15\n");
+    IS(run(0, "exec 2>&1; a=([3]=x [9]=y); for i in -2 -11 -20 -10 -4 -7; do unset \"a[$i]\"; echo $? ${!a[@]}; done; unset 'a[-1]'; echo $? ${#a[@]}", NULL), 0,
+       "0 3 9\nt: line 1: unset: [-11]: bad array subscript\n1 3 9\nt: line 1: unset: [-20]: bad array subscript\n1 3 9\n0 3 9\n0 3 9\n0 9\n0 0\n");
+    IS(run(0, "exec 2>&1; a=x; for i in -1 -2 1; do unset \"a[$i]\"; echo $? $a; done; unset 'a[0]'; echo $? ${a-gone}; unset 'a[-1]'; echo $?; readonly r=(1); unset 'r[-5]'", NULL), 1,
+       "t: line 1: unset: a: not an array variable\n1 x\nt: line 1: unset: a: not an array variable\n1 x\nt: line 1: unset: a: not an array variable\n1 x\n0 gone\n0\nt: line 1: unset: r: cannot unset: readonly variable\n");
+    IS(run(0, "a=({1..16}); for ((i=1;i<50;i++)); do [[ -v a[-$i] ]] && ((v++)); [ \"${a[-$i]}\" ] && ((g++)); ((${#a[-$i]} && l++)); (a[-$i]+=x) && ((p++)); ((a[-$i])) && ((n++)); done 2>/dev/null; echo $v $g $l $p $n ${#a[@]}", NULL), 0,
+       "16 16 16 16 16 16\n");
+    /* a name in a variable is one, or all digits */
+    IS(run(0, "exec 2>&1; set -- one two; a=(p q); for r in '1[0]' 1junk '@[0]' 'a[1' '1[' 2 02 @ 'a[1]' 'a[-1]' 7; do (echo \"${!r-none}\"); done", NULL), 0,
+       "t: line 1: 1[0]: invalid variable name\nt: line 1: 1junk: invalid variable name\nt: line 1: @[0]: invalid variable name\nt: line 1: a[1: invalid variable name\nt: line 1: 1[: invalid variable name\ntwo\ntwo\none two\nq\nq\nnone\n");
+    /* PS4: what goes wrong in it is not the end; a signal meanwhile is not lost */
+    IS(run(0, "PS4='${nosuch?boom} '; set -x; echo hi; set -u; PS4='$nosuch '; echo there; PS4='${a:b:c:d} '; echo end", NULL), 0, "hi\nthere\nend\n");
+    for (i = 0; i < COUNT(RAISE); i++) {
+        run_t r;
+        int n = -1;
+        o = opts_of(ASH_SANDBOX);
+        memset(&r, 0, sizeof r);
+        ash_io_memory(&io, &r.m);
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "raise", host_raise, &n) && !ash_eval(sh, RAISE[i].first, ASH_NTS))) return;
+        r.st = ash_eval(sh, "pad=$(printf '%02000d' 0); PS4='$(raise)$pad '; set -x; n=1; set +x; echo after", ASH_NTS);
+        CHECK(sh->fam->ended_by == (i ? 0 : T_INT) && !sh->in_trap);
+        ash_close(sh);
+        IS(r, RAISE[i].st, RAISE[i].out);
+    }
+    /* no number is that of a <( ) */
+    IS(run(0, "f() { for u in bogus -1 10 19 99999999999999999999 ''; do read -u \"$u\" x 2>/dev/null; echo -n $?; done; cat ${10}; read -u 3 x 3<<< y; echo $x; }; f <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(echo last)", NULL), 0, "111111last\ny\n");
+    IS(run(0, "mktemp -u 'dirXXX\\no' >/dev/null 2>&1; echo $?; mktemp -u --suffix='\\evil' tXXX >/dev/null 2>&1; echo $?; mktemp -u dirXXX/no 2>/dev/null; echo $?; mktemp -u --suffix=/evil tXXX 2>/dev/null; echo $?", NULL), 0, ASH_WIN ? "1\n1\n1\n1\n" : "0\n0\n1\n1\n");
+    /* links that lead back. GNU diff goes on until both sides do, du says nothing; to end there and to say so is what was asked for */
+    {
+        run_t r = run(0, "mkdir k; ln -s . k/self 2>/dev/null", NULL);
+        const int links = !r.st;
+        ash_mem_free(&r.m);
+        CHECK(links || ASH_WIN);
+        if (links) {
+            t = ash_i_mono();
+            IS(run(0, "exec 2>&1; cd k; mkdir -p a b/sub c d/x; echo same | tee a/f b/f b/sub/f c/f >/dev/null; ln -s . a/sub; ln -s x d/y; diff -r a b; echo $?; diff -r b a; echo $?; diff -rN c a; echo $?; diff -r d d; echo $?; "
+                      "mkdir -p g/{0..22} l; for i in {0..21}; do ln -s ../$((i+1)) g/$i/p; ln -s ../$((i+1)) g/$i/q; done; ln -s . l/p; ln -s . l/q; diff -r l g/0; echo $?; diff -r g/0 l 2>&1 | wc -l", NULL), 0,
+               "diff: a/sub: recursive directory loop\n2\ndiff: a/sub: recursive directory loop\n2\ndiff: a/sub: recursive directory loop\n2\n0\ndiff: l/p: recursive directory loop\ndiff: l/q: recursive directory loop\n2\n2\n");
+            CHECK(ms_since(t) < 1500 * SLOW);
+            IS(run(0, "exec 2>&1; cd k; mkdir u u/s; ln -s .. u/s/up; echo 1 >u/f; du -L u >/dev/null; echo $?; du -aL u 2>/dev/null | cut -f 2; for x in '-L d' '-L d/x d/y' u; do du $x >/dev/null; echo $?; done", NULL), 0,
+               "du: u/s/up: recursive directory loop\n1\nu/f\nu/s\nu\n0\n0\n0\n");
+            IS(run(0, "cd k; mkdir -p o m/s; echo 1 | tee o/f m/s/f >/dev/null; ln -s ../o m/o; ln -s nosuch m/dead; ln -s . m/me; chmod 640 o/f; chmod 750 o; chmod -R 700 m; echo $?; ln -s m n; chmod -R u-w,g=x n; echo $?; chmod -R u+w m", NULL), 0, "0\n0\n");
+#ifdef UNTYPED
+            A_SET(&g_untyped, 1);
+            IS(run(0, "cd k; chmod -R 710 m 2>&1; echo $?; find m | wc -l; grep -r 1 m; ls -F m; cp -r m m2; find m2 -type l | wc -l; rm -r m2; ls o", NULL), 0, "0\n6\nm/s/f:1\ndead@\nme@\no@\ns/\n3\nf\n");
+            A_SET(&g_untyped, 0);
+#endif
+#if !ASH_WIN
+            IS(run(0, "cd k; stat -c '%a %n' o o/f m m/s m/s/f; (umask 077; echo x >new; ln -s to way; echo y >way); (umask 0; echo z >>way; echo z >>new); (umask 077; set -C; echo n >new) 2>/dev/null; echo $?; stat -c '%a %n' new to; cat to", NULL), 0,
+               "750 o\n640 o/f\n710 m\n710 m/s\n710 m/s/f\n1\n600 new\n600 to\ny\nz\n");
+#endif
+        }
+        IS(run(0, "rm -r k; ls", NULL), 0, "");
+    }
     IS(run(0, "a=(1 2 3); echo \"<${a[@]:9223372036854775807:1}><${a[@]:1:9223372036854775807}>\"; s=abc; echo \"<${s:9223372036854775807:9223372036854775807}><${s:1:9223372036854775807}><${s: -9223372036854775807}>\"", NULL), 0, "<><2 3>\n<><bc><>\n");
     /* a repetition of repetitions: an error, and at once */
     for (i = 0; i < COUNT(BIG); i++) {

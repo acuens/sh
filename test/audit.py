@@ -252,7 +252,7 @@ ALLOWED = {
     "src/ash_builtins_pack.c": {"ash_internal.h", "acuens_pack.h"},
     "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h"} | POSIX,
     "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "signal.h", "termios.h", "unistd.h", "windows.h"},
-    "test/test_sh.c": {"ash_internal.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
+    "test/test_sh.c": {"ash_internal.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
     "test/embed_test.c": {"acuens_sh.h", "stdio.h", "string.h"},
     "test/fuzz_entry.c": {"acuens_sh.h", "stdlib.h", "string.h"},
 }

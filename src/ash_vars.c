@@ -336,12 +336,12 @@ int ash_i_unset_at(ash_shell *sh, const char *name, int64_t i) {
     size_t k;
     if (!it) return 0;
     if (it->flags & V_READONLY) return 1;
-    if (!(it->flags & V_ARRAY)) return i == 0 ? ash_i_unset(sh, name) : 0;
-    if (i < 0) i += ash_i_top(it);
-    if (!ash_i_elem(it, i)) return 0;
-    if (!(it = ash_i_own(sh, name))) return ash_i_oom(sh), 0;
-    for (k = 0; it->arr[k].i != i; k++) {
+    if (!(it->flags & V_ARRAY)) return i ? 3 : ash_i_unset(sh, name);
+    if (i < 0 && (i += ash_i_top(it)) < 0) return 2;
+    for (k = 0; k < it->arr_n && it->arr[k].i != i; k++) {
     }
+    if (k == it->arr_n) return 0;
+    if (!(it = ash_i_own(sh, name))) return ash_i_oom(sh), 0;
     ash_i_free(it->arr[k].s);
     for (it->arr_n--; k < it->arr_n; k++) it->arr[k] = it->arr[k + 1];
     return 0;

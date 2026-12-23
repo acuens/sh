@@ -543,7 +543,7 @@ int ash_i_set_quiet(ash_shell *sh, const char *name, const char *v, int flags); 
 int ash_i_set_at(ash_shell *sh, const char *name, int64_t i, const char *v);
 int ash_i_set_arr(ash_shell *sh, const char *name, char *const *v, size_t n); /* a new array */
 int ash_i_unset(ash_shell *sh, const char *name); /* 0; else it is read-only */
-int ash_i_unset_at(ash_shell *sh, const char *name, int64_t i);
+int ash_i_unset_at(ash_shell *sh, const char *name, int64_t i); /* 1: read-only; 2: i is before the first element; 3: no array */
 ash_item *ash_i_own(ash_shell *sh, const char *name); /* to be changed: a copy when it was shared, V_UNSET when new; NULL: no memory */
 int ash_i_flag(ash_shell *sh, const char *name, int add, int del); /* creates it V_UNSET */
 int ash_i_hide(ash_shell *sh, const char *name); /* saves it for ash_i_unhide */

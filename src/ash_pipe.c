@@ -419,14 +419,15 @@ int ash_i_pump(ash_shell *sh, ash_file *from, ash_file *to, int thread, int crlf
 /* What they are, not who holds them. Some look at f->kind, seek and tty without the lock: no file that programs cannot
  * read from is one of the disk or a terminal, but for a terminal that was given something back. */
 static void trade(ash_file *f, ash_file *g) {
-    const int kind = f->kind, own = f->own, tty = f->tty, pipe = f->pipe, host_fd = f->host_fd;
+    const int kind = f->kind, own = f->own, seek = f->seek, tty = f->tty, pipe = f->pipe, host_fd = f->host_fd;
     char t[CONTENT];
     memcpy(t, &f->os, CONTENT);
     memcpy(&f->os, &g->os, CONTENT);
     memcpy(&g->os, t, CONTENT);
     f->own = g->own, f->pipe = g->pipe, f->host_fd = g->host_fd;
+    if (seek != g->seek) f->seek = g->seek;
     if (tty != g->tty) f->tty = g->tty;
-    g->own = (uint8_t)own, g->tty = (uint8_t)tty, g->pipe = (uint8_t)pipe, g->host_fd = (int8_t)host_fd;
+    g->own = (uint8_t)own, g->seek = (uint8_t)seek, g->tty = (uint8_t)tty, g->pipe = (uint8_t)pipe, g->host_fd = (int8_t)host_fd;
     A_SET(&f->kind, g->kind);
     g->kind = kind;
 }
@@ -459,15 +460,17 @@ int ash_i_osify(ash_shell *sh, ash_file *f) {
     ash_i_unlock(&f->m);
     if (e) return e;
     if (src->kind == F_MEM && src->mem.n - src->at <= 4096) { /* fits in any pipe */
-        e = ash_i_os_write(sh, w, src->mem.p + src->at, src->mem.n - src->at);
+        w->pipe = 0; /* so nothing waits, and nothing stops it half-way */
+        e = ash_i_os_write(NULL, w, src->mem.p + src->at, src->mem.n - src->at);
         ash_i_file_unref(w);
     } else {
         ash_i_file_ref(src);
-        if ((e = ash_i_pump(sh, src, w, 2, 0)) != 0) { /* no thread: nothing of it is lost */
-            ash_i_lock(&f->m);
-            trade(f, src);
-            ash_i_unlock(&f->m);
-        }
+        e = ash_i_pump(sh, src, w, 2, 0);
+    }
+    if (e) { /* no thread: nothing of it is lost */
+        ash_i_lock(&f->m);
+        trade(f, src);
+        ash_i_unlock(&f->m);
     }
     return e;
 }

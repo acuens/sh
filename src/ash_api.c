@@ -175,6 +175,7 @@ int ash_open(ash_shell **out, const ash_opts *o) {
     return ASH_OK;
 }
 
+static int finish(ash_shell *sh, int wait);
 void ash_close(ash_shell *sh) {
     ash_fam *fam;
     int64_t end;
@@ -182,7 +183,7 @@ void ash_close(ash_shell *sh) {
     if (!sh) return;
     fam = sh->fam;
     if (sh->tok) {
-        if (!sh->finished && sh->trap[T_EXIT]) ash_finish(sh);
+        finish(sh, 0);
         ash_i_token_stop(fam, sh->tok, 143);
     }
     for (i = 0; i < ASH_NFD; i++) ash_i_set_fd(sh, i, NULL); /* whoever waits for these to be read is told that nobody will */
@@ -265,17 +266,17 @@ int ash_eval_file(ash_shell *sh, const char *path) {
     return e;
 }
 
-int ash_finish(ash_shell *sh) {
+static int finish(ash_shell *sh, int wait) {
     char saved[128];
     int st;
-    if (!sh || !sh->top) return ASH_ERR_ARG;
     ash_i_block_pipe_signal(saved, 1);
     A_SET(&sh->fam->steps, 0);
-    st = ash_i_finish(sh, 1);
+    st = ash_i_finish(sh, wait);
     result(sh, 0); /* what stopped it does not stop what comes next */
     ash_i_block_pipe_signal(saved, 0);
     return st;
 }
+int ash_finish(ash_shell *sh) { return sh && sh->top ? finish(sh, 1) : ASH_ERR_ARG; }
 void ash_cancel(ash_shell *sh) {
     if (sh) ash_i_token_stop(sh->fam, sh->tok, 143);
 }

@@ -357,11 +357,15 @@ static void du_one(void *ctx, const ash_ent *x) {
         ash_i_err(c, "cannot access '%s': %e", c->path->p, e);
         return;
     }
-    if ((d->all || (s.type != 'd' && s.nlink > 1)) && s.ino && du_again(d, s.dev, s.ino)) return; /* so there is no loop either */
+    if (c->o & D_L && s.type == 'd' && ash_i_loop(c->above, &s)) { /* GNU leaves it out and says nothing */
+        ash_i_err(c, "%s: recursive directory loop", c->path->p);
+        return;
+    }
+    if ((d->all || (s.type != 'd' && s.nlink > 1)) && s.ino && du_again(d, s.dev, s.ino)) return;
     d->sum = !(c->o & (D_b | D_APPARENT)) ? s.blocks * 512 : s.type == 'f' || s.type == 'l' ? s.size : 0;
     if (s.type == 'd') {
         d->level++;
-        e = ash_i_each(c, NULL, du_one, d);
+        e = ash_i_each(c, c->o & D_L ? &s : NULL, du_one, d);
         d->level--;
         if (e) ash_i_err(c, "cannot read directory '%s': %e", c->path->p, e);
     }

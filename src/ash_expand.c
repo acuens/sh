@@ -286,13 +286,13 @@ static void variable(ex *x, const ash_part *p) {
             char *const t = keep(x, v.s), *const b = strchr(t, '[');
             const size_t l = strlen(t);
             idx = NULL;
-            if (b && t[l - 1] == ']') {
+            if (b && IS_NAME1(*t) && t[l - 1] == ']') {
                 t[l - 1] = 0, *b = 0;
                 memset(&tmp, 0, sizeof tmp);
                 tmp.lit = b + 1;
                 idx = &tmp;
             }
-            if (!ash_i_isname(t, strlen(t)) && !IS_DIGIT(*t) && !((*t == '@' || *t == '*') && !t[1])) bad(x, "%s: invalid variable name", v.s);
+            if (!ash_i_isname(t, strlen(t)) && !(IS_DIGIT(*t) && !t[strspn(t, "0123456789")]) && !((*t == '@' || *t == '*') && !t[1])) bad(x, "%s: invalid variable name", v.s);
             name = t;
         }
     }
@@ -554,7 +554,9 @@ void ash_i_trace_text(ash_shell *sh, const char *s) {
     ash_i_fmt(&t, "<<\1\n%s.\n\1\n", ps4); /* it is expanded as a here-document is; the full stop for a \ at its end */
     ash_i_parse_init(&p, sh, ash_i_str(&t), t.n, sh->line);
     sh->opts ^= O_XTRACE;
+    sh->in_trap++; /* a signal waits until this is over: it would end the shell here, or run a trap that does */
     ps4 = ash_i_parse(&p, &g) > 0 ? sh->prog = g, ash_i_expand1(sh, g->root->re->w) : NULL;
+    sh->in_trap--;
     sh->opts ^= O_XTRACE;
     sh->prog = old;
     ash_i_prog_unref(g);

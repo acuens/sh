@@ -47,7 +47,8 @@ export local declare shopt getopts jobs kill wait ...`).
 | `find` | no `-printf`, `-xtype`, `-atime`, `-ctime`; `-exec`, `-delete`, `-prune`, `-perm`, `-mtime`, `-newer` are there |
 | `sort` | no `-g`, `-M`, `-d`, `-i`; order is by bytes, as with `LC_ALL=C` |
 | `grep` | no `-P`; `-E` has `\b \w \s \<`, back-references |
-| `diff` | normal and `-u`; no `-w`, `-b`, `-B`; an empty name is an error with `-rN` as well |
+| `diff` | normal and `-u`; no `-w`, `-b`, `-B`; an empty name is an error with `-rN` as well; `-r` ends at a link that leads back on one side, GNU where both do |
+| `du -L` | a link that leads back is an error, not silence |
 | `unset` | `unset 'a[]'` and `unset '1[0]'` are errors, not silence |
 | `date -d` | `now`, `@SECONDS`, `YYYY-MM-DD [HH:MM[:SS]] [Z\|+HH:MM]`; no "yesterday" |
 | `tr` | bytes; `cut -c`, `wc -m`, patterns and `${#x}` count UTF-8 characters |

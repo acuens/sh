@@ -1389,11 +1389,12 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     if ((p = os_path(sh, path, &b, &e)) != NULL) {
         const int fl = (how & HOW_READ ? how & HOW_WRITE ? O_RDWR : O_RDONLY : O_WRONLY) | (how & HOW_CREATE ? O_CREAT : 0) | (how & HOW_TRUNC ? O_TRUNC : 0) |
                        (how & HOW_APPEND ? O_APPEND : 0) | (how & HOW_EXCL ? O_EXCL : 0) | O_CLOEXEC | O_NOCTTY;
+        fd = -1;
         if (how & HOW_CREATE && sh->mask != sh->fam->mask0) { /* umask in a subshell: not the one of the process */
             fd = open(p, fl | O_EXCL, (mode_t)(mode & ~sh->mask));
             if (fd >= 0) (void)fchmod(fd, (mode_t)(mode & ~sh->mask));
-            else if (errno == EEXIST && !(how & HOW_EXCL)) fd = open(p, fl & ~O_CREAT);
-        } else { /* that of a FIFO waits for the other end */
+        }
+        if (fd < 0) { /* there already, or an error that comes again; that of a FIFO waits for the other end */
             ash_blocked w;
             struct stat s;
             if (sh->self_job && !stat(p, &s) && S_ISFIFO(s.st_mode)) ash_i_started(sh, -1); /* perhaps the shell that waits for $! is the other end */
