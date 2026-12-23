@@ -141,7 +141,7 @@ int ash_i_absolute(ash_shell *sh, const char *p, ash_buf *b) {
     const int e = start_of(sh, &p, b, &root);
     if (e) return e;
     walk_path(b, root, p, strlen(p));
-    return b->err ? E_NOMEM : 0;
+    return b->err ? ash_i_oom(sh), E_NOMEM : 0;
 }
 int ash_i_realpath(ash_shell *sh, const char *path, int missing, ash_buf *b) {
     ash_buf todo = {0}, link = {0};
@@ -173,7 +173,7 @@ int ash_i_realpath(ash_shell *sh, const char *path, int missing, ash_buf *b) {
             if (++links > 40) e = E_LOOP;
         }
     }
-    if (!e && (b->err || todo.err)) e = E_NOMEM;
+    if (b->err || todo.err || link.err) ash_i_oom(sh), e = E_NOMEM;
     ash_i_bfree(&todo);
     ash_i_bfree(&link);
     return e;
@@ -526,7 +526,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     }
     if ((*f = ash_i_file_os(sh->fam, (ash_os)h, 1)) != NULL) return 0;
     if (how & HOW_EXCL) ash_i_unlink(sh, path); /* nobody will know of it */
-    return E_NOMEM;
+    return ash_i_oom(sh), E_NOMEM;
 }
 
 static int new_symlink(ash_shell *sh, const wchar_t *w, const char *path, const char *target) {
@@ -534,7 +534,7 @@ static int new_symlink(ash_shell *sh, const wchar_t *w, const char *path, const 
     ash_stat st;
     wchar_t *t;
     DWORD fl = 2; /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
-    int e = 0;
+    int e = E_NOMEM;
     const int abs = ash_i_is_abs(target);
     ash_i_put(&b, path, abs ? 0 : (size_t)(ash_i_base(path) - path));
     ash_i_puts(&b, target);
@@ -605,7 +605,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
     if (e) return e;
     if (!(u = ash_i_alloc(sizeof *u))) {
         CloseHandle(h);
-        return E_NOMEM;
+        return ash_i_oom(sh), E_NOMEM;
     }
     e = E_INVAL;
     if (DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, u, sizeof *u, &got, NULL) && got > 20) {
@@ -620,7 +620,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
                 if (len > 4 && s[0] == '\\' && s[1] == '?' && s[2] == '?' && s[3] == '\\') s += 4, len -= 4;
                 narrow(b, s, (int)len);
                 slashes(b);
-                e = b->err ? E_NOMEM : 0;
+                e = b->err ? ash_i_oom(sh), E_NOMEM : 0;
             }
         }
     }
@@ -1413,6 +1413,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
             }
         }
         if (!e && !(*f = ash_i_file_os(sh->fam, fd, 1))) {
+            ash_i_oom(sh);
             e = E_NOMEM;
             if (how & HOW_EXCL) unlink(p); /* nobody will know of it */
         }
@@ -1458,6 +1459,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *out) {
     while (p) {
         ssize_t k;
         if (ash_i_room(out, cap)) {
+            ash_i_oom(sh);
             e = E_NOMEM;
             break;
         }
@@ -1941,7 +1943,7 @@ int ash_i_which(ash_shell *sh, const char *name, ash_buf *b) {
         b->n = 0;
         ash_i_put(b, n ? s : ".", n ? n : 1);
         ash_i_push_name(b, name);
-        if (b->err) return E_NOMEM;
+        if (b->err) return ash_i_oom(sh), E_NOMEM;
         e = try_exe(sh, b);
         if (!e) {
             if (ash_i_is_abs(b->p)) {

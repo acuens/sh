@@ -253,7 +253,7 @@ static const char *text(ash_call *c, uint64_t v, int what) { /* 0, 1: the name o
     const char *s;
     if (what == 2 && c->o & L_h) ash_i_human(&b, v);
     else if (what == 2 || c->o & L_n || ash_i_user((uint32_t)v, what, &b)) b.n = 0, ash_i_putu(&b, v);
-    s = ash_i_adup(&c->sh->mem, ash_i_str(&b), b.n);
+    s = b.err ? NULL : ash_i_adup(&c->sh->mem, ash_i_str(&b), b.n);
     ash_i_bfree(&b);
     if (!s) ash_i_xoom(c);
     return s;
@@ -352,7 +352,7 @@ static void ls_dir(ls *l, int head) {
             b->p[b->n = len] = 0;
         }
     }
-    ash_i_sort((void **)p, k, item_cmp, l);
+    if (ash_i_sort((void **)p, k, item_cmp, l)) ash_i_xoom(c);
     show_items(l, p, k, 1);
     for (i = 0; o & L_R && i < k; i++) {
         const char *const s = p[i]->name;
@@ -386,7 +386,7 @@ FN(ls) {
         else if (x->st.type == 'd' && !(o & L_d)) p[(size_t)c->argc - ++dirs] = x;
         else p[files++] = x;
     }
-    ash_i_sort((void **)p, files, item_cmp, &l), ash_i_sort((void **)p + c->argc - dirs, dirs, item_cmp, &l);
+    if (ash_i_sort((void **)p, files, item_cmp, &l) || ash_i_sort((void **)p + c->argc - dirs, dirs, item_cmp, &l)) ash_i_xoom(c);
     show_items(&l, p, files, 0);
     l.shown = files > 0;
     for (i = (size_t)c->argc - dirs; i < (size_t)c->argc; i++) {
@@ -854,7 +854,7 @@ static void stat_fmt(ash_call *c, const char *f, const char *name, const ash_sta
         if (num) ash_i_putu(v, n);
         if (from[1] == '0')
             for (; (size_t)width > v->n; width--) ash_i_outc(c, '0');
-        ash_i_outf(c, from[1] == '-' ? "%-*s" : "%*s", width, ash_i_str(v));
+        ash_i_outf(c, from[1] == '-' ? "%-*s" : "%*s", width, ash_i_xstr(c, v));
     }
 }
 FN(stat) {
@@ -899,7 +899,7 @@ FN(mktemp) {
     ash_i_fmt(p, "%s%s", t, c->oa[2]);
     t = ash_i_xstr(c, p);
     if (!e) e = ash_i_mktemp(c->sh, t, o & D, o & U, r);
-    if (!e) ash_i_outf(c, "%s\n", ash_i_str(r));
+    if (!e) ash_i_outf(c, "%s\n", ash_i_xstr(c, r));
     else if (o & Q) return 1;
     else if (e == E_INVAL) ash_i_err(c, "too few X's in template '%s'", arg);
     else ash_i_err(c, "failed to create %s via template '%s': %e", o & D ? "directory" : "file", t, e);
@@ -919,7 +919,7 @@ static int names(ash_call *c, unsigned o, int link) { /* o: e, m, q, z; s: links
             c->st = 1;
             continue;
         }
-        ash_i_outs(c, ash_i_str(b));
+        ash_i_outs(c, ash_i_xstr(c, b));
         if (!(o & 32) || c->argc > 1) ash_i_outc(c, o & 8 ? 0 : '\n');
     }
     return c->st;

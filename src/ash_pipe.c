@@ -266,9 +266,10 @@ int ash_i_write(ash_shell *sh, ash_file *f, const void *p, size_t n) {
     }
 }
 
-void ash_i_unread(ash_file *f, const void *p, size_t n) {
+int ash_i_unread(ash_file *f, const void *p, size_t n) {
     int64_t at;
-    if (!n || !f) return;
+    int e = 0;
+    if (!n || !f) return 0;
     ash_i_lock(&f->m);
     if (f->kind == F_MEM) {
         f->at -= n <= f->at ? n : f->at;
@@ -281,10 +282,12 @@ void ash_i_unread(ash_file *f, const void *p, size_t n) {
             f->mem = b;
             f->at = 0;
         } else {
+            e = E_NOMEM;
             ash_i_bfree(&b);
         }
     }
     ash_i_unlock(&f->m);
+    return e;
 }
 
 int ash_i_is_pipe(ash_file *f, ash_os *os) {
@@ -345,12 +348,13 @@ typedef struct pump {
     ash_shell s; /* only fam and tok */
     ash_file *from, *to;
     int crlf;
+    char b[PUMP + 1];
 } pump;
 
 static void pump_run(pump *u) {
-    char *b = (char *)ash_i_alloc(PUMP + 1);
+    char *const b = u->b;
     int cr = 0;
-    while (b) {
+    for (;;) {
         ptrdiff_t n = ash_i_read(&u->s, u->from, b + cr, PUMP);
         if (n <= 0) {
             if (cr) (void)ash_i_write(&u->s, u->to, b, 1);
@@ -375,7 +379,6 @@ static void pump_run(pump *u) {
         if (n && ash_i_write(&u->s, u->to, b, (size_t)n)) break;
         if (cr) b[0] = '\r';
     }
-    ash_i_free(b);
     ash_i_file_unref(u->from);
     ash_i_file_unref(u->to);
 }
@@ -528,4 +531,11 @@ int ash_i_tick(ash_shell *sh, unsigned n) {
         ash_i_token_stop(fam, first(sh->tok), 124);
     }
     return ash_i_stopped(sh);
+}
+int ash_i_spend(ash_shell *sh, size_t n) {
+    int why;
+    n += sh->spent;
+    sh->spent = n & 1023;
+    if (n < 1024 || !(why = ash_i_tick(sh, (unsigned)(n >> 10)))) return 0;
+    return sh->top && sh->trap[A_GET(&sh->fam->sig)] ? ash_i_token_why(sh->tok) : why;
 }

@@ -168,3 +168,7 @@ mkdir -p d/e; echo x >d/e/f; ln -s .. d/e/up; ln -s . d/self; ln -s ../../d d/e/
 mkdir -p a/x b/x; echo 1 >a/x/f; echo 2 >b/x/f; ln -s .. a/x/up; ln -s .. b/x/up; diff -r a b; echo $?; rm b/x/up; mkdir b/x/up; diff -r a b; echo $?
 ### du names a thing once [linux]
 mkdir s; head -c 5000 bin >s/f; ln s/f s/g; du -b s | wc -l; du -ab s | wc -l; du -b s s; du -bc s/f s/g | wc -l
+### sed reads a directory
+sed 'r tree' a.txt; echo $?; sed '2R tree' a.txt; echo $?; sed 'r nosuch' noeol; sed 'R a.txt' noeol; echo; echo $?
+### sed queues what comes after a line
+printf x >x; : >e; for i in 'r nosuch' 'r e' 'R nosuch' 'R e' 'R x' '$R x' '3r x' '3R a.txt' '1R a.txt;1R x;1R x;1R a.txt' '3a\' '$!N;R a.txt' 'R x;q'; do echo "== $i"; sed "$i" noeol; done; sed '3r nosuch' noeol a.txt; sed -n 'R x' noeol; sed -s '$r x' noeol noeol

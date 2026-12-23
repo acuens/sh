@@ -21,7 +21,7 @@ acuens/sh is a POSIX shell with the everyday Bash additions and nearly sixty too
 - **An allocation that fails is never silent**: the script ends with `ASH_ERR_NOMEM` or the tool says so. Tools
   are written with the `x` functions, which jump back to `ash_i_call`; whatever must be released is
   registered with `ash_i_later` first.
-- **Every loop over input counts**: `ash_i_tick`, so that `max_steps` and `ash_cancel` reach it. Nothing takes
+- **Every loop over input counts**: `ash_i_tick`, or `ash_i_spend` for bytes, so that `max_steps` and `ash_cancel` reach it. Nothing takes
   exponential time, whatever the pattern, the word or the script.
 - **Limits are in the header** and in `test/invariants.json`; the audit compares them.
 - **Zero warnings** with `-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off`: GCC, Clang,

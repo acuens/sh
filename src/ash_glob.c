@@ -123,7 +123,7 @@ int ash_i_match_n(ash_shell *sh, const char *p, const char *s, size_t n, int fla
             star = p, from = s;
             continue;
         }
-        if (!(++rounds & 4095) && ash_i_tick(sh, 1)) return 0;
+        if (!(++rounds & 4095) && ash_i_spend(sh, 1024)) return 0;
         if (*p && one(&q, ash_i_char(&t, e), flags & M_NOCASE)) {
             p = q, s = t;
         } else if (star) {
@@ -171,7 +171,7 @@ ptrdiff_t ash_i_match_part(ash_shell *sh, const char *p, const char *s, size_t n
         }
         if (!live || i == (end ? 0 : n)) break;
         if ((work += m + 1) > 4096) {
-            if (ash_i_tick(sh, (unsigned)(work >> 12))) return -1;
+            if (ash_i_spend(sh, work >> 2)) return -1;
             work = 0;
         }
         if (end) i = ash_i_back(s, i);
@@ -324,6 +324,7 @@ int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l) {
     memset(&w, 0, sizeof w);
     w.sh = sh;
     step(&w, pat);
+    if (w.path.err) w.err = 1;
     ash_i_bfree(&w.path);
     if (!w.err) w.err = ash_i_sort((void **)w.v, (size_t)w.n, by_name, NULL);
     for (i = 0; i < w.n && !w.err; i++)

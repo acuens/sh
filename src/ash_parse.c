@@ -419,6 +419,7 @@ typedef struct brace {
 #define A(k) (((atom *)(void *)x->b->p)[k])
 
 static void atoms(brace *x, const void *v, size_t n) {
+    (void)ash_i_spend(x->p->sh, n * 4);
     if ((x->atoms += n) > MAX_BRACE_ATOMS) {
         tell(x->p, x->p->line, "brace expansion: more than %d words", (int)MAX_BRACE);
         fail(x->p);
@@ -1052,6 +1053,7 @@ static ash_node *list(ash_parser *p, int nl) {
 void ash_i_parse_init(ash_parser *p, ash_shell *sh, const char *s, size_t n, int line) {
     memset(p, 0, sizeof *p);
     p->sh = sh, p->s = s, p->n = n, p->line = line;
+    (void)ash_i_spend(sh, n);
 }
 
 int ash_i_parse(ash_parser *p, ash_prog **out) {

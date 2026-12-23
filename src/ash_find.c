@@ -218,7 +218,11 @@ static int eval(find *f, pred *p) {
             return ash_i_match_n(f->c->sh, p->s, s, *s == '/' ? 1 : strcspn(s, "/"), p->type == P_INAME ? M_NOCASE : 0);
         case P_PATH: case P_WHOLENAME: return ash_i_match(f->c->sh, p->s, path, 0);
         case P_IPATH: return ash_i_match(f->c->sh, p->s, path, M_NOCASE);
-        case P_REGEX: case P_IREGEX: return ash_i_re_exec(p->re, path, c->path->n, 0, NULL) > 0;
+        case P_REGEX: case P_IREGEX: {
+            const int r = ash_i_re_exec(p->re, path, c->path->n, 0, NULL);
+            if (r < 0) ash_i_die(c, "error in regular expression matcher");
+            return r;
+        }
         case P_TYPE: return strchr(p->s, f->type) != NULL;
         case P_SIZE: return compare(p, (int64_t)((stat_of(f)->size + p->mode - 1) / p->mode));
         case P_NEWER: case P_NEWERMT: return stat_of(f)->mtime > p->n;

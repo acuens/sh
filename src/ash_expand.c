@@ -52,6 +52,9 @@ static char *keep(ex *x, const char *s) {
     if (!d) stop(x, J_EXIT);
     return d;
 }
+static void spend(ex *x, size_t n) {
+    if (ash_i_spend(x->sh, n) && ash_i_rest(x->sh)) ASH_THROW(x->env);
+}
 static void put(ex *x, const char *s, size_t n, int attr) {
     const size_t max = x->sh->fam->max_expand;
     if (n > max || x->t.n > max - n) too_big(x, "expansion");
@@ -109,6 +112,7 @@ static void value(ex *x, const char *name, const ash_word *idx, val *o) {
         if (idx && (all || !it)) { /* PIPESTATUS and its like are no variables */
             o->n = ash_i_list(sh, name, &o->v, &o->at);
             if (o->n < 0) lost(x);
+            spend(x, (size_t)o->n * 8);
             if (all) {
                 o->list = idx->lit[0];
                 return;
@@ -172,6 +176,7 @@ static void changed(ex *x, const how *h, const char *s, int attr) {
     const size_t n = strlen(s), before = x->t.n;
     const int op = h->op, end = op == '%' || op == 'R' || op == 'E';
     size_t i, l, from = 0;
+    if (op) spend(x, n);
     switch (op) {
         case '#': case 'L': case 'B': case '%': case 'R': case 'E':
             l = (size_t)ash_i_match_part(x->sh, h->pat, s, n, end, op != '#' && op != '%', &x->b);
@@ -189,7 +194,8 @@ static void changed(ex *x, const how *h, const char *s, int attr) {
                     i = (size_t)(f - s), l = strlen(h->pat);
                 } else {
                     l = (size_t)ash_i_match_part(x->sh, h->pat, s + i, n - i, 0, 1, &x->b);
-                    if (ash_i_tick(x->sh, 1) || (l == NONE && *h->pat == '*')) break; /* nor will it further on */
+                    spend(x, 1024);
+                    if (l == NONE && *h->pat == '*') break; /* nor will it further on */
                 }
                 if (l == NONE || !l) {
                     i += next_char(s + i, n - i);
@@ -231,6 +237,7 @@ static void changed(ex *x, const how *h, const char *s, int attr) {
         }
         default: put(x, s, n, attr);
     }
+    if (x->b.err) lost(x);
     if (attr & QU && x->t.n == before) mark(x, EMP);
 }
 
@@ -306,7 +313,10 @@ static void variable(ex *x, const ash_part *p) {
         stop(x, J_EXIT);
     }
     if (p->len) {
-        number(x, v.list ? v.n : v.s ? (int64_t)ash_i_utf8_len(v.s, strlen(v.s)) : 0, q);
+        s = v.s ? v.s : "";
+        before = strlen(s);
+        spend(x, before);
+        number(x, v.list ? v.n : (int64_t)ash_i_utf8_len(s, before), q);
         return;
     }
     if (alt && (p->colon ? empty : !set) != (op == '+')) { /* the word counts */
@@ -502,6 +512,7 @@ static void fields(ex *x, ash_list *l) {
 static char *build(ash_shell *sh, const ash_word *w, int how, ash_list *l) {
     ex x;
     char *volatile r = NULL;
+    if (ash_i_spend(sh, 16) && ash_i_rest(sh)) return NULL;
     if (w->lit && !strpbrk(w->lit, how == WORDS ? "~*?[" : "~")) {
         r = ash_i_keep(sh, w->lit);
         return l && ash_i_add(sh, l, r) ? NULL : r;
@@ -510,6 +521,7 @@ static char *build(ash_shell *sh, const ash_word *w, int how, ash_list *l) {
     x.sh = sh, x.split = how == WORDS;
     if (!ASH_CATCH(x.env)) {
         word_in(&x, w, how == VALUE);
+        spend(&x, x.t.n);
         if (l) fields(&x, l), r = AT;
         else r = keep(&x, marked(&x, x.t.n, SPECIAL[how]));
     }
@@ -554,8 +566,14 @@ void ash_i_trace_text(ash_shell *sh, const char *s) {
         ash_i_put(&t, ps4, strlen(ps4) - 2);
     }
     ash_i_fmt(&t, "%s\n", s);
-    if (!t.err && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], t.p, t.n);
+    if (t.err) ash_i_oom(sh);
+    else if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], t.p, t.n);
     ash_i_bfree(&t);
+}
+void ash_i_trace_buf(ash_shell *sh, ash_buf *b) {
+    if (b->err) ash_i_oom(sh);
+    else ash_i_trace_text(sh, ash_i_str(b));
+    ash_i_bfree(b);
 }
 void ash_i_quote_all(ash_buf *b, char *const *v, int n) {
     int i;
@@ -568,8 +586,7 @@ void ash_i_quote_all(ash_buf *b, char *const *v, int n) {
 void ash_i_trace(ash_shell *sh, int argc, char **argv) {
     ash_buf b = {0};
     ash_i_quote_all(&b, argv, argc);
-    ash_i_trace_text(sh, ash_i_str(&b));
-    ash_i_bfree(&b);
+    ash_i_trace_buf(sh, &b);
 }
 
 static void trace(ash_shell *sh, const ash_assign *a, const char *idx, const char *s, const ash_list *l) {
@@ -580,8 +597,7 @@ static void trace(ash_shell *sh, const ash_assign *a, const char *idx, const cha
     if (!s) ash_i_putc(&b, '(');
     ash_i_quote_all(&b, l->v, l->n);
     if (!s) ash_i_putc(&b, ')');
-    ash_i_trace_text(sh, ash_i_str(&b));
-    ash_i_bfree(&b);
+    ash_i_trace_buf(sh, &b);
 }
 
 int ash_i_assign(ash_shell *sh, const ash_assign *a) {
@@ -620,7 +636,9 @@ int ash_i_assign(ash_shell *sh, const ash_assign *a) {
         if (append && it) old = idx ? ash_i_elem(it, at) : ash_i_get(sh, a->name);
         if (old) {
             if (!(s = ash_i_afmt(sh, it->flags & V_INT ? "%s+%s" : "%s%s", old, s))) return -1;
-            if (strlen(s) > sh->fam->max_expand) {
+            const size_t n = strlen(s);
+            if (ash_i_spend(sh, n) && ash_i_rest(sh)) return -1;
+            if (n > sh->fam->max_expand) {
                 ash_i_warn(sh, "%s: more than %l bytes", a->name, (int64_t)sh->fam->max_expand);
                 goto failed;
             }

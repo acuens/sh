@@ -55,7 +55,7 @@ enum {
 
 typedef struct ash_opts {
     unsigned flags;            /* ASH_RESTRICTED, ASH_SANDBOX */
-    uint64_t max_steps;        /* commands, loop rounds and blocks of data; 0: no limit */
+    uint64_t max_steps;        /* commands, loop rounds and KiB of data and text; 0: no limit */
     size_t max_expand_bytes;   /* at most ASH_MAX_EXPAND_BYTES */
     size_t max_pipe_bytes;     /* at most ASH_MAX_PIPE_BYTES */
     const char *const *allow;  /* ASH_RESTRICTED: names of programs that may run all the same, NULL at the end */

@@ -127,10 +127,12 @@ ash_item **ash_i_sorted(ash_shell *sh, const ash_tab *t, size_t *n) {
     ash_item **v = (ash_item **)ash_i_anew(&sh->mem, (t->n + 1) * sizeof *v);
     uint32_t i;
     *n = 0;
-    if (!v) return NULL;
-    for (i = 0; i < t->cap; i++)
+    (void)ash_i_spend(sh, t->n * (size_t)16);
+    for (i = 0; v && i < t->cap; i++)
         if (t->s[i]) v[(*n)++] = t->s[i];
-    return ash_i_sort((void **)v, *n, by_item, NULL) ? NULL : v;
+    if (v && !ash_i_sort((void **)v, *n, by_item, NULL)) return v;
+    ash_i_oom(sh);
+    return NULL;
 }
 
 /* ------------------------------------------------------------------ variables */

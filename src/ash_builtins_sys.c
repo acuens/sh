@@ -276,7 +276,7 @@ static void go(xargs *x) {
         x->b->n = 0;
         ash_i_quote_all(x->b, x->v, x->n);
         ash_i_putc(x->b, '\n');
-        if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], ash_i_str(x->b), x->b->n);
+        if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], ash_i_xstr(c, x->b), x->b->n);
     }
     add(x, NULL);
     if (x->jobs > 1) {
@@ -592,6 +592,7 @@ FN(seq) {
         width = (int)b->n, b->n = 0;
         put_dec(b, d[0] + (d[2] - d[0]) / d[1] * d[1], unit, p, 0);
         width = MAX(width, (int)b->n);
+        ash_i_xstr(c, b);
     }
     r = "";
     for (v = d[0]; d[1] > 0 ? v <= d[2] : v >= d[2]; v += d[1]) {

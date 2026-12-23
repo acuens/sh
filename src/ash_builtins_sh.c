@@ -498,6 +498,7 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         }
         n = ash_i_read(sh, f, t, want);
         if (n <= 0) return (int)n;
+        if (ash_i_spend(sh, (size_t)n + 256)) return -E_INTR; /* it may be one byte at a time */
         for (i = 0; more && i < (size_t)n; i++) {
             const char ch = t[i];
             if (!esc && (uint8_t)ch == delim) {
@@ -509,7 +510,7 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
             esc = !raw && !esc && ch == '\\';
             if (max && !--max) more = 0;
         }
-        ash_i_unread(f, t + i, (size_t)n - i);
+        if (ash_i_unread(f, t + i, (size_t)n - i)) return -E_NOMEM;
         if (b->err || b->n > sh->fam->max_expand) return b->err == E_NOMEM ? -E_NOMEM : -E_FBIG;
     }
     return 1;
@@ -889,7 +890,7 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
                 if (*f == 'c') n = n > 0;
                 if (*f == 'q') ash_i_quote(b, s, '\\');
                 if (*f == 'b') bad = ash_i_ansi(b, s, n, 'b');
-                if (*f == 'q' || *f == 'b') s = ash_i_str(b), n = b->n;
+                if (*f == 'q' || *f == 'b') s = ash_i_xstr(c, b), n = b->n;
                 padded(o, s, prec >= 0 && (size_t)prec < n ? (size_t)prec : n, width, how & P_LEFT, 0);
                 if (bad) return 1;
                 break;
@@ -912,7 +913,7 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
                 for (k = sizeof t; u || (k == sizeof t && prec); u /= base) t[--k] = (*f == 'X' ? "0123456789ABCDEF" : "0123456789abcdef")[u % base];
                 for (v = prec - (int64_t)(sizeof t - k); v > 0; v--) ash_i_putc(b, '0');
                 ash_i_put(b, t + k, sizeof t - k);
-                padded(o, ash_i_str(b), b->n, width, prec < 0 ? how : how & ~P_ZERO, n);
+                padded(o, ash_i_xstr(c, b), b->n, width, prec < 0 ? how : how & ~P_ZERO, n);
                 break;
             }
             case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
@@ -950,6 +951,7 @@ FN(printf) {
         if (format(c, var ? b : &c->out, c->argv[0], t)) break;
         if (!var) ash_i_more(c);
     } while (c->at < c->argc && c->at > c->utc);
+    (void)ash_i_spend(c->sh, b->n);
     return var && ash_i_set(c->sh, var, ash_i_xstr(c, b)) ? 1 : c->st;
 }
 
@@ -969,8 +971,8 @@ int ash_i_test1(ash_shell *sh, int op, const char *s) {
             char *d;
             if (IS_DIGIT(*s)) return ash_i_int(s, &n) && n <= sh->par->n;
             if (!b) return ash_i_get(sh, s) != NULL;
-            if (s[len - 1] != ']' || !b[2] || !(d = ash_i_adup(&sh->mem, s, len - 1))) return 0;
-            d[b - s] = 0;
+            if (s[len - 1] != ']' || !b[2] || !(d = ash_i_keep(sh, s))) return 0;
+            d[b - s] = d[len - 1] = 0;
             it = ash_i_var(sh, d);
             if ((b[1] == '@' || b[1] == '*') && !b[3]) return it && it->arr_n;
             return it && !ash_i_arith(sh, d + (b - s) + 1, &n) && ash_i_elem(it, n);

@@ -1157,6 +1157,16 @@
 "err": "sed: can't read nosuch: No such file or directory\nsed: can't read nosuch: No such file or directory\n",
 "status": 0
 },
+"tools: sed queues what comes after a line": {
+"out": "== r nosuch\none\ntwo\nthree\n== r e\none\ntwo\nthree\n== R nosuch\none\ntwo\nthree== R e\none\ntwo\nthree== R x\none\nxtwo\nthree== $R x\none\ntwo\nthree\nx== 3r x\none\ntwo\nthree\nx== 3R a.txt\none\ntwo\nthree\napple\n== 1R a.txt;1R x;1R x;1R a.txt\none\ntwo\nthree== 3a\\\none\ntwo\nthree\n== $!N;R a.txt\none\ntwo\napple\nthree\nbanana\n== R x;q\none\ntwo\nthreeone\ntwo\nthree\napple\nbanana\ncherry\napple pie\nBanana split\nxone\ntwo\nthree\nxone\ntwo\nthree\nx",
+"err": "",
+"status": 0
+},
+"tools: sed reads a directory": {
+"out": "apple\n4\napple\n4\none\ntwo\nthree\none\napple\ntwo\nbanana\nthree\ncherry\n\n0\n",
+"err": "sed: read error on tree: Is a directory\nsed: read error on tree: Is a directory\n",
+"status": 0
+},
 "tools: sed scripts in parts": {
 "out": "1\n1\ncherry\napple pie\nBanana split\none\ntwo\ntwo\ntwo\nthree\ntwo\nBanana split\nthree",
 "err": "sed: -e expression #2, char 1: unknown command: `k'\nsed: file bad.sed line 2: unknown command: `k'\n",

@@ -8,7 +8,6 @@
 enum { MAX_DEPTH = 400, MAX_JOBS = 1024 };
 
 static int run_fg(ash_shell *sh, const ash_node *n);
-static int rest(ash_shell *sh);
 static int pure(ash_shell *sh, const ash_node *n, int depth);
 
 int ash_i_oom(ash_shell *sh) {
@@ -48,7 +47,7 @@ ash_shell *ash_i_fork(ash_shell *sh) {
     ash_job *j;
     int i;
     if (!s) return ash_i_oom(sh), (ash_shell *)NULL;
-    (void)ash_i_tick(sh, 16); /* more work than a command; whoever runs next looks whether it is time to stop */
+    (void)ash_i_tick(sh, 16 + sh->vars.n / 64); /* more work than a command; whoever runs next looks whether it is time to stop */
     *s = *sh;
     memset(&s->mem, 0, offsetof(ash_shell, arg0) - offsetof(ash_shell, mem));
     s->sub++;
@@ -518,7 +517,7 @@ int ash_i_capture(ash_shell *sh, const ash_node *n, ash_buf *out) {
         if (!s->status) {
             ash_i_file_ref(s->fd[0]);
             ash_i_file_ref(f);
-            ash_i_pump(s, s->fd[0], f, 0, 0);
+            if (ash_i_pump(s, s->fd[0], f, 0, 0)) ash_i_oom(s);
         }
     } else {
         run_fg(s, n);
@@ -787,8 +786,7 @@ static void trace_cond(ash_shell *sh, const char *a, const char *op, const char 
         ash_i_putc(&t, ' ');
     }
     ash_i_fmt(&t, "%s %s ]]", op, *b ? b : "''");
-    ash_i_trace_text(sh, ash_i_str(&t));
-    ash_i_bfree(&t);
+    ash_i_trace_buf(sh, &t);
 }
 
 static int matches(ash_shell *sh, const char *s, const char *pat) { /* =~ */
@@ -843,7 +841,7 @@ static int compare(ash_shell *sh, const ash_node *n) {
 int ash_i_cond(ash_shell *sh, const ash_node *n) {
     int r, not = 0;
     for (; n->type == C_NOT; n = n->a) not ^= 1;
-    if (rest(sh)) return 2;
+    if (ash_i_rest(sh)) return 2;
     if (n->type > C_NOT) {
         r = compare(sh, n);
     } else {
@@ -875,7 +873,7 @@ static ASH_NOINLINE int leave(ash_shell *sh) {
     if (sh->jump == J_CONTINUE && --sh->jump_n <= 0) sh->jump = J_NONE;
     return sh->jump != J_NONE;
 }
-static int rest(ash_shell *sh) { /* a round is a step */
+int ash_i_rest(ash_shell *sh) { /* a round is a step */
     int why;
     if (A_GET(&sh->fam->sig)) ash_i_signals(sh);
     if (sh->jump >= J_DISCARD) return 1;
@@ -894,7 +892,7 @@ static int for_loop(ash_shell *sh, const ash_node *n) {
     for (i = 0; !n->has_in && i < sh->par->n; i++)
         if (ash_i_add(sh, &l, ash_i_keep(sh, sh->par->v[i]))) return sh->status;
     sh->loops++;
-    for (i = 0; i < l.n && !rest(sh); i++) {
+    for (i = 0; i < l.n && !ash_i_rest(sh); i++) {
         sh->line = n->line;
         ash_i_trace_text(sh, n->src);
         if (ash_i_set(sh, n->name, l.v[i])) {
@@ -914,7 +912,7 @@ static int c_for(ash_shell *sh, const ash_node *n) {
     int st = 0;
     sh->loops++;
     if (arith(sh, n->w, &v)) st = 1;
-    while (!st && !rest(sh)) {
+    while (!st && !ash_i_rest(sh)) {
         const ash_mark m = ash_i_mark(&sh->mem);
         v = 1;
         sh->line = n->line;
@@ -933,7 +931,7 @@ static int c_for(ash_shell *sh, const ash_node *n) {
 static int while_loop(ash_shell *sh, const ash_node *n) {
     int st = 0;
     sh->loops++;
-    while (!rest(sh)) {
+    while (!ash_i_rest(sh)) {
         int c;
         sh->cond++;
         c = ash_i_run(sh, n->a);
@@ -992,7 +990,8 @@ static int timed(ash_shell *sh, const ash_node *n) {
         if (posix) ash_i_fmt(&b, "%s%s %l.%02d", i ? "\n" : "", NAME[i], ms / 1000, (int)(ms % 1000 / 10));
         else ash_i_fmt(&b, "\n%s\t%lm%l.%03ds", NAME[i], ms / 60000, ms / 1000 % 60, (int)(ms % 1000));
     }
-    ash_i_say(sh, "%s", ash_i_str(&b));
+    if (b.err) ash_i_oom(sh);
+    else ash_i_say(sh, "%s", b.p);
     ash_i_bfree(&b);
     return done(sh, st);
 }
@@ -1045,7 +1044,7 @@ static ASH_NOINLINE int compound(ash_shell *sh, const ash_node *n) {
 int ash_i_run_trap(ash_shell *sh, int t) {
     const int st = sh->status, jump = sh->jump, n = sh->jump_n, cond = sh->cond, line = sh->line;
     char *s = sh->trap[t] ? ash_i_sdup(sh->trap[t]) : NULL; /* it may replace itself */
-    if (!s) return 0;
+    if (!s) return sh->trap[t] && ash_i_oom(sh);
     sh->jump = J_NONE;
     sh->in_trap++;
     ash_i_run_text(sh, s, strlen(s), sh->line ? sh->line : 1);
@@ -1081,7 +1080,7 @@ static int run_fg(ash_shell *sh, const ash_node *n) {
         sh->jump = J_EXIT;
         return sh->status = 2;
     }
-    if (rest(sh)) return sh->status;
+    if (ash_i_rest(sh)) return sh->status;
     sh->depth++;
     if (type != N_LIST) sh->line = n->line;
     if (type == N_SIMPLE) {
@@ -1150,11 +1149,12 @@ int ash_i_run_file(ash_shell *sh, const char *path) {
     ash_buf b = {0};
     ptrdiff_t n = 0;
     size_t i, k, skip = 0;
+    b.max = sh->fam->max_expand * 8; /* . /dev/zero */
     int e = ash_i_open(sh, path, HOW_READ, 0, &f);
     while (!e) {
         if (ash_i_room(&b, 65536)) e = E_NOMEM;
         else if ((n = ash_i_read(sh, f, b.p + b.n, 65536)) <= 0) break;
-        else b.n += (size_t)n;
+        else if (b.n += (size_t)n, ash_i_spend(sh, (size_t)n) && ash_i_rest(sh)) break;
     }
     if (n < 0) e = (int)-n;
     if (f) ash_i_file_unref(f);

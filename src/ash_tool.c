@@ -29,14 +29,19 @@ void ash_i_xoom(ash_call *c) {
     ash_i_oom(c->sh);
     ash_i_quit(c, 1);
 }
+static void ended(ash_call *c) { /* what ash_i_next opened; the others say it themselves */
+    ash_in *const in = &c->in;
+    if (c->at && in->f && in->err) ash_i_err(c, c->cannot[0] == '%' ? c->cannot : "error reading '%s': %e", c->file, in->err);
+    ash_i_in_close(in);
+}
 int ash_i_enter(ash_call *c, ash_shell *sh, const ash_bi *b, const ash_host_bi *h, int argc, char **argv) {
     c->sh = sh, c->name = b ? ash_i_bi_name(b) : h->name, c->to = NULL, c->path = NULL, c->above = NULL;
     c->argc = argc, c->argv = argv, c->bad = 1, c->in.f = c->copy = NULL, c->in.buf = NULL;
     c->st = c->oerr = c->at = c->utc = 0, c->later = NULL, c->cannot = "%s: %e";
     memset(&c->out, 0, sizeof c->out), memset(c->oa, 0, sizeof c->oa);
     if (!ASH_CATCH(c->env)) c->st = b ? ash_i_bi_run(b, c) : h->fn(c, argc, argv, h->user);
+    ended(c);
     ash_i_flush(c);
-    ash_i_in_close(&c->in);
     ash_i_file_unref(c->copy);
     for (; c->later; c->later = c->later->next) c->later->fn(c->later->p);
     ash_i_bfree(&c->out);
@@ -293,7 +298,7 @@ uint64_t ash_i_xsize(ash_call *c, const char *s, const char *what) {
 /* ------------------------------------------------------------------ input */
 
 void ash_i_in_close(ash_in *in) {
-    if (in->f && in->at < in->n) ash_i_unread(in->f, in->buf + in->at, in->n - in->at);
+    if (in->f && in->at < in->n && ash_i_unread(in->f, in->buf + in->at, in->n - in->at)) ash_i_oom(in->c->sh);
     ash_i_file_unref(in->f);
     ash_i_free(in->buf);
     in->f = NULL, in->buf = NULL;
@@ -312,8 +317,7 @@ int ash_i_next(ash_call *c) {
     ash_in *in = &c->in;
     for (;;) {
         int e;
-        if (in->f && in->err) ash_i_err(c, c->cannot[0] == '%' ? c->cannot : "error reading '%s': %e", c->file, in->err);
-        ash_i_in_close(in);
+        ended(c);
         ash_i_more(c);
         if (c->at && c->at >= c->argc) return 0;
         c->file = c->argc ? c->argv[c->at] : "-";

@@ -58,7 +58,7 @@ FN(tee) {
     int i, e;
     for (i = 0; i < n; i++) f[i] = ash_i_xopen(c, c->argv[i], HOW_WRITE | HOW_CREATE | (o & 1 ? HOW_APPEND : HOW_TRUNC));
     c->argc = 0;
-    ash_i_next(c);
+    ash_i_next(c), c->file = "read error";
     while (ash_i_fill(&c->in)) {
         for (i = 0; i < n; i++)
             if (f[i] && (e = ash_i_write(c->sh, f[i], c->in.buf, c->in.n)) != 0) f[i] = NULL, ash_i_err(c, "%s: %e", c->argv[i], e);
@@ -206,7 +206,7 @@ FN(wc) {
             while (p < end) {
                 uint32_t ch;
                 const int k = ash_i_utf8(p, (size_t)(end - p), &ch);
-                if (!k && end - p < 4 && !in->eof) break; /* the rest of it comes with the next block */
+                if (!k && end - p < 4 && !in->eof && !in->err) break; /* the rest of it comes with the next block */
                 p += k ? k : 1;
                 v[2] += k > 0;
                 if (ash_i_kind(ch) & K_SPACE) word = 0;
@@ -774,7 +774,7 @@ FN(tr) {
     if (o & S)
         for (i = 0; i < (b ? b->n : a->n); i++) squeeze[(uint8_t)(b ? b : a)->p[i]] = 1;
     c->argc = 0;
-    ash_i_next(c);
+    ash_i_next(c), c->file = "read error";
     while (ash_i_fill(&c->in)) {
         for (; c->in.at < c->in.n; c->in.at++) {
             int ch = (uint8_t)c->in.buf[c->in.at];
@@ -784,7 +784,6 @@ FN(tr) {
             ash_i_outc(c, prev = ch);
         }
     }
-    if (c->in.err) ash_i_err(c, "read error: %e", c->in.err);
     return c->st;
 }
 
@@ -807,7 +806,8 @@ FN(cmp) {
         ash_in *const a = &c->in;
         const int ma = a->at < a->n || ash_i_fill(a), mb = b->at < b->n || ash_i_fill(b);
         size_t n = MIN(a->n - a->at, b->n - b->at);
-        if (a->err || b->err) ash_i_die(c, c->cannot, name[!a->err], a->err ? a->err : b->err);
+        if (a->err) return 2;
+        if (b->err) ash_i_die(c, c->cannot, name[1], b->err);
         if (!ma || !mb) {
             if (ma == mb) return 0;
             if (!(o & 1)) c->bad = 1, ash_i_err(c, !at ? "EOF on %s which is empty" : ch == '\n' ? "EOF on %s after byte %l, line %l" : "EOF on %s after byte %l, in line %l", name[ma], at, line - (ch == '\n'));

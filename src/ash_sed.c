@@ -142,6 +142,7 @@ static ash_buf *pattern(sed *s, int delim, const char *unterminated) { /* what i
             ash_i_putc(b, next(s));
         }
     }
+    ash_i_xstr(s->c, b);
     return b;
 }
 static ash_re *compile(sed *s, ash_buf *b, int flags) { /* an empty one: NULL */
@@ -497,28 +498,42 @@ static int read_line(sed *s, int add) { /* into the pattern space; 0: no more */
 static void close_r(void *r) { ash_i_in_close(&((rfile *)r)->in); }
 static rfile *open_r(sed *s, const cmd *c, rfile *r) {
     if (!r) r = (rfile *)ash_i_xnew(s->c, sizeof *r), ash_i_later(s->c, close_r, r);
-    ash_i_in_open(s->c, &r->in, c->s);
+    const int e = ash_i_in_open(s->c, &r->in, c->s);
+    if (e == E_NOMEM || e == E_ISDIR) r->in.err = e; /* one that is not there is nothing */
     r->name = c->s, r->in.delim = s->eol;
     return r;
 }
+static void good(sed *s, const rfile *r) {
+    if (r->in.err) s->c->bad = 4, ash_i_die(s->c, "read error on %s: %e", r->name, r->in.err);
+}
+static void line_of(sed *s, const cmd *c) { /* R: the line is read now, and put in the queue with its newline if it has one */
+    rfile *r = s->rfiles;
+    char *p;
+    size_t n;
+    while (r && strcmp(r->name, c->s)) r = r->next;
+    if (!r) r = open_r(s, c, NULL), r->next = s->rfiles, s->rfiles = r;
+    if (r->in.f && ash_i_line(&r->in, &p, &n)) {
+        n += (size_t)r->in.ended;
+        ash_i_put(s->q, &c, sizeof c), ash_i_put(s->q, &n, sizeof n), ash_i_put(s->q, p, n);
+    }
+    good(s, r);
+}
 static void say_later(sed *s) {
-    size_t i;
-    for (i = 0; i < s->q->n; i += sizeof(cmd *)) {
+    const char *q = ash_i_xstr(s->c, s->q), *const end = q + s->q->n;
+    if (q < end) put(s, &s->std, "", 0); /* whatever it is, and be it nothing: on a line of its own */
+    while (q < end) {
         const cmd *c;
-        rfile *r;
-        char *p;
         size_t n;
-        memcpy(&c, s->q->p + i, sizeof c);
+        memcpy(&c, q, sizeof c), q += sizeof c;
         if (c->op == 'a') {
             if (c->s) put(s, &s->std, c->s, c->len);
         } else if (c->op == 'R') {
-            for (r = s->rfiles; r && strcmp(r->name, c->s); r = r->next) {
-            }
-            if (!r) r = open_r(s, c, NULL), r->next = s->rfiles, s->rfiles = r;
-            if (r->in.f && ash_i_line(&r->in, &p, &n)) put_line(s, &s->std, p, n, 1);
+            memcpy(&n, q, sizeof n), q += sizeof n;
+            put(s, &s->std, q, n), q += n;
         } else {
-            s->one = r = open_r(s, c, s->one);
+            rfile *const r = s->one = open_r(s, c, s->one);
             for (; r->in.f && ash_i_fill(&r->in); r->in.at = r->in.n) put(s, &s->std, r->in.buf + r->in.at, r->in.n - r->in.at);
+            good(s, r);
             ash_i_in_close(&r->in);
         }
     }
@@ -692,7 +707,8 @@ static void run(sed *s) {
             switch (c->op) {
                 case '=': put(s, &s->std, "", 0), ash_i_fmt(s->std.b, "%l\n", s->line); break;
                 case 'F': put(s, &s->std, "", 0), ash_i_fmt(s->std.b, "%s\n", s->name); break;
-                case 'a': case 'r': case 'R': ash_i_put(s->q, &c, sizeof c); break;
+                case 'R': line_of(s, c); break;
+                case 'a': case 'r': ash_i_put(s->q, &c, sizeof c); break;
                 case 'c':
                     print = 0, pc = s->n;
                     if (c->b.type && c->active) break;

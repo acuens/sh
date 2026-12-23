@@ -61,8 +61,9 @@ shell's own files, so that whoever writes to them is told that nobody reads, and
 A command in the background is waited for until it is known whether it is a program, whose number `$!` is; not when it
 is built in, not while it opens a FIFO, and never for more than two seconds.
 
-The same function counts steps: a command or loop round is 1, a context 16, a thread 48, a KiB of data 1. With
-`max_steps` a script that never ends does end, after about the same amount of work on every machine.
+The same function counts steps: a command or loop round is 1, a context 16 (and 1 for 64 variables), a thread 48, a KiB
+1, be it data or the text of words, values and expressions (`ash_i_spend`). With `max_steps` a script that never ends does
+end, after about the same amount of work on every machine, also one of few commands that each take long.
 
 ## Tools that cannot leak
 
@@ -120,7 +121,7 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 256 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/cases/*.txt` | 258 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
 | `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |

@@ -306,6 +306,7 @@ static void one(job *j, const char *path) {
                 ash_i_out(c, c->in.buf, c->in.n);
                 c->in.at = c->in.n;
             } while (ash_i_fill(&c->in));
+            if (c->in.err) ash_i_err(c, "%s: %e", path, c->in.err);
             return;
         }
     }

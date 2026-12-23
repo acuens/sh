@@ -135,7 +135,7 @@ static void repeat(pars *p, int atom, int min, int max) {
 
 static void alternatives(pars *p);
 static void branch(pars *p) {
-    static const char SPECIAL[] = "<>bB`'wWsS", *const TEXT[] = {"[:alnum:]_]", "^[:alnum:]_]", "[:space:]]", "^[:space:]]"};
+    static const char SPECIAL[] = "<>bB`'wWsS", TEXT[] = "[:alnum:]_]\0^[:alnum:]_]\0[:space:]]\0^[:space:]]\0";
     const char *const from = p->s, *q;
     int atom = NONE; /* what * would repeat */
     while (p->s < p->e) {
@@ -189,7 +189,7 @@ static void branch(pars *p) {
             emit(p, I_ANY, 0);
         } else if (esc && (q = strchr(SPECIAL, c)) != NULL) {
             const int k = (int)(q - SPECIAL);
-            if (k > A_END) bracket(p, TEXT[k - 6], strchr(TEXT[k - 6], 0));
+            if (k > A_END) q = ash_i_nth(TEXT, k - 6), bracket(p, q, strchr(q, 0));
             else emit(p, I_ASSERT, k), start = NONE;
         } else if (esc && c >= '1' && c <= '9') {
             if (!(p->done >> (c - '0') & 1)) bad(p, "Invalid back reference");
@@ -243,12 +243,12 @@ ash_re *ash_i_re_new(const char *pat, size_t n, int flags, const char **err) {
         return NULL;
     }
     memset(&p, 0, sizeof p);
-    p.re = re, p.s = re->pat, p.ere = (flags & RE_ERE) != 0, p.lenient = (flags & RE_LENIENT) != 0;
+    p.re = re, p.s = p.e = re->pat, p.ere = (flags & RE_ERE) != 0, p.lenient = (flags & RE_LENIENT) != 0;
     p.limit = (n * 3 + MAX_PROG) * sizeof(inst);
     re->flags = flags;
     if (flags & (RE_LINE | RE_START)) emit(&p, I_ASSERT, A_START);
     if (flags & RE_WORD) emit(&p, I_ASSERT, A_NOWBEFORE);
-    for (;;) { /* RE_LINES: each line is one */
+    while (!p.err) { /* RE_LINES: each line is one */
         const char *const end = re->pat + n, *const nl = flags & RE_LINES ? (const char *)memchr(p.s, '\n', (size_t)(end - p.s)) : NULL;
         if (nl) forks = emit(&p, I_SPLIT, 0);
         p.e = nl ? nl : end;

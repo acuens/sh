@@ -215,7 +215,7 @@ int ash_i_ospipe(ash_shell *sh, ash_file **r, ash_file **w);
 /* bytes, 0 at the end, -E_* on an error */
 ptrdiff_t ash_i_read(ash_shell *sh, ash_file *f, void *p, size_t n);
 int ash_i_write(ash_shell *sh, ash_file *f, const void *p, size_t n); /* 0 or E_* */
-void ash_i_unread(ash_file *f, const void *p, size_t n);
+int ash_i_unread(ash_file *f, const void *p, size_t n);
 int ash_i_osify(ash_shell *sh, ash_file *f); /* a file to read from becomes one a program can read from */
 /* copies until the end and drops both references; thread: on one of its own, 2: that only the end of the first
  * shell stops. crlf: \r\n becomes \n */
@@ -467,6 +467,7 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int line;
     int cond; /* in a condition: set -e does not apply */
     int stop; /* ASH_ERR_*: memory, a limit or ash_cancel ended it */
+    unsigned spent; /* bytes gone through since the last step they made */
     char *cwd;
     ash_params *par;
     ash_token *tok;
@@ -518,6 +519,8 @@ void ash_i_clean(ash_shell *sh);       /* as a new process would start: exported
 void ash_i_unfork(ash_shell *sub);
 int ash_i_oom(ash_shell *sh); /* notes it, ends the script; always -1 */
 int ash_i_tick(ash_shell *sh, unsigned n); /* 0, or it is time to stop */
+int ash_i_spend(ash_shell *sh, size_t n);  /* the same for bytes, a step for each KiB; a signal that has a trap can wait */
+int ash_i_rest(ash_shell *sh);             /* between two commands: 1 when it is time to stop, and jump and status say so */
 int ash_i_stopped(const ash_shell *sh);    /* the exit status when cancelled, else 0 */
 void ash_i_token_unref(ash_token *t);
 ash_token *ash_i_token(ash_token *up);
@@ -567,6 +570,7 @@ char *ash_i_expand_pat(ash_shell *sh, const ash_word *w, int regex); /* a patter
 int ash_i_assign(ash_shell *sh, const ash_assign *a);
 void ash_i_trace(ash_shell *sh, int argc, char **argv); /* set -x */
 void ash_i_trace_text(ash_shell *sh, const char *s);
+void ash_i_trace_buf(ash_shell *sh, ash_buf *b); /* frees it */
 void ash_i_quote(ash_buf *b, const char *s, int how); /* so that the shell reads it back; how: 0 only when needed, or ' " \\ */
 void ash_i_quote_all(ash_buf *b, char *const *v, int n);
 int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode); /* backslash escapes: 'e'cho -e, 'p'rintf, %'b', '$'; 1: \c */

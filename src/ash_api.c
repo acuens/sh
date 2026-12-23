@@ -48,10 +48,10 @@ int ash_i_defaults(ash_shell *sh) {
     return ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
 }
 static int variables(ash_shell *sh) {
-    static const char *const DYN[] = {"RANDOM", "SECONDS", "LINENO", "EPOCHSECONDS", "BASH_SUBSHELL"};
-    static char *const VER[] = {(char *)(uintptr_t) "3", (char *)(uintptr_t) "2", (char *)(uintptr_t) "57", (char *)(uintptr_t) "1", (char *)(uintptr_t) "acuens", (char *)(uintptr_t) "acuens-sh"};
+    static const char DYN[] = "RANDOM\0SECONDS\0LINENO\0EPOCHSECONDS\0BASH_SUBSHELL\0";
+    static const char VER[] = "3\0" "2\0" "57\0" "1\0acuens\0acuens-sh\0";
+    int i = 0;
     ash_buf b = {0};
-    size_t i;
     int64_t level = 0;
     int e = 0;
     const char *s = ash_i_get(sh, "SHLVL");
@@ -65,7 +65,8 @@ static int variables(ash_shell *sh) {
     b.n = 0;
     ash_i_puti(&b, ash_i_getpid(2));
     e |= ash_i_set_quiet(sh, "UID", ash_i_str(&b), 0) | ash_i_set_quiet(sh, "EUID", ash_i_str(&b), 0);
-    e |= ash_i_set_quiet(sh, "BASH_VERSION", "3.2.57(1)-acuens", 0) | ash_i_set_arr(sh, "BASH_VERSINFO", VER, 6);
+    e |= ash_i_set_quiet(sh, "BASH_VERSION", "3.2.57(1)-acuens", 0);
+    for (s = VER; *s; s += strlen(s) + 1) e |= ash_i_set_at(sh, "BASH_VERSINFO", i++, s);
     e |= ash_i_set_quiet(sh, "ACUENS_SH", ASH_VERSION, 0);
 #if ASH_WIN
     e |= ash_i_set_quiet(sh, "OSTYPE", "msys", 0);
@@ -92,7 +93,7 @@ static int variables(ash_shell *sh) {
         }
     }
     e |= ash_i_set_quiet(sh, "PWD", sh->cwd, V_EXPORT);
-    for (i = 0; i < COUNT(DYN); i++) e |= ash_i_flag(sh, DYN[i], V_DYN, V_UNSET | V_EXPORT);
+    for (s = DYN; *s; s += strlen(s) + 1) e |= ash_i_flag(sh, s, V_DYN, V_UNSET | V_EXPORT);
     if (b.err) e = 1;
     ash_i_bfree(&b);
     return e | ash_i_defaults(sh);

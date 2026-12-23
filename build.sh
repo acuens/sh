@@ -230,7 +230,8 @@ size_flags() {
         echo -Oz -fno-jump-tables -fno-inline-functions
     else
         echo -Oz -fno-jump-tables -fno-ipa-cp -fno-caller-saves -fno-tree-dominator-opts -fno-tree-loop-im -fno-tree-sra \
-            -fno-inline-functions-called-once -fno-optimize-sibling-calls -fno-move-loop-invariants -fno-shrink-wrap
+            -fno-inline-functions-called-once -fno-optimize-sibling-calls -fno-move-loop-invariants -fno-shrink-wrap \
+            -fno-gcse -fno-tree-tail-merge -fno-ipa-modref
     fi
 }
 # the same for LLVM's back end, which runs in the linker

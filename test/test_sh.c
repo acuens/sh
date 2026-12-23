@@ -183,7 +183,13 @@ static void api(void) {
 
 /* ------------------------------------------------------------------ limits */
 
+#define LONG "x=a; for i in {1..18}; do x=$x$x; done; "
 static void limits(void) {
+    static const char *const HEAVY[] = {". /dev/zero", "read x </dev/zero", "a0=1; for i in {1..30}; do eval \"a$i=a$((i-1))+a$((i-1))\"; done; echo $((a30))",
+        "x=1; for i in {1..14}; do x=$x+$x; done; while :; do ((x)); done", LONG "while :; do y=${x: -1}; done", LONG "while :; do y=$x; done", LONG "while :; do x+=a; done",
+        LONG "while :; do y=${x%b}; done", LONG "for ((;;)); do : ${#x}${#x}${#x}${#x}${#x}${#x}${#x}${#x}; done", LONG "x=\"[ '$x' ]\"; while :; do eval \"$x\"; done",
+        LONG "trap \": $x\" ERR; while :; do false; done", LONG "PS4='${x:+}'; set -x; while :; do :; done", LONG "while read y <<<$x; do :; done", LONG "while [[ $x != b ]]; do :; done",
+        "while printf -v x %100000d 1; do :; done", "while :; do eval ': {1..99999}'; done", "while :; do : {1..50000}; done", "a=({1..50000}); while :; do : ${#a[@]}; done"};
     ash_opts o = opts_of(0);
     run_t r;
     char *deep;
@@ -216,6 +222,8 @@ static void limits(void) {
     IS(run(0, "echo {1..100000000}; echo never", NULL), 2, ""); /* braces are part of reading a command */
     IS(run(0, "x=aaaaaaaaaaaaaaaa; while :; do x=$x$x; done", NULL), 1, "");
     IS(run(0, "printf '%2000000000d' 1 | wc -c", NULL), 0, "1048576\n");
+    o.max_expand_bytes = 1000000;
+    IS(run_with(&o, ". /dev/zero; echo $?; read x </dev/zero; echo $?", NULL), 0, "1\n1\n");
     o.max_expand_bytes = 1000;
     IS(run_with(&o, "x=$(seq 100); echo ${#x}; x=$(seq 1000); echo never", NULL), 1, "291\n");
     /* the memory of pipes: the writer waits, however slow the reader is */
@@ -241,6 +249,14 @@ static void limits(void) {
             if (!CHECK(ash_eval(sh, "exit 4", ASH_NTS) == 4)) printf("after %s\n", FOREVER[i]);
         }
         ash_close(sh);
+    }
+    /* few commands, each with a lot of text, or with values that lead to values: they count as well */
+    for (i = 0; i < COUNT(HEAVY); i++) {
+        o = opts_of(i > 1 ? ASH_SANDBOX : 0), o.max_steps = 5000;
+        t = ash_i_mono();
+        r = run_with(&o, HEAVY[i], NULL);
+        if (!CHECK(r.st == ASH_ERR_LIMIT && ms_since(t) < 5000 * SLOW)) printf("%s: %d, %d ms\n", HEAVY[i], r.st, (int)ms_since(t));
+        ash_mem_free(&r.m);
     }
     IS(run(0, "a=a; echo $((a)); echo $?", NULL), 1, NULL);
     IS(run(0, "x='x+1'; echo $((x)); echo never", NULL), 1, "");
@@ -313,7 +329,7 @@ static void cancel_main(void *p) {
     A_SET(&c->done, 1);
 }
 static void cancelling(void) {
-    static const char *const S[] = {"while :; do :; done", "sleep 100", "yes >/dev/null", "yes | cat | wc -c", "(sleep 100) & wait", "x=$(sleep 100)", "sleep 100 | cat", "trap '' INT TERM; sleep 100", "\"$SELF\" --sleep",
+    static const char *const S[] = {"while :; do :; done", "a0=1; for i in {1..31}; do eval \"a$i=a$((i-1))+a$((i-1))\"; done; echo $((a31))", "sleep 100", "yes >/dev/null", "yes | cat | wc -c", "(sleep 100) & wait", "x=$(sleep 100)", "sleep 100 | cat", "trap '' INT TERM; sleep 100", "\"$SELF\" --sleep",
                                       "yes | \"$SELF\" --sleep", "exec < <(yes); \"$SELF\" --sleep", "\"$SELF\" --sleep < <(yes) | cat", "exec 5> >(sleep 100); yes >&5", "[[ a -nt b ]] || sleep 999999d 999999d 999999d", "read -t 999999d x < <(sleep 999999d)",
 #if !ASH_WIN
                                       "cat fifo", "cat <fifo", "echo x >fifo", "cat fifo | wc", "echo $(cat fifo)", "cat <(cat fifo)", "(echo x >fifo) & wait",
@@ -420,7 +436,23 @@ static void closing(void) {
 
 /* ------------------------------------------------------------------ numbers, names and lists at the edge */
 
+typedef struct feed {
+    int reads, n;
+    char err[1024];
+} feed;
+static ptrdiff_t breaks(void *ctx, void *p, size_t n) { /* a line, half a character, then an error */
+    if (((feed *)ctx)->reads++ || n < 6) return -1;
+    memcpy(p, "b\nab\342\202", 6);
+    return 6;
+}
+static int listens(void *ctx, int fd, const void *p, size_t n) {
+    feed *const f = (feed *)ctx;
+    if (fd == 2 && n < sizeof f->err - (size_t)f->n) memcpy(f->err + f->n, p, n), f->n += (int)n;
+    return 0;
+}
 static void edges(void) {
+    static const char *const READ[] = {"cat", "cat -A", "tee", "tee nosuch/a", "head -n 9", "head -c -1", "tail -n 1", "tail -c +2", "wc", "wc -m", "wc -l", "grep b", "grep -c x", "grep -r b -",
+        "sort", "uniq", "cut -c 1", "tr a b", "cmp - <(printf 'b\\nab\\342\\202c')", "cmp <(printf 'b\\nab\\342\\202c') -", "diff - /dev/null", "sed p", "sed -n '$p'", "xargs echo", "sha256sum", "crc32", "gzip -c", "zstd -c", "zcat -f"};
     static const char *const TIME[] = {"999999999999999999999d", "2300000001", "9223372036", "106751d", "99999999h", "999999999999m"};
     static const char *const BIG[] = {"(a{32767}){32767}", "((a{1000}){1000}){1000}", "(a{0,32767}){0,32767}", "(((a{255}){255}){255}){255}", "((a*){32767,}){32767,}", "(a|b){32767}{32767}", "((((a{2}){200}){200}){200}){200}"};
     static const char *const JOIN[] = {" && a == a", " || a == b", " && ! a == b", " || ! a == a"};
@@ -430,6 +462,20 @@ static void edges(void) {
     ash_io io;
     size_t i, k;
     int64_t ns, t;
+    /* an error while reading: every tool ends, says so once and fails */
+    for (i = 0; i < COUNT(READ); i++) {
+        static const char WHY[] = "Input/output error";
+        feed f;
+        int st;
+        const char *p;
+        memset(&f, 0, sizeof f);
+        io.ctx = &f, io.read = breaks, io.write = listens;
+        CHECK(ash_open(&sh, &o) == 0 && ash_set_io(sh, &io) == 0);
+        st = ash_eval(sh, READ[i], ASH_NTS);
+        p = strstr(f.err, WHY);
+        if (!CHECK(st > 0 && p && !strstr(p + 1, WHY))) printf("%s: %d %s\n", READ[i], st, f.err);
+        ash_close(sh);
+    }
     /* a time is never too long to be added to another */
     for (i = 0; i < COUNT(TIME); i++) CHECK(ash_i_duration(TIME[i], &ns) && ns > NS_IN_S && ns <= INT64_MAX / 4 && ash_i_until(ns) > ash_i_mono() + NS_IN_S);
     CHECK(ash_i_until(INT64_MAX / 2) == INT64_MAX / 2);
@@ -701,6 +747,9 @@ static const char *const M[] = {
     "echo data | gzip -c | gunzip; echo data | zstd -c | unzstd; echo x | sha256sum; echo x | blake3sum; echo x | crc32; echo x >s; sha256sum s >l; sha256sum -c l; gzip s; gzip -d s.gz; rm s l; date -u -d @0 +%F; du . >/dev/null; stat -c %s . >/dev/null",
     "{ for i in 1 2 3; do (echo $i) & done; wait; } | sort; sleep 0 & wait $!; echo $?; cat <(echo p) <(echo q); set -o pipefail; false | true; echo $?; getopts ab: o -a; echo $o $OPTIND; let i=3+4; echo $i; echo ${i//7/8} ${#i}; shopt -s nullglob; echo x*; [ 1 -lt 2 ] && echo t",
     "echo one >sa; echo two >sb; sed -i s/o/0/ sa nosuch sb; sed -i.bak '$d' sa; cat sa sb sa.bak; cp sb sc; echo c | tee sd | tail -f; touch sd; read IFS v <<<'a b'; echo $IFS$v; echo z | timeout 9 cat; rm sa sb sa.bak sc sd",
+    "printf 'ab\\342\\202' | wc -m; printf 'one\\ntwo\\nthree four\\n' >s; grep -x -e one -e 't.*o' s; grep -wc 'four\nx' s; grep -vxF one s; echo plain | zcat -f; rm s",
+    "echo b >s2; echo a >s1; v='hello World'; pre_x=1; pre_y=2; echo ${v^^} ${v^} ${!pre_*}; echo s[12]; x=$(<s1); echo $x; a=(1); [ -v 'a[0]' ] && echo set; ls s2 s1; ls -l s1 s2 | wc -l; while read x; do echo $x; done <<<$'p\\nq'; rm s1 s2",
+    "echo 'a&b' >s1; sed -e 's/&/<&>/;s/a/x/' -e 'r s1' s1; stat -c '%s %F' s1; printf '%q %05d %b|' 'x y' 7 'a\\tb'; seq -w 8 10; [ $(readlink -f s1) ] && echo y; find s1 -regex '.*1'; trap 'echo E' ERR; false; echo z | tee nosuch/a; echo z | uniq; rm s1",
     "PS4='$LINENO${n:+$(f() { echo $n; }; f & wait)}> '; set -x; echo a; n=1; b=(x 'y z'); for i in 1 2; do [[ $i = 1 ]]; done; case x in y) ;; esac; ((n++)); x=$(false); echo $?",
 };
 #define CLEAN "rm -rf d d2 l s*; ls -A; rm -f .[!.]*" /* a script may stop halfway, a tool leaves nothing half done */

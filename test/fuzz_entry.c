@@ -56,7 +56,7 @@ int ac_fuzz_target(const uint8_t *data, size_t size) {
     if (size) memcpy(text, data, size);
     text[size] = 0;
     ash_opts_init(&o);
-    o.flags = ASH_SANDBOX, o.max_steps = 2000, o.max_expand_bytes = 65536, o.max_pipe_bytes = 262144, o.env = ENV;
+    o.flags = ASH_SANDBOX, o.max_steps = 1000, o.max_expand_bytes = 65536, o.max_pipe_bytes = 262144, o.env = ENV;
     if (ash_open(&sh, &o)) abort();
     memset(&m, 0, sizeof m);
     m.in = text, m.in_n = size, m.max = 1 << 20;

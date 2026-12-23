@@ -119,6 +119,7 @@ static int64_t eval_text(ash_shell *sh, const char *s, int vars, int *err) {
     memset(&a, 0, sizeof a);
     while (IS_SPACE(*s)) s++;
     if (!*s) return 0;
+    if (ash_i_spend(sh, strlen(s) + 64)) return *err = 1, 0; /* a=b+b b=c+c c=d+d ... */
     a.sh = sh, a.text = a.p = a.last = s, a.vars = vars;
     next(&a);
     v = comma(&a);
