@@ -275,7 +275,7 @@ static void variable(ex *x, const ash_part *p) {
         }
         value(x, name, idx, &v);
         if (is_all(idx)) { /* the indices */
-            for (i = 0; i < v.n; i++) {
+            for (i = 0; v.at && i < v.n; i++) {
                 if (i) joined(x, v.list, q);
                 number(x, v.at[i], q);
             }

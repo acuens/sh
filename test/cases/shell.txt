@@ -468,3 +468,5 @@ for x in -010 +010 ' 010' ' -010 ' '- 010' '--010' -9 ' 9 ' 0 -0 '' 0x1f -0x1f 0
 a[9223372036854775806]=x; echo ${!a[@]} ${a[-1]} ${#a[@]}; a=(1 2 3); a[-1]+=x; a[-2]=y; echo ${a[@]} ${a[-3]} $((a[-1]=5)) ${a[2]}; unset 'a[-1]'; echo ${!a[@]}; a=([5]=f [2]=c d); echo ${!a[@]} ${a[@]}; a+=(z); echo ${!a[@]}; (a[-9]=x) 2>/dev/null || echo no; for n in 'a[' 'a[@]junk' 'a[0' 'a[2]' 'a[@]' 'a[*]' 'a[9]' 'a[-1]' 'a[1+1]'; do test -v "$n"; echo -n "$? "; done; echo
 ### what is in the background does not hold up what follows
 echo $(sleep 0.2; echo late) & echo now; wait; { sleep 0.2; echo last; } & echo first; wait $!; echo $?
+### an index only behind a name
+for i in '${1[0]}' '${1[@]}' '${@[@]}' '${@[1]}' '${?[0]}' '${1[0]:-x}' '${!1[@]}' '${#1[0]}' '${#@[@]}' '"${*[@]}"'; do (set -- a b; eval "echo $i") 2>&1 | sed 's/.*: \(.*: bad\)/\1/'; done; a=(x yy); echo ${a[1]} ${#a[1]} ${!a[@]}

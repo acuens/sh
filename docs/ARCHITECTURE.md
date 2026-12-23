@@ -121,7 +121,7 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 258 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/cases/*.txt` | 259 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
 | `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |

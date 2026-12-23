@@ -19,7 +19,7 @@ Windows 上运行，不需要 MSYS2、Cygwin、BusyBox 或 WSL。
 * **语言**：完整的 POSIX Shell，加上带 `=~` 的 `[[ ]]`、`(( ))`、数组、`local`、`${x//a/b}`、`${x:1:2}`、`${x^^}`、
   `$'...'`、`<<<`、`<( )`、`{a,b}`、`{1..9}`、`set -euo pipefail`、`shopt -s nullglob`、`PIPESTATUS`，以及 EXIT、ERR、
   INT、TERM 上的 `trap`。不包含：`awk`、关联数组、别名、extglob、`mapfile`、协程、`select`。
-* **工具**的输出与 GNU 逐字节一致，错误信息也一样：258 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、
+* **工具**的输出与 GNU 逐字节一致，错误信息也一样：259 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、
   findutils、diffutils 对比。
 * **适应 Windows**：UTF-8 文件名，任意长度的路径，`C:/x`、`C:\x`、`/c/x` 都认；含空格、引号、`\`、`%PATH%`、`&`
   的参数原样送达，批处理文件也不例外；脚本被中止时，它启动的程序以及这些程序的子进程一并结束。

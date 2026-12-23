@@ -17,6 +17,11 @@
 "err": "",
 "status": 0
 },
+"shell: an index only behind a name": {
+"out": "${1[0]}: bad substitution\n${1[@]}: bad substitution\n${@[@]}: bad substitution\n${@[1]}: bad substitution\n${?[0]}: bad substitution\n${1[0]:-x}: bad substitution\n${!1[@]}: bad substitution\n${#1[0]}: bad substitution\n${#@[@]}: bad substitution\n${*[@]}: bad substitution\nyy 2 0 1\n",
+"err": "",
+"status": 0
+},
 "shell: ansi-c quoting": {
 "out": "   [   a  \\t   b  \\n   ]   [   A   A 303 251 360 237 230 200   ]\n   [   '   ]   [   \\   ]   [   a 001   b   ]   [ 033   [   0   m\n   ]   [   ?   ]   [   \"   ]   [   x   ]\n",
 "err": "",

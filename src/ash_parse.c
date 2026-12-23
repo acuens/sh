@@ -237,7 +237,7 @@ static void braces(ash_parser *p, build *b, int q) {
         while (IS_DIGIT(AT(p->i))) p->i++;
     t->s = adup(p, p->s + i, p->i - i), t->n = (uint32_t)(p->i - i);
     if (!t->n) goto bad;
-    if (AT(p->i) == '[') {
+    if (AT(p->i) == '[' && IS_NAME1(*t->s)) {
         c = AT(++p->i);
         if ((c == '@' || c == '*') && AT(p->i + 1) == ']') {
             t->idx = (ash_word *)anew(p, sizeof *t->idx), t->idx->lit = c == '@' ? "@" : "*";
