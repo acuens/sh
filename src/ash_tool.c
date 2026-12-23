@@ -30,7 +30,7 @@ void ash_i_xoom(ash_call *c) {
     ash_i_quit(c, 1);
 }
 int ash_i_enter(ash_call *c, ash_shell *sh, const ash_bi *b, const ash_host_bi *h, int argc, char **argv) {
-    c->sh = sh, c->name = b ? ash_i_bi_name(b) : h->name, c->to = NULL, c->path = NULL;
+    c->sh = sh, c->name = b ? ash_i_bi_name(b) : h->name, c->to = NULL, c->path = NULL, c->above = NULL;
     c->argc = argc, c->argv = argv, c->bad = 1, c->in.f = c->copy = NULL, c->in.buf = NULL;
     c->st = c->oerr = c->at = c->utc = 0, c->later = NULL, c->cannot = "%s: %e";
     memset(&c->out, 0, sizeof c->out), memset(c->oa, 0, sizeof c->oa);
@@ -85,9 +85,9 @@ void ash_i_xgrow(ash_call *c, void *v, size_t n, size_t each) { /* room for one 
 
 /* ------------------------------------------------------------------ messages */
 
-static void say(ash_shell *sh, ash_buf *b) {
+static void say(ash_shell *sh, ash_buf *b) { /* what was stopped says nothing: a process would be gone */
     ash_i_putc(b, '\n');
-    if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], b->err ? "acuens-sh: out of memory\n" : b->p, b->err ? 25 : b->n);
+    if (sh->fd[2] && !ash_i_stopped(sh)) (void)ash_i_write(sh, sh->fd[2], b->err ? "acuens-sh: out of memory\n" : b->p, b->err ? 25 : b->n);
     ash_i_bfree(b);
 }
 static void where(ash_shell *sh, ash_buf *b) {
@@ -214,8 +214,8 @@ static int option(ash_call *c, const char *spec, int ch, char *arg, char *next, 
     else name ? ash_i_misuse(c, "option '--%s' requires an argument", name) : ash_i_misuse(c, "option requires an argument -- '%c'", ch);
     if (how == '@') { /* lines of a file, for the option in front of it */
         ash_buf *b = ash_i_slurp(c, arg);
-        if (b->n && b->p[b->n - 1] == '\n') b->p[--b->n] = 0;
-        if (!b->p) return took;
+        if (!b->n) return took; /* no line at all; an empty one is something else */
+        if (b->p[b->n - 1] == '\n') b->p[--b->n] = 0;
         arg = b->p, at--;
     }
     if (how != ':' && how != '?' && c->oa[at]) {
@@ -402,7 +402,7 @@ ash_in *ash_i_xin(ash_call *c, const char *path) {
 int ash_i_is_out(ash_call *c, ash_file *a) { /* the file the output goes to */
     ash_file *const b = c->sh->fd[1];
     ash_stat x, y;
-    if (!b || a->kind != F_OS || b->kind != F_OS || !a->seek || !b->seek) return 0;
+    if (!b || A_GET(&a->kind) != F_OS || A_GET(&b->kind) != F_OS || !a->seek || !b->seek) return 0;
     return !ash_i_os_fstat(a, &x) && !ash_i_os_fstat(b, &y) && x.dev == y.dev && x.ino == y.ino;
 }
 

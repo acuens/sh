@@ -106,6 +106,7 @@ FN(env) {
     if (c->oa[1] && (e = ash_i_chdir(s, c->oa[1])) != 0) ash_i_die(c, "cannot change directory to '%s': %e", c->oa[1], e);
     for (i = 0; i < c->argc && (p = strchr(c->argv[i], '=')) != NULL; i++) {
         *p = 0;
+        if (s->fam->flags & ASH_RESTRICTED && !strcmp(c->argv[i], "PATH")) ash_i_die(c, "PATH: %e", E_RESTRICTED); /* it tells what the names allowed mean */
         ash_i_set_quiet(s, c->argv[i], p + 1, V_EXPORT);
         *p = '=';
     }
@@ -132,7 +133,7 @@ static void alarm_unref(alarm_ *a) {
     ash_i_free(a);
 }
 static int alarm_nap(alarm_ *a, int64_t ns) { /* 1: the command ended first */
-    const int64_t end = ash_i_mono() + ns;
+    const int64_t end = ash_i_until(ns);
     int over;
     ash_i_lock(&a->fam->m);
     while (!(over = A_GET(&a->over) || ash_i_token_why(a->tok->up)) && ash_i_mono() < end) ash_i_wait(&a->fam->c, &a->fam->m);
@@ -210,7 +211,10 @@ FN(sleep) {
     int i;
     ash_i_opts(c, "", "");
     if (!c->argc) ash_i_misuse(c, "missing operand");
-    for (i = 0; i < c->argc; i++) all = MIN(all + duration(c, c->argv[i]), INT64_MAX / 4);
+    for (i = 0; i < c->argc; i++) {
+        const int64_t v = duration(c, c->argv[i]);
+        all = all > INT64_MAX / 4 - v ? INT64_MAX / 4 : all + v;
+    }
     return ash_i_sleep(c->sh, all) ? 130 : 0;
 }
 
@@ -634,33 +638,41 @@ static char *match(ash_call *c, const char *s, const char *pat) {
     return ash_i_xdup(c, r && cap[2] >= 0 ? s + cap[2] : "", r && cap[2] >= 0 ? (size_t)(cap[3] - cap[2]) : 0);
 }
 static int at(const ash_call *c, const char *w) { return c->at < c->argc && !strcmp(c->argv[c->at], w); }
+static char *expr(ash_call *c, int level);
+static char *operand(ash_call *c) {
+    const int left = c->argc - c->at;
+    const char *s;
+    char *a, *b;
+    int64_t p, q;
+    int r;
+    if (left < 1 || ash_i_tick(c->sh, 1) || c->utc > 200) ash_i_die(c, "syntax error: missing argument after '%s'", c->at ? c->argv[c->at - 1] : c->name);
+    s = c->argv[c->at++];
+    if (!strcmp(s, "(")) {
+        a = expr(c, 1);
+        if (!at(c, ")")) ash_i_die(c, c->at < c->argc ? "syntax error: expecting ')' instead of '%s'" : "syntax error: expecting ')' after '%s'", c->argv[c->at < c->argc ? c->at : c->at - 1]);
+        c->at++;
+        return a;
+    }
+    if (left > 1 && !strcmp(s, "length")) return a = expr(c, 7), ash_i_xfmt(c, "%l", (int64_t)ash_i_utf8_len(a, strlen(a)));
+    if (left > 3 && !strcmp(s, "substr")) {
+        a = expr(c, 7), b = expr(c, 7);
+        r = ash_i_int(b, &p) & ash_i_int(expr(c, 7), &q);
+        s = r && p > 0 && q > 0 ? skip(a, p - 1) : "";
+        return ash_i_xdup(c, s, (size_t)(skip(s, q) - s));
+    }
+    if (left > 1 && !strcmp(s, "+")) s = c->argv[c->at++];
+    return ash_i_xdup(c, s, strlen(s));
+}
 static char *expr(ash_call *c, int level) {
     static const char OPS[] = "|\0&\0<\0<=\0=\0==\0!=\0>=\0>\0+\0-\0*\0/\0%\0:\0", LEVEL[] = "\1\2\3\3\3\3\3\3\3\4\4\5\5\5\6";
     char *a, *b;
     int k, r;
     int64_t p, q, v;
     if (level == 7) {
-        const int left = c->argc - c->at;
-        const char *s;
-        if (left < 1 || ash_i_tick(c->sh, 1) || c->oerr > 200) ash_i_die(c, "syntax error: missing argument after '%s'", c->at ? c->argv[c->at - 1] : c->name);
-        s = c->argv[c->at++];
-        if (!strcmp(s, "(")) {
-            c->oerr++; /* how deep: nothing is written before the end */
-            a = expr(c, 1);
-            c->oerr--;
-            if (!at(c, ")")) ash_i_die(c, c->at < c->argc ? "syntax error: expecting ')' instead of '%s'" : "syntax error: expecting ')' after '%s'", c->argv[c->at < c->argc ? c->at : c->at - 1]);
-            c->at++;
-            return a;
-        }
-        if (left > 1 && !strcmp(s, "length")) return a = expr(c, 7), ash_i_xfmt(c, "%l", (int64_t)ash_i_utf8_len(a, strlen(a)));
-        if (left > 3 && !strcmp(s, "substr")) {
-            a = expr(c, 7), b = expr(c, 7);
-            r = ash_i_int(b, &p) & ash_i_int(expr(c, 7), &q);
-            s = r && p > 0 && q > 0 ? skip(a, p - 1) : "";
-            return ash_i_xdup(c, s, (size_t)(skip(s, q) - s));
-        }
-        if (left > 1 && !strcmp(s, "+")) s = c->argv[c->at++];
-        return ash_i_xdup(c, s, strlen(s));
+        c->utc++; /* how deep */
+        a = operand(c);
+        c->utc--;
+        return a;
     }
     a = expr(c, level + 1);
     while (c->at < c->argc && (k = ash_i_index(OPS, c->argv[c->at], strlen(c->argv[c->at]))) >= 0 && LEVEL[k] == level) {

@@ -258,6 +258,7 @@ target_flags() {
 cli_flags() {
     echo -flto -fno-asynchronous-unwind-tables -fno-unwind-tables
     if [ "$OS" != macos ] && ! is_clang "$1"; then echo -flto-partition=one; fi
+    if [ "$OS" = linux ]; then echo -fno-plt; fi # everything is bound at the start anyway (-z now)
 }
 
 # linking anything: threads on Linux; on Windows the static runtime pieces and the main thread's stack
@@ -299,8 +300,9 @@ cli_link() {
             if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)"; fi ;;
         macos) mac_link "$1" ;;
         windows)
-            echo "$(base_link) -s -Wl,--gc-sections -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va"
-            if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)"; fi ;;
+            echo "$(base_link) -s -Wl,--gc-sections -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -Wl,--disable-auto-import"
+            # a section takes 512 bytes at least: the three small read-only ones go where the constants are
+            if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)" -Wl,-Xlink=-merge:.{pdata,tls,eh_frame}=.rdata; fi ;;
     esac
 }
 
@@ -559,7 +561,7 @@ fuzz() {
     shift
     clang=$(host_clang) || die "fuzz: needs clang"
     rm -rf "$out.obj"
-    objects "$clang" "$out.obj" "${SAN[@]}" -fsanitize=float-cast-overflow -fsanitize-coverage=trace-pc-guard -- "${LIB_SRC[@]}" "${PACK_SRC[@]}" test/fuzz_entry.c
+    objects "$clang" "$out.obj" "${SAN[@]}" -fsanitize=float-cast-overflow -fsanitize-coverage=trace-pc-guard -DASH_TRACK_ALLOC -- "${LIB_SRC[@]}" "${PACK_SRC[@]}" test/fuzz_entry.c
     for src in "${LIB_SRC[@]}" "${PACK_SRC[@]}" test/fuzz_entry.c; do objs+=("$out.obj/$(basename "${src%.c}").o"); done
     # shellcheck disable=SC2046
     "$clang" -std=c99 "${SAN[@]}" -o "$out$EXE" "$driver" "${objs[@]}" $(base_link)

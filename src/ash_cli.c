@@ -6,6 +6,10 @@
 #if ASH_WIN
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+/* What MinGW's start-up code calls to patch references to the data of a DLL, with 4 KB behind it. There
+ * are none here, and cannot be: build.sh links with --disable-auto-import, which makes one an error. */
+void _pei386_runtime_relocator(void);
+void _pei386_runtime_relocator(void) {}
 #else
 #include <errno.h>
 #include <signal.h>
@@ -356,8 +360,10 @@ static int bench(int json) {
 /* ------------------------------------------------------------------ main */
 
 static void say(int fd, const char *s, size_t n) {
-    ash_os h;
-    if (!ash_i_std(fd, &h)) (void)ash_i_os_write(h, s, n);
+    ash_file f;
+    memset(&f, 0, sizeof f);
+    f.seek = 1; /* as a file: written at once, there is nothing yet that could be stopped */
+    if (!ash_i_std(fd, &f.os)) (void)ash_i_os_write(NULL, &f, s, n);
 }
 static int selftest(void) {
     static char report[16384];
@@ -371,11 +377,12 @@ static int run(int argc, char **argv) {
     ash_shell *sh;
     term t;
     const char *allow[65];
-    char *name = argv[0], *p;
+    char self[] = "acuens-sh", *none[2], *name, *p;
     char saved[128];
     int i, n = 0, st, own;
     size_t k;
-    for (p = argv[0]; *p; p++)
+    if (argc < 1 || !argv || !argv[0]) argc = 1, argv = none, none[0] = self, none[1] = NULL; /* exec can do that */
+    for (p = name = argv[0]; *p; p++)
         if (*p == '/' || *p == '\\') name = p + 1;
     k = strlen(name);
     if (k > 4 && !strcmp(name + k - 4, ".exe")) name[k - 4] = 0;

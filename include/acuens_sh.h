@@ -44,6 +44,7 @@ enum {
 /* Limits that hold whatever the options say. */
 #define ASH_MAX_CALL_DEPTH 64                       /* functions, eval and source inside each other */
 #define ASH_MAX_PARSE_DEPTH 64                      /* compound commands and substitutions inside each other */
+#define ASH_MAX_TREE_DEPTH 256                      /* directories inside each other, for all that walks through them */
 #define ASH_MAX_EXPAND_BYTES ((size_t)32 << 20)     /* one command's expanded words, one $(...) */
 #define ASH_MAX_PIPE_BYTES ((size_t)64 << 20)       /* buffered in all pipes of a shell together; then writers wait */
 

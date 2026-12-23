@@ -20,8 +20,9 @@ typedef struct pred {
     char **argv; /* -exec */
     int argc;
     ash_re *re;
-    struct pred *a, *b;
-    ash_buf *names; /* -exec ... +: what was found, each with a NUL; b: the next of these */
+    struct pred *a, *next; /* !: of what; and, or, comma: the first of a list */
+    ash_buf *names;        /* -exec ... +: what was found, each with a NUL; b: the next of these */
+    struct pred *b;
 } pred;
 typedef struct find {
     ash_call *c;
@@ -56,13 +57,11 @@ static pred *parse(find *f, int level) { /* 0: , 1: -o 2: -a, written or not 3: 
     int k, from, e;
     ash_stat st;
     if (level < 3) {
-        a = parse(f, level + 1);
-        while (c->at < c->argc) {
+        for (a = parse(f, level + 1), p = NULL; c->at < c->argc; a = a->next = parse(f, level + 1)) {
             if (!is(c, ash_i_nth(SEP, 2 * level), ash_i_nth(SEP, 2 * level + 1)) && (level < 2 || strchr("),", *peek(c)) || !strcmp(peek(c), "-o") || !strcmp(peek(c), "-or"))) break;
-            p = make(f, level == 0 ? P_COMMA : level == 1 ? P_OR : P_AND);
-            p->a = a, p->b = parse(f, level + 1), a = p;
+            if (!p) p = make(f, level == 0 ? P_COMMA : level == 1 ? P_OR : P_AND), p->a = a;
         }
-        return a;
+        return p ? p : a;
     }
     if (c->at >= c->argc) ash_i_die(c, "expected an expression after '%s'", c->argv[c->at - 1]);
     o = c->argv[c->at++];
@@ -208,9 +207,11 @@ static int eval(find *f, pred *p) {
     int64_t d;
     unsigned m;
     switch (p->type) {
-        case P_AND: return eval(f, p->a) && eval(f, p->b);
-        case P_OR: return eval(f, p->a) || eval(f, p->b);
-        case P_COMMA: eval(f, p->a); return eval(f, p->b);
+        case P_AND: case P_OR: case P_COMMA:
+            for (e = p->type, p = p->a;; p = p->next) {
+                const int r = eval(f, p);
+                if (!p->next || (e != P_COMMA && !r == (e == P_AND))) return r;
+            }
         case P_NOT: return !eval(f, p->a);
         case P_NAME: case P_INAME:
             s = ash_i_base(path);
@@ -251,10 +252,17 @@ static void walk(void *ctx, const ash_ent *x) {
     int dir, pass, e;
     f->have = 0;
     if (!type || (type == 'l' && f->follow)) type = stat_of(f)->type;
-    else if (x->has_stat && type != 'l') f->stat = x->st, f->have = !f->one_fs && x->st.type;
+    else if (x->has_stat && type != 'l') f->stat = x->st, f->have = !f->one_fs && !f->follow && x->st.type;
     if (!type) return;
     dir = type == 'd';
     if (!f->level) f->dev = stat_of(f)->dev;
+    if (dir && f->follow) {
+        const ash_above *const a = ash_i_loop(c->above, stat_of(f));
+        if (a) {
+            ash_i_err(c, "File system loop detected; '%s' is part of the same file system loop as '%s'.", c->path->p, ash_i_xdup(c, c->path->p, a->len));
+            return;
+        }
+    }
     if (dir && f->one_fs && stat_of(f)->dev != f->dev) dir = 0;
     for (pass = 0; pass < 2; pass++) {
         if (pass == (dir && f->depth) && f->level >= f->min) {
@@ -265,7 +273,7 @@ static void walk(void *ctx, const ash_ent *x) {
         }
         if (pass || !dir || f->level >= f->max) continue;
         f->level++;
-        e = ash_i_each(c, walk, f);
+        e = ash_i_each(c, f->follow ? stat_of(f) : NULL, walk, f);
         f->level--;
         if (e) ash_i_err(c, "'%s': %e", c->path->p, e);
     }
@@ -302,7 +310,8 @@ typedef struct du {
     int level;
     int64_t max;
     uint64_t sum;
-    uint64_t *seen; /* dev, ino of files with several names: counted once */
+    uint64_t *seen; /* dev, ino of files with several names: counted once. Of all, where one may be come by twice */
+    int all;
     size_t n, cap;
 } du;
 static void du_line(du *d, uint64_t v, const char *name) {
@@ -339,16 +348,16 @@ static void du_one(void *ctx, const ash_ent *x) {
     const uint64_t before = d->sum;
     ash_stat s = x->st;
     int e = 0;
-    if (!x->has_stat || (c->o & D_L && x->type == 'l')) e = ash_i_stat(c->sh, c->path->p, c->o & D_L ? 1 : 0, &s);
+    if (!x->has_stat || d->all) e = ash_i_stat(c->sh, c->path->p, c->o & D_L ? 1 : 0, &s);
     if (e) {
         ash_i_err(c, "cannot access '%s': %e", c->path->p, e);
         return;
     }
-    if (s.type != 'd' && s.nlink > 1 && s.ino && du_again(d, s.dev, s.ino)) return;
+    if ((d->all || (s.type != 'd' && s.nlink > 1)) && s.ino && du_again(d, s.dev, s.ino)) return; /* so there is no loop either */
     d->sum = !(c->o & (D_b | D_APPARENT)) ? s.blocks * 512 : s.type == 'f' || s.type == 'l' ? s.size : 0;
     if (s.type == 'd') {
         d->level++;
-        e = ash_i_each(c, du_one, d);
+        e = ash_i_each(c, NULL, du_one, d);
         d->level--;
         if (e) ash_i_err(c, "cannot read directory '%s': %e", c->path->p, e);
     }
@@ -360,7 +369,7 @@ FN(du) {
     ash_ent x;
     int i;
     ash_i_opts(c, "shbacLkm\1Pd:", "summarize=s,human-readable=h,bytes=b,all=a,total=c,dereference=L,max-depth=d,apparent-size=\1");
-    d->c = c, d->max = INT64_MAX;
+    d->c = c, d->max = INT64_MAX, d->all = c->o & D_L || c->argc > 1;
     if (c->oa[0] && (!ash_i_int(c->oa[0], &d->max) || d->max < 0)) ash_i_misuse(c, "invalid maximum depth '%s'", c->oa[0]);
     ash_i_later(c, du_free, d);
     memset(&x, 0, sizeof x);

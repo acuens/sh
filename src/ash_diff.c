@@ -21,6 +21,7 @@ typedef struct dif {
     size_t context;
     const char *args; /* the options, for the lines between files */
     side f[2];
+    const ash_above *above[2];
 } dif;
 
 /* ------------------------------------------------------------------ lines */
@@ -366,7 +367,8 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
     side *const f = d->f;
     ash_ent **v[2] = {NULL, NULL};
     size_t n[2] = {0, 0}, i[2] = {0, 0};
-    int w, e, bad = 0;
+    ash_above up[2];
+    int w, e, bad = 0, loop = gone;
     for (w = 0; w < 2; w++) {
         f[w].name = name[w], f[w].gone = gone >> w & 1;
         memset(&f[w].st, 0, sizeof f[w].st);
@@ -378,9 +380,12 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
         } else if ((e = ash_i_stat(sh, name[w], 1, &f[w].st)) != 0) {
             ash_i_err(c, "%s: %e", name[w], e);
             bad = 1;
+        } else if (f[w].st.type == 'd' && ash_i_loop(d->above[w], &f[w].st)) {
+            loop |= 1 << w;
         }
     }
-    if (bad) return;
+    if (loop == 3) ash_i_err(c, "%s: recursive directory loop", name[gone == 1]); /* one alone ends where the other does */
+    if (bad || loop == 3) return;
     if (gone) f[gone - 1].st.type = f[2 - gone].st.type;
     if (f[0].st.type != 'd' && f[1].st.type != 'd') {
         files(d, depth > 0);
@@ -390,8 +395,10 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
     } else if (depth && !(c->o & D_r)) {
         ash_i_outf(c, "Common subdirectories: %s and %s\n", a, b);
     } else {
-        for (w = 0; w < 2; w++)
-            if (!(gone >> w & 1) && (e = ash_i_dir_list(c, name[w], &v[w], &n[w])) != 0) ash_i_err(c, "%s: %e", name[w], e), bad = 1;
+        for (w = 0; w < 2; w++) {
+            if ((e = ash_i_into(&up[w], &d->above[w], &f[w].st, 0)) == 0 && !(gone >> w & 1)) e = ash_i_dir_list(c, name[w], &v[w], &n[w]);
+            if (e) ash_i_err(c, "%s: %e", name[w], e), bad = 1;
+        }
         while (!bad && (i[0] < n[0] || i[1] < n[1])) {
             const int o = i[0] == n[0] ? 1 : i[1] == n[1] ? -1 : strcmp(v[0][i[0]]->name, v[1][i[1]]->name);
             const char *const base = o <= 0 ? v[0][i[0]]->name : v[1][i[1]]->name;
@@ -401,10 +408,11 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
                 ash_i_outf(c, "Only in %s: %s\n", name[o > 0], base);
                 differ(c);
             } else {
-                pair(d, ash_i_xfmt(c, a[strlen(a) - 1] == '/' ? "%s%s" : "%s/%s", a, base), ash_i_xfmt(c, b[strlen(b) - 1] == '/' ? "%s%s" : "%s/%s", b, base), o > 0 ? 1 : o < 0 ? 2 : 0, depth + 1);
+                pair(d, ash_i_xfmt(c, *a && a[strlen(a) - 1] == '/' ? "%s%s" : "%s/%s", a, base), ash_i_xfmt(c, *b && b[strlen(b) - 1] == '/' ? "%s%s" : "%s/%s", b, base), o > 0 ? 1 : o < 0 ? 2 : 0, depth + 1);
             }
             ash_i_more(c);
         }
+        d->above[0] = up[0].up, d->above[1] = up[1].up;
     }
     ash_i_release(&sh->mem, m);
 }
@@ -440,7 +448,7 @@ int ash_i_bi_diff_(ash_call *c) {
     for (i = 0; i < 2; i++)
         if (!strcmp(v[i], "-") || ash_i_stat(c->sh, v[i], 1, &st[i])) st[i].type = 0;
     for (i = 0; i < 2; i++) {
-        if (!st[i].type && st[!i].type && strcmp(v[i], "-") && c->o & D_N) gone = 1 + i;
+        if (!st[i].type && st[!i].type && *v[i] && strcmp(v[i], "-") && c->o & D_N) gone = 1 + i; /* a name that is empty is a mistake, not a file that is not there */
         if (st[i].type == 'd' && st[!i].type && st[!i].type != 'd') { /* the file of that name in it */
             v[i] = ash_i_xfmt(c, "%s/%s", v[i], ash_i_base(v[!i]));
             break;

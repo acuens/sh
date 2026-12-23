@@ -8,6 +8,8 @@
 enum { MAX_DEPTH = 400, MAX_JOBS = 1024 };
 
 static int run_fg(ash_shell *sh, const ash_node *n);
+static int rest(ash_shell *sh);
+static int pure(ash_shell *sh, const ash_node *n, int depth);
 
 int ash_i_oom(ash_shell *sh) {
     if (!sh->stop) {
@@ -122,7 +124,7 @@ void ash_i_clean(ash_shell *sh) {
     ash_item **v = ash_i_sorted(sh, &sh->vars, &n);
     for (k = 0; v && k < n; k++) {
         const int stays = v[k]->flags & (V_EXPORT | V_DYN);
-        if (stays || !(sh->fam->flags & ASH_RESTRICTED)) ash_i_flag(sh, v[k]->name, 0, V_READONLY);
+        if (!stays || !(sh->fam->flags & ASH_RESTRICTED)) ash_i_flag(sh, v[k]->name, 0, V_READONLY);
         if (!stays) ash_i_unset(sh, v[k]->name);
     }
     ash_i_tab_free(&sh->fns);
@@ -232,15 +234,16 @@ void ash_i_job_unref(ash_job *j) {
     ash_i_cond_free(&j->c);
     ash_i_free(j);
 }
-static void started(ash_shell *sh, int64_t pid) { /* now $! can be told */
+void ash_i_started(ash_shell *sh, int64_t pid) { /* now $! can be told; pid 0: no program, -1: not known yet */
     ash_job *j = sh->self_job;
     if (!j) return;
-    sh->self_job = NULL;
     ash_i_lock(&j->m);
-    if (pid) j->pid = pid, j->external = 1;
+    if (pid > 0) j->external = 1, j->pid = j->started ? j->pid : pid; /* the number that was told stays */
     j->started = 1;
     ash_i_wake(&j->c);
     ash_i_unlock(&j->m);
+    if (pid < 0) return;
+    sh->self_job = NULL;
     ash_i_job_unref(j);
 }
 
@@ -263,7 +266,7 @@ static void job_main(void *arg) {
     if (t->n) run_fg(sh, t->n);
     else if (t->argc) ash_i_command(sh, t->argc, t->argv, 1); /* neither: <() */
     st = ash_i_finish(sh, 0);
-    started(sh, 0);
+    ash_i_started(sh, 0);
     ash_i_unfork(sh); /* closes its ends */
     why = ash_i_token_why(j->tok);
     ash_i_lock(&j->m);
@@ -294,7 +297,7 @@ static ash_job *launch(ash_shell *sh, ash_shell *s, const ash_node *n, int argc,
         A_INC(&s->tok->refs);
         j->id = id;
         j->pid = 0x40000001 + 2 * (int64_t)id; /* no process has such a number */
-        j->started = n && n->type != N_SIMPLE;
+        j->started = n && (n->type != N_SIMPLE || pure(sh, n, 12)); /* else it may be a program, and $! its number */
         if (!j->started) j->refs = 3, s->self_job = j;
         t->sh = s, t->n = n, t->job = j, t->argc = argc, t->argv = own;
         if (!(e = ash_i_spawn_thread(sh->fam, job_main, t))) return j;
@@ -322,6 +325,7 @@ ash_job *ash_i_background(ash_shell *sh, const ash_node *n, int argc, char **arg
 static int start(ash_shell *sh, const ash_node *n) { /* n & */
     ash_job *j, **at;
     int count = 0;
+    int64_t until;
     ash_file *keep = sh->fd[0], *null = NULL;
     if (!sh->interactive) { /* it does not take the script's input away */
         if (!(null = ash_i_file(sh->fam, F_NULL))) return ash_i_oom(sh);
@@ -332,7 +336,9 @@ static int start(ash_shell *sh, const ash_node *n) { /* n & */
     ash_i_file_unref(null);
     if (!j) return sh->status = 1;
     ash_i_lock(&j->m);
-    while (!j->started && !j->done && !ash_i_stopped(sh)) ash_i_wait(&j->c, &j->m);
+    until = ash_i_until(2 * (int64_t)1000000000); /* what is in its $( ) may take long */
+    while (!j->started && !j->done && !ash_i_stopped(sh) && !A_GET(&sh->fam->sig) && ash_i_mono() < until) ash_i_wait(&j->c, &j->m);
+    j->started = 1;
     sh->last_bg = j->pid;
     ash_i_unlock(&j->m);
     for (at = &sh->jobs; *at; at = &(*at)->next) count++;
@@ -390,6 +396,10 @@ static int pure(ash_shell *sh, const ash_node *n, int depth) {
     return 1;
 }
 
+static int join(ash_shell *sh, int inside, ash_file **r, ash_file **w) { /* a sandbox has no pipe of the system */
+    return inside || sh->fam->flags & ASH_SANDBOX ? ash_i_ring(sh, r, w) : ash_i_ospipe(sh, r, w);
+}
+
 static void set_pipe_status(ash_shell *sh, const int *st, int n) {
     if (n > sh->pipe_n || !sh->pipe_status) {
         int *p = (int *)ash_i_realloc(sh->pipe_status, (size_t)(n < 4 ? 4 : n) * sizeof *p);
@@ -421,7 +431,7 @@ static int pipeline(ash_shell *sh, const ash_node *n) {
     for (c = n->a; c; c = c->next, i++) {
         ash_file *r = NULL, *o = NULL;
         ash_shell *s;
-        const int e = !c->next ? 0 : pure(sh, c, 12) && pure(sh, c->next, 12) ? ash_i_ring(sh, &r, &o) : ash_i_ospipe(sh, &r, &o);
+        const int e = !c->next ? 0 : join(sh, pure(sh, c, 12) && pure(sh, c->next, 12), &r, &o);
         if (e) ash_i_warn(sh, "cannot make a pipe: %e", e);
         if (e || !(s = ash_i_fork(sh))) {
             ash_i_file_unref(r);
@@ -466,12 +476,12 @@ int ash_i_proc_subst(ash_shell *sh, const ash_node *n, int out, char name[16]) {
     ash_job *j;
     int fd = 10, e = E_MFILE;
     while (fd < ASH_NFD && sh->fd[fd]) fd++;
-    if (fd == ASH_NFD || (e = ash_i_ospipe(sh, &r, &w)) != 0) {
+    if (fd == ASH_NFD || (e = join(sh, !out && pure(sh, n, 12), &r, &w)) != 0) { /* a program can read from a ring, not write to one */
         ash_i_warn(sh, "process substitution: %e", e);
         goto failed;
     }
     sh->fd[fd] = out ? w : r;
-    sh->procs++;
+    sh->procs |= 1 << fd;
     if (!(s = ash_i_fork(sh))) ash_i_file_unref(out ? r : w);
     else {
         ash_i_set_fd(s, fd, NULL);
@@ -643,7 +653,7 @@ static int spawn(ash_shell *sh, const char *exe, int argc, char **argv) {
         ash_file *f = sh->fd[i], *r = NULL;
         if (!f) continue;
         if (f->kind != F_RING_W && f->kind != F_CAPTURE && (f->kind != F_HOST || f->host_fd <= 0)) {
-            e = ash_i_osify(f);
+            e = ash_i_osify(sh, f);
             fd[i] = f;
             continue;
         }
@@ -672,7 +682,7 @@ static int spawn(ash_shell *sh, const char *exe, int argc, char **argv) {
     } else if (e) {
         st = not_run(sh, argv[0], e);
     } else {
-        started(sh, p.pid);
+        ash_i_started(sh, p.pid);
         ash_i_proc_wait(sh, &p, &st);
     }
     for (i = 0; i < no; i++) { /* what comes next is written behind all of this */
@@ -721,7 +731,7 @@ int ash_i_command(ash_shell *sh, int argc, char **argv, int no_fn) {
     const ash_host_bi *const h = f ? NULL : ash_i_host_builtin(sh, argv[0]);
     const ash_bi *const b = f || h ? NULL : ash_i_builtin(argv[0]);
     if (!f && !h && !b) return external(sh, argc, argv);
-    if (!b || !(b->flags & B_SPAWN)) started(sh, 0);
+    if (!b || !(b->flags & B_SPAWN)) ash_i_started(sh, 0);
     if (f) return call_fn(sh, f, argc, argv);
     sh->by = NULL;
     return call(sh, b, h, argc, argv);
@@ -800,15 +810,11 @@ static int matches(ash_shell *sh, const char *s, const char *pat) { /* =~ */
     return !r;
 }
 
-int ash_i_cond(ash_shell *sh, const ash_node *n) {
+/* one of them; 2: an error */
+static int compare(ash_shell *sh, const ash_node *n) {
     const char *a, *b, *const op = n->name;
     char op1[3] = {'-', 'n', 0};
     int r;
-    if (n->type < C_UNARY) {
-        r = ash_i_cond(sh, n->a);
-        if (n->type == C_NOT) return r > 1 ? r : !r;
-        return r == (n->type == C_OR) ? ash_i_cond(sh, n->b) : r;
-    }
     if (!(a = ash_i_expand1(sh, n->w))) return 2;
     if (n->type != C_BINARY) {
         if (n->type == C_UNARY) op1[1] = (char)n->op;
@@ -832,6 +838,20 @@ int ash_i_cond(ash_shell *sh, const ash_node *n) {
     }
     r = 0;
     return !ash_i_test2(sh, op, a, b, &r) || r;
+}
+/* calls itself for what is in parentheses, and these the parser counts */
+int ash_i_cond(ash_shell *sh, const ash_node *n) {
+    int r, not = 0;
+    for (; n->type == C_NOT; n = n->a) not ^= 1;
+    if (rest(sh)) return 2;
+    if (n->type > C_NOT) {
+        r = compare(sh, n);
+    } else {
+        const int or = n->type == C_OR;
+        for (n = n->a; (r = ash_i_cond(sh, n)) == or && n->next; n = n->next) {
+        }
+    }
+    return r > 1 ? r : r ^ not;
 }
 
 static int arith(ash_shell *sh, const ash_word *w, int64_t *v) { /* the text of (( )); 0, or an error */
@@ -1077,10 +1097,8 @@ static int run_fg(ash_shell *sh, const ash_node *n) {
         put_back(sh, sv, k);
     }
     st = sh->status;
-    if (sh->procs != procs) { /* <(...) of this command */
-        for (k = 10; k < ASH_NFD; k++) ash_i_set_fd(sh, k, NULL);
-        sh->procs = procs;
-    }
+    for (k = 10; sh->procs != procs; k++) /* <(...) of this command, not of one around it */
+        if ((sh->procs ^ procs) >> k & 1) sh->procs ^= 1 << k, ash_i_set_fd(sh, k, NULL);
     ash_i_release(&sh->mem, m);
     if (A_GET(&sh->fam->sig)) ash_i_signals(sh);
     if (type == N_SIMPLE || type == N_SUBSHELL || type == N_COND || type == N_ARITH) set_pipe_status(sh, &st, 1);
@@ -1249,6 +1267,7 @@ int ash_i_sh(ash_shell *sh, int argc, char **argv) {
             return ash_i_oom(sh);
         }
     }
+    if (i > argc) i = argc;
     if (!(p = ash_i_params(argv + i, argc - i))) {
         ash_i_free(old);
         return ash_i_oom(sh);

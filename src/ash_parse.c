@@ -267,7 +267,10 @@ static void braces(ash_parser *p, build *b, int q) {
         if (AT(p->i++) == '/') t->arg2 = word(p, W_ARG, 0);
     } else if (c == ':') {
         t->arg = word(p, W_SUBSTR, 1);
-        if (AT(p->i++) == ':') t->arg2 = word(p, W_SUBSTR, 1), p->i++;
+        if (AT(p->i++) == ':') {
+            t->arg2 = word(p, W_SUBSTR, 1);
+            if (AT(p->i++) == ':') goto bad;
+        }
     } else {
         p->i--;
     bad: /* an error only if it is ever expanded */
@@ -787,19 +790,18 @@ static ash_node *simple(ash_parser *p) {
     return n;
 }
 
-/* [[ ... ]]: 0: a || b, 1: a && b, 2: one */
+/* [[ ... ]]: 0: a || b ..., 1: a && b ..., in a list however many there are; 2: one */
 static ash_node *cond(ash_parser *p, int level) {
     static const char OPS[] = "=\0==\0!=\0=~\0-eq\0-ne\0-lt\0-le\0-gt\0-ge\0-nt\0-ot\0-ef\0";
     ash_node *n, *m;
     const char *l;
     int k;
     if (level < 2) {
-        for (n = cond(p, level + 1);; n = m) {
+        for (n = cond(p, level + 1), m = NULL;; n = n->next = cond(p, level + 1)) {
             newlines(p);
-            if (p->tok != (level ? K_AND : K_OR)) return n;
+            if (p->tok != (level ? K_AND : K_OR)) return m ? m : n;
             next(p);
-            m = node(p, level ? C_AND : C_OR);
-            m->a = n, m->b = cond(p, level + 1);
+            if (!m) m = node(p, level ? C_AND : C_OR), m->a = n;
         }
     }
     newlines(p);

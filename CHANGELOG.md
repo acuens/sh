@@ -13,8 +13,9 @@ All notable user-facing changes to this project are documented here.
 - **Nearly sixty tools**: files (`ls find cp mv rm mkdir ln chmod stat du mktemp realpath ...`), text (`cat grep sed
   sort uniq cut tr head tail wc tee diff cmp ...`), the system (`env xargs timeout date uname seq sleep ...`), hashes and
   compression (`sha256sum blake3sum crc32 gzip zstd`).
-- **The same output as Bash and the GNU tools of Debian 13**, byte for byte, in 240 scripts.
+- **The same output as Bash and the GNU tools of Debian 13**, byte for byte, in 256 scripts.
 - **Regular expressions** in time linear in pattern times text.
 - **Windows**: UTF-8, long paths, arguments that arrive as they were written, no process left behind by a script that is stopped.
-- **Restricted and sandboxed shells**, a limit of steps, cancelling from another thread.
+- **Restricted and sandboxed shells**, a limit of steps, cancelling from another thread. Walks through directories know links
+  that lead back, and go 256 deep.
 - **Embedding**: input and output of the host's own, commands of the host's own, no global state.

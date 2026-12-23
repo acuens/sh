@@ -148,3 +148,23 @@ date -u -d '2000-02-29T01:02:03.25+05:30' '+%F %T %N'; date -u -d '1700-01-01' +
 sed -i s/a/b/ -; echo $?; printf 'apple\n' >./-; sed -i s/a/b/ - </dev/null; echo $?; cat ./-; sed -i s/b/c/ nosuch - ; echo $?; cat ./-; echo xay | sed s/a/b/ -
 ### tail -f ends with its pipe
 printf 'a\nb\nc\n' | tail -f; echo $?; printf 'a\nb\nc\n' | tail -n 1 -f -; printf 'a\nb\nc\n' | tail -n +2 -f | cat; seq 5 | tail -fn2
+### grep with files of patterns
+: >none; printf '\n' >one; printf 'app\n\n' >two; grep -f none a.txt; echo $?; grep -vf none a.txt; echo $?; grep -cf none a.txt; grep -f none -e ban a.txt; grep -e ban -f none a.txt; grep -cf one a.txt; grep -cf two a.txt; grep -xf one n.txt; echo $?; grep -Ff none -c a.txt; grep -Ef none -L a.txt; echo $?; sed -f none a.txt | wc -l; grep -cf none nosuch; echo $?; grep -cvf none a.txt; grep -c -m 0 a a.txt; echo $?; grep -L -m 0 a a.txt; echo $?
+### grep says whether a line was selected
+for o in -L -Lv -Lq -lq -Lc -lc -qc -l -lv '-L -m1' -LZ; do for f in a.txt noeol 'a.txt noeol' empty nosuch 'a.txt nosuch'; do grep $o apple $f 2>/dev/null | tr '\0' '\n'; grep $o apple $f >/dev/null 2>&1; echo "$o $f: $?"; done; done
+### cmp with one name
+printf 'alpha\nbeta\n' >f; echo beta | cmp f; echo $?; cmp f <f; echo $?; printf a | cmp f; echo $?; cmp f </dev/null; echo $?; echo alpha | cmp f; echo $?; printf 'alpha\nbeta\nc' | cmp f; echo $?; cmp - f </dev/null; echo $?; cmp nosuch; echo $?; cmp -s f </dev/null; echo $?
+### mktemp where the X may be
+mktemp dirXXX/file; echo $?; mktemp -u dirXXX/fileXX; echo $?; mktemp --suffix=a/b fXXX; echo $?; mktemp -u --suffix=.c fooXXXb; echo $?; mktemp foX; echo $?; mktemp -d dirXXXX/; echo $?; mktemp -u fooXXXX.c | cut -c1-3; mktemp -u --suffix=.c fooXXXX | sed 's/.*\././'; mktemp -u aXXXbXXX | cut -c1-5; mkdir dXXXX; mktemp -u dXXXX/fXXXX | cut -c1-7; ls -d d*
+### expr inside parentheses
+for e in '( 1 / 0 )' '( 1 + a )' '( 1' '( 1 2' '( ( 3 + 4 ) * 2 )' 'length abc + 1' 'substr hello 2 3' '+ length' '( 2 - 5 ) * ( 1 + 1 )' '( )'; do set -f; expr $e 2>/dev/null; echo "$e: $?"; done; expr \( 1 / 0 \) 2>&1 | wc -l
+### test with many words
+[ ! '' -a ! '' -a a ]; echo $?; [ \( a \) -a \( ! \( '' \) \) ]; echo $?; [ ! ! ! a ]; echo $?; [ ! ! ! ! ! '' ]; echo $?; [ a -a ! b -o c ]; echo $?; c="! ''"; for ((i=0;i<250;i++)); do c="$c -a ! ''"; done; eval "[ $c ]"; echo $?
+### mkdir -p with a mode [linux]
+umask 022; mkdir -p -m 0555 a/b/c; echo $?; stat -c '%a %n' a a/b a/b/c; mkdir -p -m 0700 a/b; echo $?; stat -c %a a/b; mkdir -p x//y///z//; stat -c %a x/y/z; umask 0777; mkdir -p k/l/m; echo $?; umask 022; stat -c '%a %n' k k/l k/l/m 2>/dev/null; mkdir -m 0711 q; stat -c %a q; mkdir -pvm 0750 r/s/t; stat -c '%a %n' r r/s r/s/t; chmod -R u+rwx a k
+### links that lead back [links sort]
+mkdir -p d/e; echo x >d/e/f; ln -s .. d/e/up; ln -s . d/self; ln -s ../../d d/e/again; LC_ALL=C; for c in 'find -L d' 'grep -R x d' 'grep -Rc x d' 'grep -Rs x d' 'cp -rL d c'; do $c 2>&1; $c >/dev/null 2>&1; echo "$c: $?"; done; find c; du -L d >/dev/null; echo $?; du -aL d | wc -l; find d -type l; cp -r d k; find k -type l | wc -l; find -L d -name f 2>/dev/null
+### diff of links that lead back [links]
+mkdir -p a/x b/x; echo 1 >a/x/f; echo 2 >b/x/f; ln -s .. a/x/up; ln -s .. b/x/up; diff -r a b; echo $?; rm b/x/up; mkdir b/x/up; diff -r a b; echo $?
+### du names a thing once [linux]
+mkdir s; head -c 5000 bin >s/f; ln s/f s/g; du -b s | wc -l; du -ab s | wc -l; du -b s s; du -bc s/f s/g | wc -l

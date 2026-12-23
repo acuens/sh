@@ -63,6 +63,7 @@ char *ash_i_sdup(const char *s);
 #ifdef ASH_TRACK_ALLOC /* test builds: count, and make the nth allocation fail */
 void ash_i_alloc_stats(int64_t *blocks, int64_t *calls);
 void ash_i_alloc_fail_at(int64_t n); /* n more succeed, then one fails; negative: never */
+void ash_i_thread_fail_at(int64_t n, int all); /* the same for threads; all: from then on every one */
 #endif
 
 /* a growing text; always ends in a NUL that is not counted. An error stays: check it once at the end. */
@@ -188,12 +189,12 @@ typedef struct ash_ring {
 enum { F_OS, F_RING_R, F_RING_W, F_MEM, F_CAPTURE, F_HOST, F_NULL, F_ZERO, F_RANDOM, F_LINK /* writes go to another file: see external() */ };
 typedef struct ash_file {
     int32_t refs;
-    int32_t kind;
+    struct ash_file *link; /* F_LINK: where writes go; else what this was before ash_i_osify, for whoever still reads from that */
+    int32_t kind;          /* from here to m: what ash_i_osify exchanges, with the lock */
     uint8_t own, seek, tty, pipe; /* close os at the end; a regular file; a terminal; an OS pipe */
     int8_t host_fd;               /* F_HOST: 0, 1, 2 */
     ash_os os;
     ash_ring *ring;
-    struct ash_file *link;
     ash_fam *fam;
     ash_buf mem; /* F_MEM: what is read; F_CAPTURE: what was written; else: bytes given back by a reader */
     size_t at;
@@ -215,8 +216,9 @@ int ash_i_ospipe(ash_shell *sh, ash_file **r, ash_file **w);
 ptrdiff_t ash_i_read(ash_shell *sh, ash_file *f, void *p, size_t n);
 int ash_i_write(ash_shell *sh, ash_file *f, const void *p, size_t n); /* 0 or E_* */
 void ash_i_unread(ash_file *f, const void *p, size_t n);
-int ash_i_osify(ash_file *f); /* a file to read from becomes one a program can read from */
-/* copies until the end and drops both references; thread: on one of its own. crlf: \r\n becomes \n */
+int ash_i_osify(ash_shell *sh, ash_file *f); /* a file to read from becomes one a program can read from */
+/* copies until the end and drops both references; thread: on one of its own, 2: that only the end of the first
+ * shell stops. crlf: \r\n becomes \n */
 int ash_i_pump(ash_shell *sh, ash_file *from, ash_file *to, int thread, int crlf);
 int ash_i_spawn_thread(ash_fam *fam, void (*fn)(void *), void *arg); /* counted; fn ends with ash_i_thread_end(fam) */
 void ash_i_thread_end(ash_fam *fam);
@@ -401,7 +403,7 @@ typedef struct ash_host_bi {
 
 /* blocked in a read that only another thread can end (Windows) */
 typedef struct ash_blocked {
-    void *thread;
+    void *what; /* Windows: the thread; else the name of what is being opened */
     ash_token *tok;
     struct ash_blocked *next;
 } ash_blocked;
@@ -432,7 +434,6 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     ash_host_bi *host;
     ash_mutex io_m;
     ash_io io;
-    ash_file *std[3];
     int64_t t0;
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
 };
@@ -613,9 +614,10 @@ void ash_i_job_unref(ash_job *j);
 /* n (or argv, copied) in a context of its own on a thread, which may be stopped alone; NULL: a message was given */
 ash_job *ash_i_background(ash_shell *sh, const ash_node *n, int argc, char **argv);
 int ash_i_option(ash_shell *sh, const char *name, int letter, int on); /* set -o name, or set -x; -1: there is none */
-void ash_i_defaults(ash_shell *sh); /* IFS and the like */
+int ash_i_defaults(ash_shell *sh); /* IFS and the like */
 int ash_i_proc_subst(ash_shell *sh, const ash_node *n, int out, char name[16]);
 int ash_i_cond(ash_shell *sh, const ash_node *n); /* 0 true, 1 false, 2 an error */
+void ash_i_started(ash_shell *sh, int64_t pid); /* a command in the background: its number is known (0: it is no program, -1: not yet, go on) */
 int ash_i_finish(ash_shell *sh, int wait); /* the trap on EXIT; the status */
 void ash_i_signal(ash_shell *sh, int t); /* from a signal handler */
 
@@ -643,6 +645,12 @@ typedef struct ash_in {
 #define ASH_THROW(b) _longjmp(b, 1)
 #endif
 struct ash_later;
+typedef struct ash_above { /* a directory a walk is in, and those it is in */
+    const struct ash_above *up;
+    uint64_t dev, ino; /* 0: links are not followed, so it does not matter */
+    size_t len;        /* of its name in c->path */
+    int depth;
+} ash_above;
 struct ash_call { /* one run of a built-in command, see ash_tool.c */
     ash_shell *sh;
     char **argv; /* the operands, once ash_i_opts has taken the options out */
@@ -654,6 +662,7 @@ struct ash_call { /* one run of a built-in command, see ash_tool.c */
     int utc;     /* for ash_i_date_ns */
     int oerr;    /* E_* once a write to standard output failed */
     ash_buf *path; /* where a walk through a tree is, see ash_i_each */
+    const ash_above *above;
     ash_buf out;
     char *oa[16]; /* arguments of options, in the order of the spec */
     ash_in in;
@@ -801,8 +810,7 @@ int ash_i_cwd(ash_buf *b);
 int ash_i_tmpdir(ash_shell *sh, ash_buf *b);
 
 int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got);
-int ash_i_os_write(ash_os h, const void *p, size_t n);
-int ash_i_tty_write(ash_file *f, const void *p, size_t n);
+int ash_i_os_write(ash_shell *sh, ash_file *f, const void *p, size_t n); /* E_INTR: it would wait and sh was stopped */
 void ash_i_os_close(ash_os h);
 int ash_i_os_seek(ash_os h, int64_t off, int whence, int64_t *at);
 int ash_i_os_pipe(ash_os *r, ash_os *w);
@@ -811,6 +819,7 @@ void ash_i_os_kind(ash_file *f); /* fills in seek, tty, pipe */
 int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got); /* what a pipe holds, left in it; E_NOTSUP on POSIX */
 int ash_i_os_fstat(ash_file *f, ash_stat *st);
 int ash_i_ready(ash_file *f); /* a read would not wait */
+int ash_i_is_pipe(ash_file *f, ash_os *os); /* of the system, with nothing given back; no more can be */
 int ash_i_os_ready(ash_file *f);
 unsigned ash_i_umask(int set); /* of the process; negative: only tells it */
 int ash_i_std(int i, ash_os *h);
@@ -827,6 +836,7 @@ void ash_i_unblock(ash_fam *fam, ash_token *t);
 
 int64_t ash_i_now(void);  /* nanoseconds since 1970 */
 int64_t ash_i_mono(void); /* nanoseconds */
+int64_t ash_i_until(int64_t ns); /* so much later, at most INT64_MAX / 2 */
 int64_t ash_i_cpu(void);  /* nanoseconds this process has run */
 int ash_i_sleep(ash_shell *sh, int64_t ns); /* 0, or stopped */
 #define NS_IN_S INT64_C(1000000000)
@@ -860,8 +870,11 @@ void ash_i_human(ash_buf *b, uint64_t v);
 const char *ash_i_base(const char *path);
 /* the entries of a directory by name, without . and .., in sh->mem; 0 or E_* */
 int ash_i_dir_list(ash_call *c, const char *path, ash_ent ***v, size_t *n);
-/* fn for each of them in the directory c->path ("": .), which has its name at the end meanwhile; 0 or E_* */
-int ash_i_each(ash_call *c, void (*fn)(void *ctx, const ash_ent *e), void *ctx);
+/* fn for each of them in the directory c->path ("": .), which has its name at the end meanwhile; 0 or E_*.
+ * s: what it is, for ash_i_loop; NULL where no link is followed */
+int ash_i_each(ash_call *c, const ash_stat *s, void (*fn)(void *ctx, const ash_ent *e), void *ctx);
+int ash_i_into(ash_above *a, const ash_above **top, const ash_stat *s, size_t len); /* a goes on top; E_NAMETOOLONG: ASH_MAX_TREE_DEPTH */
+const ash_above *ash_i_loop(const ash_above *a, const ash_stat *s); /* the one that s is again, or NULL */
 void ash_i_set_path(ash_call *c, const char *name);
 void ash_i_push_name(ash_buf *b, const char *name); /* with a / between when it is needed */
 void ash_i_date_ns(ash_call *c, ash_buf *b, const char *fmt, int64_t ns); /* local time */

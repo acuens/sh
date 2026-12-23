@@ -175,6 +175,9 @@ def programs():
     want(sh("-c", '"$P" -c "import sys;sys.stderr.write(\'e\');sys.stdout.write(\'o\')" 2>err.txt >out.txt; cat err.txt out.txt; "$P" -c "import sys;sys.stderr.write(\'x\')" 2>&1 | cat', env=env), 0, "eox", "", "redirections of a program")
     want(sh("-c", 'mkdir -p "d r/ü"; cd "d r/ü"; "$P" -c "import os;print(os.path.basename(os.getcwd()))" | tr -d "\\r"; pwd | sed "s,.*/d,d,"', env=env), 0, "ü\nd r/ü\n", "", "the directory of a program")
     want(sh("-c", '"$P" -c "import time;time.sleep(0.3)" & p=$!; wait $p; echo $?; "$P" -c "import sys;sys.exit(9)" & wait $!; echo $?', env=env), 0, "0\n9\n", "", "background programs")
+    if sys.platform.startswith("linux"):  # execve can do without any argument, a name included
+        code = "import ctypes,sys;none=(ctypes.c_char_p*1)(None);ctypes.CDLL(None).execve(sys.argv[1].encode(),none,none)"
+        want(sh("-c", code, CLI, data=b"echo $#; cd /; pwd", exe=sys.executable), 0, "0\n/\n", "", "no arguments at all")
     want(sh("-c", 'cat "$0" >/dev/null; "$P" "$0" one', os.path.join(WORK, "echo args.py"), env=env), 0, "6f6e65\n", "", "a script of another language")
     # names that are long and foreign
     name = "/".join(["n" * 60] * 6)

@@ -325,7 +325,7 @@ int ash_i_duration(const char *s, int64_t *ns) {
     if (!any) return 0;
     mul = !*s || *s == 's' ? 1 : *s == 'm' ? 60 : *s == 'h' ? 3600 : *s == 'd' ? 86400 : 0;
     if (!mul || (*s && s[1])) return 0;
-    if (w > 9000000000u / mul) w = 9000000000u / mul;
+    if (w > 2300000000u / mul) w = 2300000000u / mul; /* less than INT64_MAX / 4 ns, as `infinity` is */
     *ns = (int64_t)(w * mul * 1000000000u + frac * mul);
     return 1;
 }

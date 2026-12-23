@@ -242,7 +242,7 @@ LAYOUT = ["LICENSE", "README.md", "README_CN.md", "CHANGELOG.md", "AGENTS.md", "
           "src/ash_internal.h", "src/ash_dep.h", "src/ash_cli.c", "test/test_sh.c", "test/embed_test.c", "test/fuzz_entry.c", "test/cli_test.py",
           "test/parity.py", "test/interop_parity.py", "test/audit.py", "test/invariants.json", "test/cases/shell.txt", "test/cases/tools.txt",
           "test/cases/expected.json"] + ["src/ash_%s.c" % x for x in UNITS]
-POSIX = {"dirent.h", "errno.h", "fcntl.h", "grp.h", "poll.h", "pwd.h", "signal.h", "spawn.h", "sys/ioctl.h", "sys/stat.h", "sys/time.h", "sys/utsname.h",
+POSIX = {"dirent.h", "errno.h", "fcntl.h", "grp.h", "limits.h", "poll.h", "pwd.h", "signal.h", "spawn.h", "sys/ioctl.h", "sys/stat.h", "sys/time.h", "sys/utsname.h",
          "sys/wait.h", "time.h", "unistd.h"}
 ALLOWED = {
     "include/acuens_sh.h": {"stddef.h", "stdint.h"},
@@ -252,7 +252,7 @@ ALLOWED = {
     "src/ash_builtins_pack.c": {"ash_internal.h", "acuens_pack.h"},
     "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h"} | POSIX,
     "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "signal.h", "termios.h", "unistd.h", "windows.h"},
-    "test/test_sh.c": {"ash_internal.h", "stdio.h", "stdlib.h", "unistd.h", "windows.h", "shellapi.h"},
+    "test/test_sh.c": {"ash_internal.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
     "test/embed_test.c": {"acuens_sh.h", "stdio.h", "string.h"},
     "test/fuzz_entry.c": {"acuens_sh.h", "stdlib.h", "string.h"},
 }
@@ -284,8 +284,8 @@ def invariants(root, h):
         v = re.sub(r"size_t|uint64_t|uint32_t|[()\s]", "", m.group(1)).split("<<")
         return int(v[0].rstrip("u"), 0) << int(v[1] if len(v) > 1 else 0)
 
-    want = {"max_call_depth": "ASH_MAX_CALL_DEPTH", "max_parse_depth": "ASH_MAX_PARSE_DEPTH", "max_expand_bytes": "ASH_MAX_EXPAND_BYTES",
-            "max_pipe_bytes": "ASH_MAX_PIPE_BYTES", "max_regex_backtrack_steps": "ash_i_re_max_steps"}
+    want = {"max_call_depth": "ASH_MAX_CALL_DEPTH", "max_parse_depth": "ASH_MAX_PARSE_DEPTH", "max_tree_depth": "ASH_MAX_TREE_DEPTH",
+            "max_expand_bytes": "ASH_MAX_EXPAND_BYTES", "max_pipe_bytes": "ASH_MAX_PIPE_BYTES", "max_regex_backtrack_steps": "ash_i_re_max_steps"}
     check(inv.get("schema") == "acuens-invariants/1" and inv.get("library") == "acuens-sh" and inv.get("version") == "1.0.0", "source: invariants.json: head")
     for k, name in want.items():
         check(inv.get(k) == value(name), "source: invariants.json: %s is %r, the sources say %r" % (k, inv.get(k), value(name)))

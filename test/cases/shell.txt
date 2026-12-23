@@ -456,3 +456,15 @@ echo "$()" x$( ) "$(  # nothing
 IFS=' :'; read a IFS <<< 'p:x y'; echo "[$a|$IFS]"; unset IFS; read IFS a <<< '- b c'; echo "[$IFS|$a]"; IFS=,; read -r IFS <<< 'x,y'; echo "[$IFS]"; IFS=:; while read IFS; do echo "[$IFS]"; done <<< $'a:b\nc'
 ### PS4 is expanded
 exec 2>&1; f() { echo in; }; PS4='+$LINENO:${FUNCNAME[0]}: '; set -x; f; x=$(echo a); a=(1 'b c'); a[3]=z; a+=(4); x+=y; PS4='$((n++))> '; for i in 1 2; do :; done; [[ a == b ]]; case x in y) ;; esac; ((1+2)); PS4='"q" \'; echo b; PS4='$(true)'; x=$(false); echo $?; false; for i in 1; do echo $?; done; PS4=; echo c; unset PS4; echo d
+### process substitutions inside each other
+f() { echo x <(echo inner) >/dev/null; cat "$1"; }; f <(echo outer); f() { cat <(echo in1) <(echo in2) "$1"; cat "$2"; }; f <(echo o1) <(echo o2); while read -r l; do cat <(echo "$l"); done < <(printf '1\n2\n3\n'); g() { cat "$1" <(echo g); }; f() { g <(cat "$1" <(echo f)); }; f <(echo top); exec 3< <(echo a; echo b); read x <&3; cat <(echo z); read y <&3; echo $x $y
+### a substring has two numbers
+x=hello; for s in '${x:0:1:2}' '${x:0:1:}' '${x:1?2:3:2}' '${x:0:1?2:3}' '${x:0:}' '${x:0:(1)}' '${x: -2:1}' '${x::2}' '${x:(-3):2}' '${x:1:-1}'; do (eval "echo \"$s\"") 2>/dev/null; echo "$s $?"; done; false && echo ${x:0:1:2}; echo ok; (eval 'echo ${x:0:1:') 2>/dev/null; [ $? != 0 ] && echo not closed
+### numbers with a sign and a zero in front
+for x in -010 +010 ' 010' ' -010 ' '- 010' '--010' -9 ' 9 ' 0 -0 '' 0x1f -0x1f 08 -08 ' +09'; do (echo "<$x> $((x)) $((x+1))") 2>/dev/null || echo "<$x> no number"; done; declare -i i; i=-010; echo $i; x=-010; a=(0 1 2 3 4 5 6 7 8 9); echo ${a[x]} ${a[-x]}; [[ $x -eq -8 ]]; echo $?; [ $x -eq -8 ]; echo $?; [ $x -eq -10 ]; echo $?; let "y=x"; echo $y; echo ${a[@]:x+9:2}
+### conditions in a row
+[[ a == b || a == a && ! ( b == b && b == c ) || ! a == a ]]; echo $?; [[ ! a == a || ! ( a == b || b == b ) ]]; echo $?; [[ ! ! a ]]; echo $?; [[ a && b && '' || c && d ]]; echo $?; n=0; [[ a == b && $((n++)) || $((n+=10)) && a == a || $((n+=100)) ]]; echo $? $n; c='a == a'; for ((i=0;i<200;i++)); do c="$c && a == a"; done; eval "[[ $c ]]"; echo $?; eval "[[ $c && a == b ]]"; echo $?; eval "[[ a == b || $c ]]"; echo $?
+### the ends of an array
+a[9223372036854775806]=x; echo ${!a[@]} ${a[-1]} ${#a[@]}; a=(1 2 3); a[-1]+=x; a[-2]=y; echo ${a[@]} ${a[-3]} $((a[-1]=5)) ${a[2]}; unset 'a[-1]'; echo ${!a[@]}; a=([5]=f [2]=c d); echo ${!a[@]} ${a[@]}; a+=(z); echo ${!a[@]}; (a[-9]=x) 2>/dev/null || echo no; for n in 'a[' 'a[@]junk' 'a[0' 'a[2]' 'a[@]' 'a[*]' 'a[9]' 'a[-1]' 'a[1+1]'; do test -v "$n"; echo -n "$? "; done; echo
+### what is in the background does not hold up what follows
+echo $(sleep 0.2; echo late) & echo now; wait; { sleep 0.2; echo last; } & echo first; wait $!; echo $?

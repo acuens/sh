@@ -10,9 +10,7 @@ void ash_opts_init(ash_opts *o) {
 
 void ash_i_fam_unref(ash_fam *fam) {
     char **a;
-    int i;
     if (A_DEC(&fam->refs)) return;
-    for (i = 0; i < 3; i++) ash_i_file_unref(fam->std[i]);
     for (a = fam->allow; a && *a; a++) ash_i_free(*a);
     ash_i_free(fam->allow);
     while (fam->host) {
@@ -40,18 +38,14 @@ static int std_files(ash_shell *sh) {
         } else if (!ash_i_std(i, &h) && !(f = ash_i_file_os(sh->fam, h, 0))) {
             return -1;
         }
-        ash_i_file_ref(f);
         ash_i_set_fd(sh, i, f);
-        ash_i_file_unref(sh->fam->std[i]);
-        sh->fam->std[i] = f;
     }
     return 0;
 }
 
-void ash_i_defaults(ash_shell *sh) {
-    ash_i_set_quiet(sh, "IFS", " \t\n", 0);
-    ash_i_set_quiet(sh, "OPTIND", "1", 0);
-    ash_i_set_quiet(sh, "PS4", "+ ", 0);
+int ash_i_defaults(ash_shell *sh) {
+    if (sh->fam->flags & ASH_RESTRICTED) ash_i_flag(sh, "PATH", V_READONLY, 0);
+    return ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
 }
 static int variables(ash_shell *sh) {
     static const char *const DYN[] = {"RANDOM", "SECONDS", "LINENO", "EPOCHSECONDS", "BASH_SUBSHELL"};
@@ -71,7 +65,6 @@ static int variables(ash_shell *sh) {
     b.n = 0;
     ash_i_puti(&b, ash_i_getpid(2));
     e |= ash_i_set_quiet(sh, "UID", ash_i_str(&b), 0) | ash_i_set_quiet(sh, "EUID", ash_i_str(&b), 0);
-    e |= ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
     e |= ash_i_set_quiet(sh, "BASH_VERSION", "3.2.57(1)-acuens", 0) | ash_i_set_arr(sh, "BASH_VERSINFO", VER, 6);
     e |= ash_i_set_quiet(sh, "ACUENS_SH", ASH_VERSION, 0);
 #if ASH_WIN
@@ -102,8 +95,7 @@ static int variables(ash_shell *sh) {
     for (i = 0; i < COUNT(DYN); i++) e |= ash_i_flag(sh, DYN[i], V_DYN, V_UNSET | V_EXPORT);
     if (b.err) e = 1;
     ash_i_bfree(&b);
-    if (sh->fam->flags & ASH_RESTRICTED) e |= ash_i_flag(sh, "PATH", V_READONLY, 0);
-    return e;
+    return e | ash_i_defaults(sh);
 }
 
 int ash_open(ash_shell **out, const ash_opts *o) {
@@ -184,14 +176,25 @@ int ash_open(ash_shell **out, const ash_opts *o) {
 
 void ash_close(ash_shell *sh) {
     ash_fam *fam;
+    int64_t end;
+    int i;
     if (!sh) return;
     fam = sh->fam;
     if (sh->tok) {
         if (!sh->finished && sh->trap[T_EXIT]) ash_finish(sh);
         ash_i_token_stop(fam, sh->tok, 143);
     }
+    for (i = 0; i < ASH_NFD; i++) ash_i_set_fd(sh, i, NULL); /* whoever waits for these to be read is told that nobody will */
+    end = ash_i_until(3 * (int64_t)1000000000);
     ash_i_lock(&fam->m);
-    while (A_GET(&fam->threads)) ash_i_wait(&fam->c, &fam->m);
+    while (A_GET(&fam->threads)) {
+        ash_i_wait(&fam->c, &fam->m);
+        if (ash_i_mono() < end) continue;
+        end = INT64_MAX; /* a program that ignores SIGTERM */
+        ash_i_unlock(&fam->m);
+        ash_i_token_stop(fam, sh->tok, 137);
+        ash_i_lock(&fam->m);
+    }
     ash_i_unlock(&fam->m);
     while (A_GET(&fam->refs) > 1) ash_i_sleep(sh, 0);
     ash_i_unfork(sh);
@@ -338,9 +341,10 @@ static int mem_write(void *ctx, int fd, const void *p, size_t n) {
     ash_mem *m = (ash_mem *)ctx;
     char **d = fd == 2 ? &m->err : &m->out;
     size_t *k = fd == 2 ? &m->err_n : &m->out_n, *cap = fd == 2 ? &m->err_cap : &m->out_cap;
-    if (n > (m->max ? m->max : (size_t)64 << 20) - (m->out_n + m->err_n)) return m->cut = 1;
+    const size_t max = m->max ? m->max : (size_t)64 << 20, used = m->out_n + m->err_n;
+    if (used > max || n > max - used || n >= ASH_ALLOC_MAX - *k) return m->cut = 1;
     if (*k + n + 1 > *cap) {
-        const size_t c = (*k + n + 1) * 2 < 256 ? 256 : (*k + n + 1) * 2;
+        const size_t c = *k + n < 128 ? 256 : *k + n < ASH_ALLOC_MAX / 2 ? (*k + n + 1) * 2 : ASH_ALLOC_MAX;
         char *t = (char *)ash_i_realloc(*d, c);
         if (!t) return m->cut = 1;
         *d = t, *cap = c;

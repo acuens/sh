@@ -20,7 +20,7 @@ int ash_i_dir_list(ash_call *c, const char *path, ash_ent ***out, size_t *count)
     ash_ent **v = NULL, *u;
     ash_ent x;
     size_t n = 0;
-    int e = strlen(path) > 8000 ? E_NAMETOOLONG : ash_i_dir_open(c->sh, path, &d); /* as deep as the stack is good for */
+    int e = ash_i_dir_open(c->sh, path, &d);
     *out = NULL, *count = 0;
     if (e) return e;
     while (!e && ash_i_dir_next(d, &x) > 0) {
@@ -43,14 +43,30 @@ void ash_i_push_name(ash_buf *b, const char *name) {
     if (b->n && b->p[b->n - 1] != '/') ash_i_putc(b, '/');
     ash_i_puts(b, name);
 }
-int ash_i_each(ash_call *c, void (*fn)(void *ctx, const ash_ent *e), void *ctx) {
+/* not inline: whoever calls it takes a off again, which GCC does not see and warns about (-Wdangling-pointer) */
+__attribute__((noinline)) int ash_i_into(ash_above *a, const ash_above **top, const ash_stat *s, size_t len) {
+    a->up = *top, a->len = len;
+    a->dev = s ? s->dev : 0, a->ino = s ? s->ino : 0;
+    a->depth = a->up ? a->up->depth + 1 : 1;
+    if (a->depth > ASH_MAX_TREE_DEPTH) return E_NAMETOOLONG;
+    *top = a;
+    return 0;
+}
+const ash_above *ash_i_loop(const ash_above *a, const ash_stat *s) {
+    while (a && (a->dev != s->dev || a->ino != s->ino || !(a->ino | a->dev))) a = a->up;
+    return a;
+}
+int ash_i_each(ash_call *c, const ash_stat *s, void (*fn)(void *ctx, const ash_ent *e), void *ctx) {
     ash_buf *const b = c->path;
     const ash_mark m = ash_i_mark(&c->sh->mem);
     const struct ash_later *const later = c->later;
     const size_t len = b->n;
+    ash_above a;
     ash_ent **v;
     size_t n, i;
-    const int e = ash_i_dir_list(c, len ? b->p : ".", &v, &n);
+    int e = ash_i_into(&a, &c->above, s, len);
+    if (e) return e;
+    e = ash_i_dir_list(c, len ? b->p : ".", &v, &n);
     for (i = 0; i < n; i++) {
         ash_i_push_name(b, v[i]->name);
         if (b->err) ash_i_xoom(c);
@@ -58,6 +74,7 @@ int ash_i_each(ash_call *c, void (*fn)(void *ctx, const ash_ent *e), void *ctx) 
         if (b->p) b->p[b->n = len] = 0;
         ash_i_more(c);
     }
+    c->above = a.up;
     if (c->later == later) ash_i_release(&c->sh->mem, m);
     return e;
 }
@@ -184,7 +201,7 @@ int ash_i_mktemp(ash_shell *sh, const char *tmpl, int dir, int dry, ash_buf *out
     static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     size_t n = strlen(tmpl), at, k = 0;
     int tries, e = E_EXIST;
-    while (n && tmpl[n - 1] != 'X') n--; /* a suffix may follow */
+    while (n && tmpl[n - 1] != 'X' && tmpl[n - 1] != '/') n--; /* a suffix may follow */
     for (at = n; at && tmpl[at - 1] == 'X'; at--) k++;
     if (k < 3) return E_INVAL;
     for (tries = 0; tries < 200 && e == E_EXIST; tries++) {
@@ -308,10 +325,12 @@ static void ls_dir(ls *l, int head) {
     const unsigned o = c->o;
     const size_t len = b->n;
     const ash_mark m = ash_i_mark(&c->sh->mem);
+    ash_above a;
     ash_ent **v;
     item **p;
     size_t n, i, k = 0;
-    int e = ash_i_dir_list(c, b->p, &v, &n);
+    int e = ash_i_into(&a, &c->above, NULL, len);
+    if (!e && (e = ash_i_dir_list(c, b->p, &v, &n)) != 0) c->above = a.up;
     if (e) {
         ash_i_err(c, "cannot open directory '%s': %e", b->p, e);
         return;
@@ -343,6 +362,7 @@ static void ls_dir(ls *l, int head) {
         ls_dir(l, 1);
         b->p[b->n = len] = 0;
     }
+    c->above = a.up;
     ash_i_release(&c->sh->mem, m);
 }
 FN(ls) {
@@ -394,7 +414,7 @@ static void remove_one(void *ctx, const ash_ent *x) { /* c->path, with all that 
         } else {
             const int st = c->st;
             c->st = 0;
-            if (!(o & RM_d) || o & (RM_r | RM_R)) e = ash_i_each(c, remove_one, c);
+            if (!(o & RM_d) || o & (RM_r | RM_R)) e = ash_i_each(c, NULL, remove_one, c);
             if (e) c->st = 0;
             p = c->path->p;
             if (!c->st) e = ash_i_rmdir(c->sh, p) ? e ? e : ash_i_rmdir(c->sh, p) : 0;
@@ -458,11 +478,14 @@ FN(mkdir) {
     for (i = 0; i < c->argc; i++) {
         char *const p = c->argv[i], *q = p + (o & 1 ? ash_i_root_len(p) : strlen(p));
         ash_stat st;
-        do { /* with -p: every part of the path */
+        do { /* with -p: every part of the path; what is in between can be written to, whatever -m and the umask say */
             char end;
+            unsigned m = mode, set = c->oa[0] != NULL;
             while (*q && *q != '/') q++;
+            if (q[strspn(q, "/")]) m = (0777 & ~c->sh->mask) | 0300, set = c->sh->mask & 0300;
             end = *q, *q = 0;
-            e = ash_i_mkdir(c->sh, p, end && end != '/' ? 0777 : mode);
+            e = ash_i_mkdir(c->sh, p, m);
+            if (!e && set) ash_i_chmod(c->sh, p, m);
             if (!e && o & 2) ash_i_outf(c, "mkdir: created directory '%s'\n", p);
             if (e && o & 1 && !ash_i_stat(c->sh, p, 1, &st)) e = st.type == 'd' ? 0 : end ? E_NOTDIR : E_EXIST;
             if (e) break;
@@ -470,7 +493,6 @@ FN(mkdir) {
             while (*q == '/') q++;
         } while (*q);
         if (e) ash_i_err(c, "cannot create directory '%s': %e", p, e);
-        else if (c->oa[0]) ash_i_chmod(c->sh, p, mode);
     }
     return c->st;
 }
@@ -534,6 +556,10 @@ static void copy_one(void *ctx, const ash_ent *x) { /* c->path to k->to, below w
     else if (over && r.type != 'd' && s.type == 'd') ash_i_err(c, "cannot overwrite non-directory '%s' with directory '%s'", to, from);
     else if (s.type == 'd') {
         const int st = c->st;
+        if (ash_i_loop(c->above, &s)) {
+            ash_i_err(c, "cannot copy cyclic symbolic link '%s'", from);
+            goto out;
+        }
         if (k->have_top && is_same(&s, &k->top)) {
             ash_i_err(c, "cannot copy a directory, '%s', into itself, '%s'", k->from0, k->to0);
             goto out;
@@ -545,7 +571,7 @@ static void copy_one(void *ctx, const ash_ent *x) { /* c->path to k->to, below w
         if (o & C_v) ash_i_outf(c, "'%s' -> '%s'\n", from, to);
         if (!k->have_top) k->have_top = !ash_i_stat(sh, to, 1, &k->top), k->from0 = ash_i_xdup(c, from, strlen(from)), k->to0 = ash_i_xdup(c, to, strlen(to));
         c->st = 0;
-        if ((e = ash_i_each(c, copy_one, k)) != 0) ash_i_err(c, "cannot access '%s': %e", c->path->p, e);
+        if ((e = ash_i_each(c, &s, copy_one, k)) != 0) ash_i_err(c, "cannot access '%s': %e", c->path->p, e);
         c->st |= st;
         to = k->to->p;
         if (k->keep) ash_i_chmod(sh, to, s.mode), ash_i_utimes(sh, to, s.atime, s.mtime);
@@ -746,7 +772,7 @@ static void chmod_one(void *ctx, const ash_ent *x) {
     }
     ash_i_mode(c->oa[0], s.mode, s.type == 'd', c->sh->mask, &mode);
     if (mode != s.mode && (e = ash_i_chmod(c->sh, p, mode)) != 0) ash_i_err(c, "changing permissions of '%s': %e", p, e);
-    if (c->at && s.type == 'd' && (e = ash_i_each(c, chmod_one, c)) != 0) ash_i_err(c, "cannot read directory '%s': %e", c->path->p, e);
+    if (c->at && s.type == 'd' && (e = ash_i_each(c, NULL, chmod_one, c)) != 0) ash_i_err(c, "cannot read directory '%s': %e", c->path->p, e);
 }
 FN(chmod) {
     int i, k = 0, stop = 0;
@@ -857,9 +883,12 @@ FN(mktemp) {
     enum { D = 1, Q = 2, U = 4, T = 8, P = 16, L = 32 };
     const unsigned o = ash_i_opts(c, "dqutp:\1?\2:", "directory=d,quiet=q,dry-run=u,tmpdir=\1,suffix=\2");
     ash_buf *const p = ash_i_xbuf(c), *const r = ash_i_xbuf(c);
-    const char *t = c->argc ? c->argv[0] : "tmp.XXXXXXXXXX", *base = c->oa[o & L ? 1 : 0];
+    const char *const arg = c->argc ? c->argv[0] : "tmp.XXXXXXXXXX", *const x = strrchr(arg, 'X'), *t = arg, *base = c->oa[o & L ? 1 : 0], *end = c->oa[2];
     int e = 0;
     if (c->argc > 1) ash_i_misuse(c, "too many templates");
+    if (end && (!x || x[1])) ash_i_die(c, "with --suffix, template '%s' must end in X", arg);
+    if (!end) end = x ? x + 1 : "";
+    if (strchr(end, '/')) ash_i_die(c, "invalid suffix '%s', contains directory separator", end);
     if (!c->argc || o & (T | P | L)) {
         if (ash_i_is_abs(t)) ash_i_die(c, "invalid template, '%s'; with --tmpdir, it may not be absolute", t);
         if (!base || !*base) base = ash_i_get(c->sh, "TMPDIR");
@@ -872,7 +901,7 @@ FN(mktemp) {
     if (!e) e = ash_i_mktemp(c->sh, t, o & D, o & U, r);
     if (!e) ash_i_outf(c, "%s\n", ash_i_str(r));
     else if (o & Q) return 1;
-    else if (e == E_INVAL) ash_i_err(c, "too few X's in template '%s'", ash_i_base(t));
+    else if (e == E_INVAL) ash_i_err(c, "too few X's in template '%s'", arg);
     else ash_i_err(c, "failed to create %s via template '%s': %e", o & D ? "directory" : "file", t, e);
     return c->st;
 }

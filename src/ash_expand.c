@@ -612,12 +612,12 @@ int ash_i_assign(ash_shell *sh, const ash_assign *a) {
     if (a->is_arr) {
         at = append && it ? ash_i_top(it) : 0;
         e = !append && ash_i_set_arr(sh, a->name, NULL, 0);
-        for (k = 0; k < l.n && !e; k++) {
+        for (k = 0; k < l.n && !e; k++, at += !e) {
             if (l.v[k] == AT) ash_i_int(l.v[k + 1], &at), k += 2;
-            e = ash_i_set_at(sh, a->name, at++, l.v[k]);
+            e = ash_i_set_at(sh, a->name, at, l.v[k]);
         }
     } else {
-        if (append && it) old = idx ? ash_i_elem(it, at < 0 ? at + ash_i_top(it) : at) : ash_i_get(sh, a->name);
+        if (append && it) old = idx ? ash_i_elem(it, at) : ash_i_get(sh, a->name);
         if (old) {
             if (!(s = ash_i_afmt(sh, it->flags & V_INT ? "%s+%s" : "%s%s", old, s))) return -1;
             if (strlen(s) > sh->fam->max_expand) {

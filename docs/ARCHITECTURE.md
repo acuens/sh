@@ -51,6 +51,16 @@ each `timeout` has one, whose parent is the token around it. Everything that loo
 waits is woken. The programs a token has started are ended with it: on Windows each is in a job object, with all it
 started itself; elsewhere in a process group.
 
+A thread may also wait in the system: for a pipe to have room or data, for the other end of a FIFO. On Windows it is on a
+list meanwhile, and `ash_i_unblock` cancels its call; elsewhere it asks `poll` first and looks at its token every 100 ms, and
+an `open` of a FIFO is ended by opening the other end. When a program is to read from memory or a ring, `ash_i_osify` puts
+a pipe and a thread that fills it in its place. That thread belongs to the first shell, not to the `timeout` around the
+program: what comes after goes on reading where the program stopped. `ash_close` first stops the tokens, then drops the
+shell's own files, so that whoever writes to them is told that nobody reads, and only then waits for the threads.
+
+A command in the background is waited for until it is known whether it is a program, whose number `$!` is; not when it
+is built in, not while it opens a FIFO, and never for more than two seconds.
+
 The same function counts steps: a command or loop round is 1, a context 16, a thread 48, a KiB of data 1. With
 `max_steps` a script that never ends does end, after about the same amount of work on every machine.
 
@@ -59,6 +69,9 @@ The same function counts steps: a command or loop round is 1, a context 16, a th
 A tool is written as if nothing could fail. `ash_i_xopen`, `ash_i_xnew`, `ash_i_die` and the like jump (`longjmp`) back
 to the call when something does; whatever must be released has been registered with `ash_i_later` before. Memory of a call
 is an arena that goes as a whole. No tool has a path for errors of its own to forget something on.
+
+A walk through directories (`ash_i_each`) keeps those it is in on a list, `ash_above`, on its stack: how many there are, for the
+limit of 256, and which they are where links are followed. One that comes again is a loop; it is reported and left out.
 
 `test/test_sh.c` runs eleven scripts that use every part and lets the first, second, third ... allocation fail, more
 than 2,500 in turn: each time the script must end with an error or a message, the shell must work afterwards, nothing may be
@@ -107,8 +120,8 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 240 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
-| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
+| `test/cases/*.txt` | 256 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |
 | `test/interop_parity.py` | gzip, zstd, hashes, text tools and `diff` against other implementations |

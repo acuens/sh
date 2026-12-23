@@ -140,7 +140,7 @@ static int part(ash_call *c, int tail) {
         } else {
             int64_t at, end, got;
             uint64_t back = bytes ? n : 65536;
-            if (in->f->kind == F_OS && in->f->seek && in->f->mem.n <= in->f->at && !ash_i_os_seek(in->f->os, 0, 1, &at) && !ash_i_os_seek(in->f->os, 0, 2, &end))
+            if (A_GET(&in->f->kind) == F_OS && in->f->seek && in->f->mem.n <= in->f->at && !ash_i_os_seek(in->f->os, 0, 1, &at) && !ash_i_os_seek(in->f->os, 0, 2, &end))
                 do { /* a file: only its last part, or more of it when that is not enough */
                     got = end > at && (uint64_t)(end - at) > back ? end - (int64_t)back : at;
                     ash_i_os_seek(in->f->os, got, 0, &got);
@@ -183,7 +183,7 @@ FN(wc) {
             ash_file *const f = c->sh->fd[0];
             const int std = !strcmp(name, "-");
             ash_stat x;
-            if (std ? f && f->kind == F_OS && !ash_i_os_fstat(f, &x) : !ash_i_stat(c->sh, name, 1, &x)) {
+            if (std ? f && A_GET(&f->kind) == F_OS && !ash_i_os_fstat(f, &x) : !ash_i_stat(c->sh, name, 1, &x)) {
                 if (x.type == 'f') total += x.size;
                 else least = 7;
             } else if (std) {
@@ -341,7 +341,14 @@ static void grep_path(void *ctx, const ash_ent *x) { /* c->path; x NULL: an oper
     st.type = 'f';
     e = std ? 0 : ash_i_stat(c->sh, *name ? name : ".", !x || o & G_R, &st);
     if (!e && st.type == 'd' && o & (G_r | G_R)) {
-        if ((*name && ash_i_listed(c, c->oa[9], name, !x)) || !(e = ash_i_each(c, grep_path, g))) return;
+        if (*name && ash_i_listed(c, c->oa[9], name, !x)) return;
+        if (ash_i_loop(c->above, &st)) {
+            e = c->st;
+            if (!(o & G_s)) ash_i_err(c, "%s: warning: recursive directory loop", name);
+            c->st = e;
+            return;
+        }
+        if (!(e = ash_i_each(c, &st, grep_path, g))) return;
         name = c->path->p;
     } else if (!e) {
         if (x && st.type != 'f') return;
@@ -362,7 +369,7 @@ static void grep_path(void *ctx, const ash_ent *x) { /* c->path; x NULL: an oper
     }
     ash_i_in_close(&c->in);
     if (o & (G_l | G_L) && hit == !(o & G_L)) ash_i_outf(c, "%s%c", name, o & G_Z ? 0 : '\n');
-    g->found |= o & G_L ? !hit : hit;
+    g->found |= hit; /* with -L too: a line was selected */
     if (o & G_q && hit) ash_i_quit(c, 0);
     ash_i_more(c);
 }
@@ -385,6 +392,9 @@ FN(grep) {
                    "extended-regexp=E,fixed-strings=F,ignore-case=i,invert-match=v,line-number=n,count=c,files-with-matches=l,files-without-match=L,quiet=q,silent=q,"
                    "no-messages=s,only-matching=o,recursive=r,dereference-recursive=R,with-filename=H,no-filename=h,word-regexp=w,line-regexp=x,null-data=z,text=a,"
                    "null=Z,regexp=e,file=f,after-context=A,before-context=B,context=C,max-count=m,include=\1,exclude=\2,exclude-dir=\3,color=\4,colour=\4");
+    if (o & G_q) o &= ~(unsigned)(G_l | G_L);
+    if (o & (G_q | G_l | G_L)) o &= ~(unsigned)G_c;
+    c->o = o;
     g.c = c, g.max = INT64_MAX, g.z = o & G_z ? 0 : '\n';
     g.held = ash_i_xbuf(c);
     for (i = 0; i < 5; i++)
@@ -401,6 +411,7 @@ FN(grep) {
     if (c->oa[5])
         g.re = ash_i_xre(c, c->oa[5], strlen(c->oa[5]),
                          RE_LENIENT | RE_LINES | (o & G_E ? RE_ERE : 0) | (o & G_F ? RE_LITERAL : 0) | (o & G_i ? RE_ICASE : 0) | (o & G_w ? RE_WORD : 0) | (o & G_x ? RE_LINE : 0) | (o & G_o ? 0 : RE_NOSUB), NULL);
+    if ((!g.max || (!g.re && !(o & G_v))) && !(o & G_L)) return 1; /* nothing can be selected: no file is opened, no count given */
     g.names = o & G_H ? 1 : !(o & G_h) && (c->argc > 1 || o & (G_r | G_R));
     for (i = 0; !i || i < c->argc; i++) {
         ash_i_set_path(c, c->argc ? c->argv[i] : o & (G_r | G_R) ? "" : "-");
@@ -783,27 +794,30 @@ FN(cmp) {
     ash_in *b;
     int64_t at = 0, line = 1;
     unsigned o;
+    const char *name[2];
+    char ch = 0;
     c->bad = 2;
     o = ash_i_opts(c, "s", "quiet=s,silent=s");
     if (!c->argc) ash_i_misuse(c, "missing operand after 'cmp'");
-    b = ash_i_xin(c, c->argc > 1 ? c->argv[1] : "-");
+    name[0] = c->argv[0], name[1] = c->argc > 1 ? c->argv[1] : "-";
+    b = ash_i_xin(c, name[1]);
     c->argc = 1;
     if (!ash_i_next(c)) return 2;
     for (;;) {
         ash_in *const a = &c->in;
         const int ma = a->at < a->n || ash_i_fill(a), mb = b->at < b->n || ash_i_fill(b);
         size_t n = MIN(a->n - a->at, b->n - b->at);
-        if (a->err || b->err) ash_i_die(c, c->cannot, c->argv[!a->err], a->err ? a->err : b->err);
+        if (a->err || b->err) ash_i_die(c, c->cannot, name[!a->err], a->err ? a->err : b->err);
         if (!ma || !mb) {
             if (ma == mb) return 0;
-            if (!(o & 1)) c->bad = 1, ash_i_err(c, at ? "EOF on %s after byte %l, line %l" : "EOF on %s which is empty", c->argv[ma], at, line - (a->n && a->buf[a->n - 1] == '\n'));
+            if (!(o & 1)) c->bad = 1, ash_i_err(c, !at ? "EOF on %s which is empty" : ch == '\n' ? "EOF on %s after byte %l, line %l" : "EOF on %s after byte %l, in line %l", name[ma], at, line - (ch == '\n'));
             return 1;
         }
         do { /* n is at least 1: both have something */
-            const char ch = a->buf[a->at++];
+            ch = a->buf[a->at++];
             at++;
             if (ch != b->buf[b->at++]) {
-                if (!(o & 1)) ash_i_outf(c, "%s %s differ: byte %l, line %l\n", c->argv[0], c->argv[1], at, line);
+                if (!(o & 1)) ash_i_outf(c, "%s %s differ: byte %l, line %l\n", name[0], name[1], at, line);
                 return 1;
             }
             line += ch == '\n';

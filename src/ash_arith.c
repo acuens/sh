@@ -139,9 +139,7 @@ static int64_t get(arith *a) {
     }
     if (a->lv_at) {
         const ash_item *it = ash_i_var(a->sh, name);
-        int64_t i = a->lv_i;
-        if (it && i < 0 && it->arr_n) i += it->arr[it->arr_n - 1].i + 1;
-        s = it ? ash_i_elem(it, i) : NULL;
+        s = it ? ash_i_elem(it, a->lv_i) : NULL;
     } else {
         s = ash_i_get(a->sh, name);
     }
@@ -150,7 +148,10 @@ static int64_t get(arith *a) {
         a->err = 2;
     }
     ash_i_free(name);
-    if (!s || !*s || (*s != '0' && ash_i_int(s, &v))) return v;
+    if (!s || !*s) return 0;
+    copy = (char *)(uintptr_t)s + strspn(s, " \t\n");
+    copy += *copy == '-' || *copy == '+';
+    if (*copy != '0' && ash_i_int(s, &v)) return v; /* 010 is 8 */
     if (a->vars >= MAX_VARS) return fail(a, "expression recursion level exceeded");
     if (!(copy = ash_i_dup(s, strlen(s)))) { /* it may change what it is read from */
         a->err = 1;

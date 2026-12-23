@@ -19,13 +19,13 @@ Windows 上运行，不需要 MSYS2、Cygwin、BusyBox 或 WSL。
 * **语言**：完整的 POSIX Shell，加上带 `=~` 的 `[[ ]]`、`(( ))`、数组、`local`、`${x//a/b}`、`${x:1:2}`、`${x^^}`、
   `$'...'`、`<<<`、`<( )`、`{a,b}`、`{1..9}`、`set -euo pipefail`、`shopt -s nullglob`、`PIPESTATUS`，以及 EXIT、ERR、
   INT、TERM 上的 `trap`。不包含：`awk`、关联数组、别名、extglob、`mapfile`、协程、`select`。
-* **工具**的输出与 GNU 逐字节一致，错误信息也一样：240 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、
+* **工具**的输出与 GNU 逐字节一致，错误信息也一样：256 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、
   findutils、diffutils 对比。
 * **适应 Windows**：UTF-8 文件名，任意长度的路径，`C:/x`、`C:\x`、`/c/x` 都认；含空格、引号、`\`、`%PATH%`、`&`
   的参数原样送达，批处理文件也不例外；脚本被中止时，它启动的程序以及这些程序的子进程一并结束。
 * **不会卡死的正则**：`(a+)+b` 对五十个 `a` 只要微秒级。耗时最多是模式长度乘以文本长度。
 * **运行不可信脚本**：`--restricted`（只能用只读的内建工具，外部程序须在名单里）、`--max-steps`，以及对嵌套深度、展开、
-  管道的上限；在库里还有完全不碰文件和程序的沙箱，以及可从其他线程调用的 `ash_cancel`。
+  管道、目录层数的上限；遇到指回上级的链接即停止深入；在库里还有完全不碰文件和程序的沙箱，以及可从其他线程调用的 `ash_cancel`。
 * **哈希与压缩**（gzip、Zstandard、BLAKE3、CRC-32）来自 [acuens/pack](https://github.com/acuens/pack)，这是唯一的依赖，
   由 `deps.lock` 逐文件锁定；用 `-DASH_NO_PACK` 可以去掉它。
 

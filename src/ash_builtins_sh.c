@@ -264,18 +264,20 @@ FN(unset) {
         char *const a = c->argv[i], *const b = strchr(a, '[');
         const size_t n = strlen(a);
         int64_t k;
+        const int wrong = !ash_i_isname(a, b ? (size_t)(b - a) : n) || (b && (a[n - 1] != ']' || !b[2]));
         if (o & 1 || (!(o & 2) && !b && !ash_i_var(sh, a) && ash_i_find(&sh->fns, a))) {
             ash_i_fn_unset(sh, a);
             continue;
         }
-        if (b && a[n - 1] == ']') {
+        if (wrong) {
+            ash_i_err_line(c, "`%s': not a valid identifier", a);
+            continue;
+        }
+        if (b) {
             *b = 0, a[n - 1] = 0;
             if ((b[1] == '@' || b[1] == '*') && !b[2]) bad = ash_i_unset(sh, a);
             else if (ash_i_arith(sh, b + 1, &k)) bad = 0, c->st = 1;
             else bad = ash_i_unset_at(sh, a, k);
-        } else if (!ash_i_isname(a, n)) {
-            ash_i_err_line(c, "`%s': not a valid identifier", a);
-            continue;
         } else {
             bad = ash_i_unset(sh, a);
         }
@@ -481,14 +483,15 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
     while (more) {
         size_t want = sizeof t, i, got = 0;
         ptrdiff_t n;
+        ash_os os;
         while (until && !ash_i_ready(f)) {
             if (ash_i_mono() >= until) return 2;
             if (ash_i_stopped(sh)) return -E_INTR;
             ash_i_sleep(sh, 2000000);
         }
         if (max && max < want) want = max;
-        if (f->kind == F_OS && !f->seek && !f->tty && f->mem.n <= f->at) { /* nothing can be given back to a pipe */
-            if (ash_i_os_peek(f->os, t, want, &got) || !got) got = 1, *t = (char)delim;
+        if (ash_i_is_pipe(f, &os)) {
+            if (ash_i_os_peek(os, t, want, &got) || !got) got = 1, *t = (char)delim;
             for (want = 0; want < got && (uint8_t)t[want] != delim; want++) {
             }
             want += want < got;
@@ -535,7 +538,7 @@ FN(read) {
     if (!(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
     if (c->oa[1] && f->tty && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
     if (c->oa[3] && !wait) return !ash_i_ready(f);
-    r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_mono() + wait : 0, raw, b);
+    r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw, b);
     if (r < 0 && r != -E_INTR) ash_i_fail(c, "read error: %l: %e", fd, -r);
     for (e = s = ash_i_xdup(c, ash_i_str(b), b->n), k = 0; k < b->n; k++) /* no NULs in variables */
         if (s[k]) *e++ = s[k];
@@ -961,14 +964,15 @@ int ash_i_test1(ash_shell *sh, int op, const char *s) {
         case 'z': return !*s;
         case 'v': {
             const char *const b = strchr(s, '[');
+            const size_t len = strlen(s);
             const ash_item *it;
             char *d;
             if (IS_DIGIT(*s)) return ash_i_int(s, &n) && n <= sh->par->n;
             if (!b) return ash_i_get(sh, s) != NULL;
-            if (!(d = ash_i_adup(&sh->mem, s, strlen(s)))) return 0;
-            d[strlen(d) - 1] = 0, d[b - s] = 0;
+            if (s[len - 1] != ']' || !b[2] || !(d = ash_i_adup(&sh->mem, s, len - 1))) return 0;
+            d[b - s] = 0;
             it = ash_i_var(sh, d);
-            if (b[1] == '@' || b[1] == '*') return it && it->arr_n;
+            if ((b[1] == '@' || b[1] == '*') && !b[3]) return it && it->arr_n;
             return it && !ash_i_arith(sh, d + (b - s) + 1, &n) && ash_i_elem(it, n);
         }
         case 'o': return (op = ash_i_index(OPT, s, strlen(s))) >= 0 && opt_on(sh, op);
@@ -1026,29 +1030,36 @@ static int two(ash_call *c, char **v) {
     if (err) ash_i_fail(c, "%s: integer expression expected", v[err == 1 ? 0 : 2]);
     return r;
 }
-static int any_of(ash_call *c, int level) { /* 0: -o, 1: -a, 2: one of them; true or false */
+static int any_of(ash_call *c, int level);
+static int one_of(ash_call *c) {
     char **const v = c->argv + c->at;
     const int left = c->argc - c->at;
     int r;
-    if (level < 2) {
-        for (r = any_of(c, level + 1); is(c, c->at, level ? "-a" : "-o");) {
-            c->at++;
-            level ? (r &= any_of(c, 2)) : (r |= any_of(c, 1));
-        }
-        return r;
-    }
     if (left <= 0 || c->utc > 200) ash_i_fail(c, "argument expected");
     c->at++;
     if (left >= 3 && op2(v[1]) >= 0) return c->at += 2, two(c, v);
-    if (!strcmp(v[0], "!") && left > 1) return c->utc++, !any_of(c, 2);
+    if (!strcmp(v[0], "!") && left > 1) return !any_of(c, 2);
     if (!strcmp(v[0], "(") && left > 1) {
-        c->utc++;
         r = any_of(c, 0);
         if (!is(c, c->at++, ")")) ash_i_fail(c, "`)' expected");
         return r;
     }
     if (left >= 2 && is_op1(v[0])) return c->at++, ash_i_test1(c->sh, v[0][1], v[1]);
     return *v[0] != 0;
+}
+static int any_of(ash_call *c, int level) { /* 0: -o, 1: -a, 2: one of them; true or false */
+    int r;
+    if (level > 1) {
+        c->utc++; /* how deep */
+        r = one_of(c);
+        c->utc--;
+        return r;
+    }
+    for (r = any_of(c, level + 1); is(c, c->at, level ? "-a" : "-o");) {
+        c->at++;
+        level ? (r &= any_of(c, 2)) : (r |= any_of(c, 1));
+    }
+    return r;
 }
 static int evaluate(ash_call *c, int n, char **v) { /* POSIX: what up to four words mean is fixed */
     int r;

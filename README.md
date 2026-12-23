@@ -23,7 +23,7 @@ crawls and one that does not:
   `${x:1:2}`, `${x^^}`, `$'...'`, `<<<`, `<( )`, `{a,b}`, `{1..9}`, `set -euo pipefail`, `shopt -s nullglob`,
   `PIPESTATUS`, `trap` on EXIT, ERR, INT, TERM. Not there: `awk`, associative arrays, aliases, extglob,
   `mapfile`, coprocesses, `select`.
-* **The tools** say what those of GNU say, byte for byte, error messages included: 240 scripts are compared
+* **The tools** say what those of GNU say, byte for byte, error messages included: 256 scripts are compared
   with Bash, dash, coreutils, grep, sed, findutils and diffutils of Debian 13.
 * **Windows as it is**: UTF-8 names, paths of any length, `C:/x`, `C:\x` and `/c/x` alike; arguments with spaces,
   quotes, `\`, `%PATH%` and `&` arrive as they were written, batch files included; a script that is stopped takes
@@ -31,7 +31,8 @@ crawls and one that does not:
 * **Regular expressions that cannot hang**: `(a+)+b` against fifty `a` takes microseconds. The time is at most the
   length of the pattern times that of the text.
 * **For untrusted scripts**: `--restricted` (built-in tools that only read, programs only from a list),
-  `--max-steps`, limits on depth, expansion and pipes; in the library also a sandbox without any file or
+  `--max-steps`, limits on depth, expansion, pipes and trees of directories; links that lead back to where they are
+  end a walk; in the library also a sandbox without any file or
   program, and `ash_cancel` from another thread.
 * **Hashes and compression** (gzip, Zstandard, BLAKE3, CRC-32) come from [acuens/pack](https://github.com/acuens/pack),
   the only dependency, pinned file by file in `deps.lock`; `-DASH_NO_PACK` leaves it out.

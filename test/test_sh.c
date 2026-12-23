@@ -4,6 +4,7 @@
  * Built with -DASH_TRACK_ALLOC, which counts allocations and lets the nth one fail.
  *   test_sh [PART]   everything, or one part of it, in a directory it makes below the current one and removes again
  *   test_sh --argv   prints its other arguments in hexadecimal, one a line (what the test itself runs)
+ *   test_sh --sleep  runs for 20 seconds; --umask prints the umask it was started with
  */
 #include "ash_internal.h"
 
@@ -14,6 +15,7 @@
 
 #include <shellapi.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -311,11 +313,19 @@ static void cancel_main(void *p) {
     A_SET(&c->done, 1);
 }
 static void cancelling(void) {
-    static const char *const S[] = {"while :; do :; done", "sleep 100", "yes >/dev/null", "yes | cat | wc -c", "(sleep 100) & wait", "x=$(sleep 100)", "sleep 100 | cat", "trap '' INT TERM; sleep 100", "\"$SELF\" --sleep"};
+    static const char *const S[] = {"while :; do :; done", "sleep 100", "yes >/dev/null", "yes | cat | wc -c", "(sleep 100) & wait", "x=$(sleep 100)", "sleep 100 | cat", "trap '' INT TERM; sleep 100", "\"$SELF\" --sleep",
+                                      "yes | \"$SELF\" --sleep", "exec < <(yes); \"$SELF\" --sleep", "\"$SELF\" --sleep < <(yes) | cat", "exec 5> >(sleep 100); yes >&5", "[[ a -nt b ]] || sleep 999999d 999999d 999999d", "read -t 999999d x < <(sleep 999999d)",
+#if !ASH_WIN
+                                      "cat fifo", "cat <fifo", "echo x >fifo", "cat fifo | wc", "echo $(cat fifo)", "cat <(cat fifo)", "(echo x >fifo) & wait",
+#endif
+    };
     size_t i;
     ash_opts o = opts_of(0);
     ash_mem m;
     ash_io io;
+#if !ASH_WIN
+    CHECK(!mkfifo("fifo", 0600));
+#endif
     for (i = 0; i < COUNT(S); i++) {
         ash_shell *sh;
         canceller c;
@@ -341,13 +351,164 @@ static void cancelling(void) {
         ash_close(sh);
         ash_mem_free(&m);
     }
+#if !ASH_WIN /* both ends in one shell: a command in the background does not keep the one in front from opening the other */
+    IS(run(0, "echo a >fifo & read x <fifo; echo $x; wait; cat <fifo & echo b >fifo; wait; echo $(cat fifo) & echo c >fifo; wait; timeout 0.05 cat fifo; echo $?; cat fifo & kill $!; wait $!; echo $?; rm fifo", NULL), 0, "a\nb\nc\n124\n143\n");
+#endif
+    IS(run(0, "echo $(sleep 0.2; echo late) & echo now; wait", NULL), 0, "now\nlate\n");
+    IS(run(0, "exec 2>&1; sleep 9 | timeout 0.02 cat & timeout 0.02 yes | sleep 0.1; yes | timeout 0.02 sort >/dev/null; echo ${PIPESTATUS[1]}; kill %1", NULL), 0, "124\n"); /* what is stopped says nothing */
+}
+
+/* ------------------------------------------------------------------ closing while somebody waits, and no more threads */
+
+static void closing(void) {
+    static const char *const S[] = {
+        "exec < <(yes)", "exec < <(yes); for ((i=0;i<600;i++)); do :; done", "exec < <(yes); read x; echo $x", "exec 3< <(yes) 4< <(seq 99999999); read x <&4; echo $x", "exec < <(yes); (read x; echo $x) | cat",
+        "exec < <(cat <(yes)); read x", "exec 5> >(sleep 100); echo x >&5", "yes | sleep 100 & yes >/dev/null & sleep 0.01", "f() { exec < <(yes) 3< <(yes); }; f; read x <&3; cat <(echo $x)", "x=$(seq 2000); { read y; cat; } <<< \"$x\" | tail -n 1",
+        /* from here on with another program */
+        "exec < <(yes); \"$SELF\" --argv a", "yes | { read x; \"$SELF\" --argv b; read x; echo $x; }", "exec < <(yes; \"$SELF\" --argv); read x", "exec < <(\"$SELF\" --sleep); read -t 0.01 x", "\"$SELF\" --sleep | cat & sleep 0.01",
+        "x=$(seq 2000); { \"$SELF\" --argv c; read y; echo $y; } <<< \"$x\"", "exec 5> >(\"$SELF\" --sleep); yes >&5 & sleep 0.01",
+        /* one thread waits for what another gives to a program */
+        "sleep 0.02 | { exec 3<&0; (read x) <&3 & cat <&3 & \"$SELF\" --argv d <&3; wait; }", "seq 300000 | { exec 3<&0; cat <&3 >/dev/null & \"$SELF\" --argv e <&3; wc <&3 >/dev/null; wait; }", "x=$(seq 2000); { exec 3<&0; cat <&3 >/dev/null & \"$SELF\" --argv f <&3; read -t 0 <&3; wait; } <<< \"$x\""};
+    enum { FAILS = 9 }; /* no thread fails; the first, the second ... fails; from the first, the second ... on all fail */
+    size_t i;
+    int k, sandbox;
+    int64_t base, now, t, most = 0;
+    ash_i_alloc_stats(&base, NULL);
+    for (sandbox = 0; sandbox < 2; sandbox++)
+        for (i = 0; i < (sandbox ? 10 : COUNT(S)); i++)
+            for (k = 0; k < FAILS; k++) {
+                const ash_opts o = opts_of(sandbox ? ASH_SANDBOX : 0);
+                ash_shell *sh;
+                ash_mem m;
+                ash_io io;
+                int st, fd;
+                memset(&m, 0, sizeof m);
+                ash_io_memory(&io, &m);
+                if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_set_var(sh, "SELF", g_self, 0))) return;
+                if (k) ash_i_thread_fail_at((k - 1) % 4, k > 4);
+                st = ash_eval(sh, S[i], ASH_NTS);
+                ash_i_thread_fail_at(-1, 0);
+                for (fd = 0; sandbox && fd < ASH_NFD; fd++) CHECK(!sh->fd[fd] || sh->fd[fd]->kind != F_OS); /* nothing of the system in there */
+                CHECK(ash_eval(sh, "on=$(echo on | cat)", ASH_NTS) == 0 && ash_get_var(sh, "on") && !strcmp(ash_get_var(sh, "on"), "on"));
+                t = ash_i_mono();
+                ash_close(sh);
+                t = ash_i_mono() - t, most = MAX(most, t);
+                if (!CHECK(st >= 0 && (k || !m.err_n))) printf("%s (%d): %d %s\n", S[i], k, st, m.err_n ? m.err : "");
+                if (!CHECK(t < 2000000000 * (int64_t)SLOW)) printf("%s (%d): closed after %d ms\n", S[i], k, (int)(t / 1000000));
+                ash_mem_free(&m);
+                ash_i_alloc_stats(&now, NULL);
+                if (!CHECK(now == base)) printf("%s (%d): %d blocks leaked\n", S[i], k, (int)(now - base));
+            }
+    printf("closing: %d ms at most\n", (int)(most / 1000000));
+    { /* a program that cannot be given its input takes nothing of it away */
+        const ash_opts o = opts_of(0);
+        ash_shell *sh;
+        ash_mem m;
+        ash_io io;
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_set_var(sh, "SELF", g_self, 0))) return;
+        CHECK(!ash_eval(sh, "x=$(seq 2000)", ASH_NTS));
+        ash_i_thread_fail_at(0, 1);
+        CHECK(!ash_eval(sh, "{ \"$SELF\" --argv a || echo no; read y; echo $y; } <<< \"$x\"", ASH_NTS));
+        ash_i_thread_fail_at(-1, 0);
+        if (!CHECK(m.err_n && !strcmp(m.out, "no\n1\n"))) printf("%s%s", m.out ? m.out : "", m.err ? m.err : "");
+        ash_close(sh);
+        ash_mem_free(&m);
+    }
+}
+
+/* ------------------------------------------------------------------ numbers, names and lists at the edge */
+
+static void edges(void) {
+    static const char *const TIME[] = {"999999999999999999999d", "2300000001", "9223372036", "106751d", "99999999h", "999999999999m"};
+    static const char *const BIG[] = {"(a{32767}){32767}", "((a{1000}){1000}){1000}", "(a{0,32767}){0,32767}", "(((a{255}){255}){255}){255}", "((a*){32767,}){32767,}", "(a|b){32767}{32767}", "((((a{2}){200}){200}){200}){200}"};
+    static const char *const JOIN[] = {" && a == a", " || a == b", " && ! a == b", " || ! a == a"};
+    ash_opts o = opts_of(0);
+    ash_shell *sh;
+    ash_mem m;
+    ash_io io;
+    size_t i, k;
+    int64_t ns, t;
+    /* a time is never too long to be added to another */
+    for (i = 0; i < COUNT(TIME); i++) CHECK(ash_i_duration(TIME[i], &ns) && ns > NS_IN_S && ns <= INT64_MAX / 4 && ash_i_until(ns) > ash_i_mono() + NS_IN_S);
+    CHECK(ash_i_until(INT64_MAX / 2) == INT64_MAX / 2);
+    IS(run(0, "timeout 0.02 sleep 999999d infinity 999999d 999999d 999999d 999999d; echo $?; read -t 999999999999d x <<< a; echo $x; timeout 999999999999d true; echo $?", NULL), 0, "124\na\n0\n");
+    /* the last index an array has is INT64_MAX - 1: there is always one behind it */
+    IS(run(0, "a=([9223372036854775807]=x); echo never", NULL), 1, "");
+    IS(run(0, "a[9223372036854775807]=x; echo never", NULL), 1, "");
+    IS(run(0, "a=([9223372036854775806]=x y); echo never", NULL), 1, "");
+    IS(run(0, "a[9223372036854775806]=x; echo ${!a[@]} ${a[-1]} ${#a[@]}; a+=(y); echo never", NULL), 1, "9223372036854775806 x 1\n");
+    IS(run(0, "a=(1 2 3); a[-3]=z; ((a[9223372036854775807]=1)); ((a[-4]=1)); echo ${a[@]} ${a[9223372036854775807]} $((a[-1]))", NULL), 0, "z 2 3 3\n");
+    IS(run(0, "a[-1]=x; echo never", NULL), 1, "");
+    IS(run(0, "a=(1 2 3); echo \"<${a[@]:9223372036854775807:1}><${a[@]:1:9223372036854775807}>\"; s=abc; echo \"<${s:9223372036854775807:9223372036854775807}><${s:1:9223372036854775807}><${s: -9223372036854775807}>\"", NULL), 0, "<><2 3>\n<><bc><>\n");
+    /* a repetition of repetitions: an error, and at once */
+    for (i = 0; i < COUNT(BIG); i++) {
+        char s[200];
+        t = ash_i_mono();
+        snprintf(s, sizeof s, "[[ aaa =~ %s ]]; echo $?; echo aaa | grep -cE '%s'; echo $?", BIG[i], BIG[i]);
+        IS(run(ASH_SANDBOX, s, NULL), 0, "2\n2\n");
+        CHECK(ms_since(t) < 1000 * SLOW);
+    }
+    /* [[ ]] takes no stack for what is in a row, on the small one of a pipeline either; and its parts count as steps */
+    for (i = 0; i < COUNT(JOIN); i++) {
+        enum { N = 40000 };
+        const size_t n = strlen(JOIN[i]);
+        char *const s = (char *)malloc(N * n + 100);
+        if (!CHECK(s != NULL)) return;
+        strcpy(s, i & 1 ? "[[ a == b" : "[[ a == a");
+        for (k = 0; k < N; k++) memcpy(s + 9 + k * n, JOIN[i], n);
+        strcpy(s + 9 + N * n, " ]] && echo yes | cat");
+        IS(run(0, s, NULL), i & 1, i & 1 ? "" : "yes\n");
+        memmove(s + 6, s, 9 + N * n);
+        memcpy(s, "echo |", 6);
+        strcpy(s + 15 + N * n, " ]]");
+        IS(run(0, s, NULL), i & 1, "");
+        o = opts_of(ASH_SANDBOX), o.max_steps = N / 2;
+        IS(run_with(&o, s, NULL), ASH_ERR_LIMIT, "");
+        free(s);
+    }
+    /* names that are none. Bash says nothing about the first three; to say so is what was asked for */
+    IS(run(0, "a=(keep second); for n in 'a[]' '123[0]' '[]' 'a[0' 'a[0]x' 'a]'; do unset \"$n\" 2>/dev/null; echo -n $?; done; echo ${a[@]}; unset 'a[-1]'; echo ${a[@]}; unset 'a[@]'; echo ${#a[@]}", NULL), 0, "111111keep second\nkeep\n0\n");
+    IS(run(0, "a=(1 2); for n in 'a[' 'a[@]junk' 'a[]' 'a[0]x' '123[0]' '[0]' 'a[0' 'a[5]' 'a[@' '' 'a[1]' 'a[@]' 'a[*]' 'a[-1]' 'a[1-1]'; do test -v \"$n\"; echo -n $?; [[ -v $n ]]; echo -n $?; done", NULL), 0, "11111111111111111111" "0000000000");
+    /* a name that is empty is no file that is not there. GNU takes it for one with -r; to refuse it is what was asked for */
+    IS(run(0, "mkdir p; echo x >p/f; for a in -r -rN -N; do diff $a '' p 2>/dev/null; echo $?; diff $a p '' 2>/dev/null; echo $?; diff $a '' '' 2>/dev/null; echo $?; done; diff -rN p q >/dev/null; echo $?; rm -r p", NULL), 0, "2\n2\n2\n2\n2\n2\n2\n2\n2\n1\n");
+    /* no arguments at all, not even a name */
+    {
+        char *none[1] = {NULL}, **const v = ash_i_argv(none, -1);
+        ash_params *const p = ash_i_params(none, -1);
+        CHECK(v && !v[0] && p && !p->n && !p->v[0]);
+        ash_i_free(v);
+        if (p) ash_i_free(p->v);
+        ash_i_free(p);
+        o = opts_of(ASH_SANDBOX);
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        m.in = "echo $#", m.in_n = 7;
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io))) return;
+        CHECK(!ash_i_sh(sh, 0, none) && !strcmp(m.out, "0\n"));
+        /* what the host allows may shrink below what there is */
+        m.out_n = 0, m.max = 1024;
+        CHECK(!ash_eval(sh, "printf '%0512d' 0", ASH_NTS) && m.out_n == 512 && !m.cut);
+        m.max = 256;
+        CHECK(ash_eval(sh, "printf '%02048d' 0", ASH_NTS) && m.out_n == 512 && m.cut);
+        m.out_n = m.err_n = 0, m.cut = 0;
+        CHECK(!ash_eval(sh, "printf '%0256d' 0", ASH_NTS) && m.out_n == 256 && !m.cut);
+        CHECK(ash_eval(sh, "echo", ASH_NTS) && m.out_n == 256 && m.cut);
+        ash_close(sh);
+        ash_mem_free(&m);
+    }
+    /* directories inside each other: 256 and no more; what is deeper is said to be, and can be reached from inside */
+    IS(run(0, "d=$(printf 'd/%.0s' {1..150}); mkdir -p t/$d$d && echo made; for c in 'find t' 'ls -R t' 'grep -r x t' 'cp -r t u' 'du t' 'rm -r t' 'chmod -R 755 t' 'diff -r t t/'; do [[ $($c 2>&1 >/dev/null) = *'File name too long'* ]] || echo $c; done; cd t/$d; rm -r d; cd ../../../../..; cd - >/dev/null; pwd | wc -c", NULL), 0, NULL);
+    IS(run(0, "rm -r t u && ls", NULL), 0, "");
 }
 
 /* ------------------------------------------------------------------ restricted */
 
 static void restricted(void) {
     static const char *const W[] = {"echo x >f", "echo x >>f", "echo x >|f", ": <>f", "rm keep", "rm -rf .", "mv keep k2", "cp keep k2", "ln -s keep k2", "ln keep k2", "touch f", "touch keep", "mkdir d", "rmdir empty", "chmod 000 keep",
-                                      "mktemp", "echo x | tee f >/dev/null", "sed -i s/a/b/ keep", "gzip keep", "gzip -k keep", "zstd keep", "sort -o f keep", "uniq keep f", "find . -name keep -delete", "PATH=/x", "unset PATH", "\"$SELF\" --argv", "exec \"$SELF\" --argv",
+                                      "mktemp", "echo x | tee f >/dev/null", "sed -i s/a/b/ keep", "gzip keep", "gzip -k keep", "zstd keep", "sort -o f keep", "uniq keep f", "find . -name keep -delete", "PATH=/x", "unset PATH", "PATH=/x true", "export PATH=/x", "declare +r PATH; PATH=/x", "for PATH in /x; do echo; done", "read PATH <<< /x", "read -a PATH <<< /x", "printf -v PATH /x", "((PATH=1))", "getopts a PATH -a", "unset 'PATH[0]'", "PATH=(/x)", "PATH[0]=/x", "PATH+=:/x",
+                                      "env PATH=/x echo", "env -u X PATH=/x ls", "echo x | xargs env PATH=/x echo", "exec env PATH=/x echo", "\"$SELF\" --argv", "exec \"$SELF\" --argv",
                                       "env \"$SELF\" --argv", "echo x | xargs \"$SELF\" --argv", "find . -exec \"$SELF\" --argv \\;", "sed -n 'w f' keep", "cat < /dev/null >f", "(echo x >f)", "x=$(echo x >f)", "{ echo x >f; } | cat"};
     size_t i;
     ash_opts o = opts_of(ASH_RESTRICTED);
@@ -365,6 +526,7 @@ static void restricted(void) {
         CHECK(!ash_set_io(sh, &io) && !ash_set_var(sh, "SELF", g_self, 0));
         m.out_n = m.err_n = 0;
         ash_eval(sh, W[i], ASH_NTS);
+        CHECK(!strcmp(ash_get_var(sh, "PATH"), "/none"));
         if (!CHECK(m.err_n > 0 && (!m.out || !m.out_n))) printf("%s: output \"%s\", errors \"%s\"\n", W[i], m.out_n ? m.out : "", m.err_n ? m.err : "");
         ash_close(sh);
         IS(run(0, "ls; cat keep; ls -d empty", NULL), 0, "empty\nkeep\nkeep\nempty\n");
@@ -387,6 +549,20 @@ static void restricted(void) {
         ash_close(sh);
     }
     ash_mem_free(&m);
+    /* a script starts with the exported variables alone, and PATH stays what it is */
+    o.allow = NULL;
+    if (CHECK(!ash_open(&sh, &o) && !ash_eval(sh, "readonly r=1 PATH; v=2; export e=3", ASH_NTS))) {
+        ash_shell *const s = ash_i_fork(sh);
+        if (CHECK(s != NULL)) {
+            ash_set_io(sh, &(ash_io){NULL, NULL, NULL});
+            ash_i_clean(s);
+            CHECK(!ash_i_get(s, "r") && !ash_i_get(s, "v") && !strcmp(ash_i_get(s, "e"), "3"));
+            CHECK(ash_i_set(s, "PATH", "/x") && !strcmp(ash_i_get(s, "PATH"), "/none"));
+            ash_i_unfork(s);
+        }
+        ash_close(sh);
+    }
+    IS(run(ASH_SANDBOX, "cat </dev/tty 2>/dev/null; echo $?; echo x 2>/dev/null >/dev/tty; echo $?; cat <CONIN$ 2>/dev/null; echo $?", NULL), 0, "1\n1\n1\n");
     IS(run(ASH_SANDBOX, "cat keep 2>/dev/null || echo no; [ -e keep ] || echo no; echo *; cd / 2>/dev/null; pwd; sleep 1000; date +%s", NULL), 0, "no\nno\n*\n/\n0\n");
     IS(run(0, "rm keep; rmdir empty; ls", NULL), 0, "");
 }
@@ -467,6 +643,23 @@ static void work(void *p) {
     }
     A_ADD(w->left, -1);
 }
+#if !ASH_WIN
+/* a subshell with a umask of its own starts programs with it, whatever others do meanwhile */
+static void mask_work(void *p) {
+    worker *const w = (worker *)p;
+    char want[20], script[600];
+    int i;
+    for (i = 0; i < 3; i++) {
+        run_t r;
+        if (w->no) snprintf(script, sizeof script, "for i in {1..15}; do (umask 0%d7; '%s' --umask); done | sort -u", w->no, g_self), snprintf(want, sizeof want, "%d7\n", w->no);
+        else snprintf(script, sizeof script, "for i in {1..15}; do '%s' --umask; done | sort -u", g_self), snprintf(want, sizeof want, "22\n");
+        r = run(0, script, NULL);
+        if ((r.st || strcmp(out_of(&r), want)) && !w->bad++) printf("umask: %d %s %s\n", r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    A_ADD(w->left, -1);
+}
+#endif
 static void side_by_side(void) {
     enum { N = 5 };
     worker w[N];
@@ -481,6 +674,18 @@ static void side_by_side(void) {
         CHECK(r.st == 0);
     }
     for (i = 0; i < N; i++) CHECK(!w[i].bad);
+#if !ASH_WIN
+    {
+        const mode_t was = umask(022);
+        for (i = 0, left = N; i < N; i++) {
+            w[i].no = i, w[i].left = &left, w[i].bad = 0;
+            if (!CHECK(!ash_i_thread(mask_work, &w[i]))) A_ADD(&left, -1);
+        }
+        while (A_GET(&left)) ash_mem_free(&(ash_mem){0});
+        for (i = 0; i < N; i++) CHECK(!w[i].bad);
+        CHECK(umask(was) == 022);
+    }
+#endif
 }
 
 /* ------------------------------------------------------------------ every allocation fails once */
@@ -585,7 +790,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"restricted", restricted}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];
@@ -613,6 +818,9 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+#if !ASH_WIN
+    if (argc > 1 && !strcmp(argv[1], "--umask")) return printf("%o\n", (unsigned)umask(0)) < 0;
+#endif
     if (argc > 1 && !strcmp(argv[1], "--sleep")) {
         const int64_t until = ash_i_mono() + 20000000000;
         while (ash_i_mono() < until) {

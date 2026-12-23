@@ -215,6 +215,7 @@ typedef struct walk {
     int n, cap, err;
     size_t bytes;
     int inner; /* below a **: the directory itself has been named */
+    int depth;
 } walk;
 
 static void found(walk *w) {
@@ -238,6 +239,7 @@ static void step(walk *w, const char *pat) {
     size_t n = 0;
     char *comp;
     int glob, deep;
+    if (w->depth >= ASH_MAX_TREE_DEPTH) return;
     while (*pat == '/') ash_i_putc(&w->path, *pat++);
     if (!*pat) {
         found(w);
@@ -249,7 +251,7 @@ static void step(walk *w, const char *pat) {
         w->err = 1;
         return;
     }
-    pat += n;
+    pat += n, w->depth++;
     glob = ash_i_has_glob(comp);
     deep = w->sh->shopts & S_GLOBSTAR && !strcmp(comp, "**");
     if (!glob) {
@@ -305,6 +307,7 @@ static void step(walk *w, const char *pat) {
         ash_i_bfree(&names);
     }
     ash_i_free(comp);
+    w->depth--;
     w->path.n = keep;
     if (w->path.p) w->path.p[keep] = 0;
 }

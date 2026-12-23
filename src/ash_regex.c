@@ -106,9 +106,14 @@ static void repeat(pars *p, int atom, int min, int max) {
     ash_re *const re = p->re;
     ash_buf *const b = &re->body;
     const int n = size(p) - atom, tail = n == 1 && PROG(re)[atom].op <= I_SET ? 0 : 1;
+    const uint64_t more = (uint64_t)(max < 0 ? MAX(min, 1) : max) * (unsigned)n + (max < 0 ? 2u + (unsigned)tail : (unsigned)(max - min) * (1u + 2u * (unsigned)tail));
     int i;
     b->n = 0;
     if (p->err) return;
+    if (more > MIN(p->limit / sizeof(inst), INT32_MAX) - (unsigned)atom) { /* else an int counts it all */
+        bad(p, BIG);
+        return;
+    }
     if (ash_i_put(b, PROG(re) + atom, (size_t)n * sizeof(inst))) bad(p, "out of memory");
     re->prog.n = (size_t)atom * sizeof(inst);
     if (max < 0 && !min) emit(p, I_SPLIT, n + 2 + tail);
@@ -121,7 +126,7 @@ static void repeat(pars *p, int atom, int min, int max) {
     }
     for (i = max - min; i > 0 && !p->err; i--) { /* only the first one may take nothing */
         const int mark = tail && (min || i < max) ? NONE - ++re->marks : 0;
-        emit(p, I_SPLIT, i * (n + 1 + 2 * tail) - (tail && !min && i == max ? 2 : 0));
+        emit(p, I_SPLIT, (int)((int64_t)i * (n + 1 + 2 * tail) - (tail && !min && i == max ? 2 : 0)));
         if (mark) emit(p, I_SAVE, mark);
         add(p, b->p, b->n);
         if (mark) emit(p, I_MOVED, mark);

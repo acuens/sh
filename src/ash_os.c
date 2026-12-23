@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <poll.h>
 #include <pwd.h>
 #include <signal.h>
@@ -51,6 +52,25 @@ static void slashes(ash_buf *b) {
 #else
 #define IS_SEP(c) ((c) == '/')
 #endif
+
+static void nap(int64_t ns);
+/* Whatever may wait in the system is on a list meanwhile, with what it takes to end that: see ash_i_unblock. */
+static void hold(ash_shell *sh, ash_blocked *b, void *what) {
+    b->what = what, b->tok = sh->tok;
+    ash_i_lock(&sh->fam->m);
+    b->next = sh->fam->blocked;
+    sh->fam->blocked = b;
+    ash_i_unlock(&sh->fam->m);
+}
+static void *let_go(ash_shell *sh, ash_blocked *b) {
+    ash_blocked **at;
+    ash_i_lock(&sh->fam->m);
+    for (at = &sh->fam->blocked; *at != b; at = &(*at)->next) {
+    }
+    *at = b->next;
+    ash_i_unlock(&sh->fam->m);
+    return b->what;
+}
 
 size_t ash_i_root_len(const char *p) {
 #if ASH_WIN
@@ -481,6 +501,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     *f = NULL;
     if (open_dev(sh, path, f, &e)) return e;
     if (how & (HOW_WRITE | HOW_APPEND | HOW_CREATE | HOW_TRUNC) && held(sh)) return E_RESTRICTED;
+    if (closed_off(sh)) return E_ACCES;
     if (!strcmp(path, "/dev/tty")) {
         h = CreateFileW(how & HOW_WRITE ? L"CONOUT$" : L"CONIN$", GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE) return E_NOENT;
@@ -701,8 +722,10 @@ static int read_console(ash_file *f, char *p, size_t n, size_t *got) {
     return 0;
 }
 
+static HANDLE this_thread(void) { return OpenThread(THREAD_TERMINATE, FALSE, GetCurrentThreadId()); }
+static void wake(const ash_blocked *b) { CancelSynchronousIo((HANDLE)b->what); }
 int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
-    ash_blocked b, **at;
+    ash_blocked b;
     DWORD k = 0, have = 0;
     int e = 0;
     *got = 0;
@@ -712,51 +735,16 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
         *got = k;
         return e == E_PIPE ? 0 : e;
     }
-    /* it will wait: on a list, so that ash_i_unblock can end that */
-    b.thread = OpenThread(THREAD_TERMINATE, FALSE, GetCurrentThreadId());
-    b.tok = sh->tok;
-    ash_i_lock(&sh->fam->m);
-    b.next = sh->fam->blocked;
-    sh->fam->blocked = &b;
-    ash_i_unlock(&sh->fam->m);
+    hold(sh, &b, this_thread());
     if (ash_i_stopped(sh)) e = E_INTR;
     else if (f->tty) e = read_console(f, (char *)p, n, got);
     else if (ReadFile((HANDLE)f->os, p, (DWORD)n, &k, NULL)) *got = k;
     else e = werr(GetLastError());
-    ash_i_lock(&sh->fam->m);
-    for (at = &sh->fam->blocked; *at != &b; at = &(*at)->next) {
-    }
-    *at = b.next;
-    ash_i_unlock(&sh->fam->m);
-    if (b.thread) CloseHandle(b.thread);
+    CloseHandle(let_go(sh, &b));
     return e == E_PIPE ? 0 : e;
 }
-void ash_i_unblock(ash_fam *fam, ash_token *t) {
-    int i;
-    for (i = 0; i < 200; i++) { /* it may be on the list and not yet in ReadFile */
-        const ash_blocked *b;
-        int any = 0;
-        ash_i_lock(&fam->m);
-        for (b = fam->blocked; b; b = b->next)
-            if (!t || ash_i_token_below(b->tok, t)) any = 1, CancelSynchronousIo(b->thread);
-        ash_i_unlock(&fam->m);
-        if (!any) return;
-        Sleep(1);
-    }
-}
-int ash_i_os_write(ash_os h, const void *data, size_t n) {
-    const char *p = (const char *)data;
-    while (n) {
-        DWORD k = 0;
-        if (!WriteFile((HANDLE)h, p, n > 1u << 30 ? 1u << 30 : (DWORD)n, &k, NULL)) return werr(GetLastError());
-        if (!k) return E_NOSPC;
-        p += k, n -= k;
-    }
-    return 0;
-}
 
-int ash_i_tty_write(ash_file *f, const void *data, size_t n) { /* whatever code page it has */
-    const char *p = (const char *)data;
+static int write_console(ash_file *f, const char *p, size_t n) { /* whatever code page it has */
     while (n) {
         char t[2048];
         wchar_t w[2048];
@@ -780,6 +768,22 @@ int ash_i_tty_write(ash_file *f, const void *data, size_t n) { /* whatever code 
         if (c && !WriteConsoleW((HANDLE)f->os, w, (DWORD)c, &done, NULL)) return werr(GetLastError());
     }
     return 0;
+}
+int ash_i_os_write(ash_shell *sh, ash_file *f, const void *data, size_t n) {
+    const char *p = (const char *)data;
+    ash_blocked b;
+    int e = 0;
+    if (f->tty) return write_console(f, p, n);
+    if (f->pipe) hold(sh, &b, this_thread());
+    while (n && !e) {
+        DWORD k = 0;
+        if (f->pipe && ash_i_stopped(sh)) e = E_INTR;
+        else if (!WriteFile((HANDLE)f->os, p, n > 1u << 30 ? 1u << 30 : (DWORD)n, &k, NULL)) e = werr(GetLastError());
+        else if (!k) e = E_NOSPC;
+        p += k, n -= k;
+    }
+    if (f->pipe) CloseHandle(let_go(sh, &b));
+    return e;
 }
 
 /* ------------------------------------------------------------------ programs */
@@ -889,7 +893,10 @@ static void env_block(ash_shell *sh, char **env, int conv, ash_buf *b) {
 
 static HANDLE to_inherit(ash_file *f) {
     HANDLE h = NULL;
-    if (!f || f->kind != F_OS || !DuplicateHandle(GetCurrentProcess(), (HANDLE)f->os, GetCurrentProcess(), &h, 0, TRUE, DUPLICATE_SAME_ACCESS)) return NULL;
+    if (!f) return NULL;
+    ash_i_lock(&f->m);
+    if (f->kind != F_OS || !DuplicateHandle(GetCurrentProcess(), (HANDLE)f->os, GetCurrentProcess(), &h, 0, TRUE, DUPLICATE_SAME_ACCESS)) h = NULL;
+    ash_i_unlock(&f->m);
     return h;
 }
 
@@ -1242,6 +1249,27 @@ unsigned ash_i_umask(int set) {
 #else
 /* ================================================================== POSIX */
 
+#ifndef PIPE_BUF
+#define PIPE_BUF 512 /* what POSIX asks for at least */
+#endif
+
+static void wake(const ash_blocked *b) { /* somebody waits for the other end of a FIFO: here it is */
+    const char *const p = (const char *)b->what;
+    struct stat s;
+    const int fd = !stat(p, &s) && S_ISFIFO(s.st_mode) ? open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC) : -1;
+    if (fd >= 0) close(fd);
+}
+/* The umask is one for the whole process: whoever changes it for a moment is alone meanwhile, among all shells there
+ * are; a program that starts with it as it is may do so next to others. */
+static int32_t g_mask_users;
+static void mask_lock(int alone) {
+    for (;; nap(1000)) {
+        int32_t n = A_GET(&g_mask_users);
+        if ((alone ? !n : n >= 0) && __atomic_compare_exchange_n(&g_mask_users, &n, alone ? -1 : n + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+    }
+}
+static void mask_unlock(int alone) { (void)A_ADD(&g_mask_users, alone ? 1 : -1); }
+
 static int perr(int e) {
     static const uint16_t T[][2] = {
         {EPERM, E_PERM}, {ENOENT, E_NOENT}, {EINTR, E_INTR}, {EBADF, E_BADF}, {EAGAIN, E_AGAIN}, {ENOMEM, E_NOMEM}, {EACCES, E_ACCES}, {EBUSY, E_BUSY},
@@ -1365,9 +1393,16 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
             fd = open(p, fl | O_EXCL, (mode_t)(mode & ~sh->mask));
             if (fd >= 0) (void)fchmod(fd, (mode_t)(mode & ~sh->mask));
             else if (errno == EEXIST && !(how & HOW_EXCL)) fd = open(p, fl & ~O_CREAT);
-        } else {
-            do fd = open(p, fl, (mode_t)(mode & ~sh->mask));
+        } else { /* that of a FIFO waits for the other end */
+            ash_blocked w;
+            struct stat s;
+            if (sh->self_job && !stat(p, &s) && S_ISFIFO(s.st_mode)) ash_i_started(sh, -1); /* perhaps the shell that waits for $! is the other end */
+            hold(sh, &w, (void *)(uintptr_t)p);
+            do fd = ash_i_stopped(sh) ? (errno = EINTR, -1) : open(p, fl, (mode_t)(mode & ~sh->mask));
             while (fd < 0 && errno == EINTR && !ash_i_stopped(sh));
+            e = errno;
+            let_go(sh, &w);
+            errno = e;
         }
         e = fd < 0 ? perr(errno) : 0;
         if (!e && !(how & HOW_WRITE)) { /* reading a directory fails later, and says so then */
@@ -1542,20 +1577,28 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
         }
     }
 }
-void ash_i_unblock(ash_fam *fam, ash_token *t) { (void)fam, (void)t; }
-int ash_i_tty_write(ash_file *f, const void *p, size_t n) { return ash_i_os_write(f->os, p, n); }
-int ash_i_os_write(ash_os h, const void *data, size_t n) {
+int ash_i_os_write(ash_shell *sh, ash_file *f, const void *data, size_t n) {
     const char *p = (const char *)data;
+    struct pollfd q;
+    q.fd = (int)f->os, q.events = POLLOUT;
     while (n) {
-        const ssize_t k = write((int)h, p, n > 1u << 30 ? 1u << 30 : n);
-        if (k >= 0) {
+        ssize_t k = 0;
+        int e = 0;
+        if (f->seek) {
+            k = write(q.fd, p, n > 1u << 30 ? 1u << 30 : n);
+        } else { /* what has room takes PIPE_BUF bytes and does not wait; the lock: nobody else takes it first */
+            ash_i_lock(&f->m);
+            if (poll(&q, 1, 0) > 0) k = write(q.fd, p, n > PIPE_BUF ? PIPE_BUF : n);
+            e = errno;
+            ash_i_unlock(&f->m);
+            errno = e;
+        }
+        if (k > 0) {
             p += k, n -= (size_t)k;
-        } else if (errno == EAGAIN) {
-            struct pollfd q;
-            q.fd = (int)h, q.events = POLLOUT, q.revents = 0;
+        } else {
+            if (k < 0 && errno != EAGAIN && errno != EINTR) return perr(errno);
             poll(&q, 1, 100);
-        } else if (errno != EINTR) {
-            return perr(errno);
+            if (sh && ash_i_stopped(sh)) return E_INTR;
         }
     }
     return 0;
@@ -1595,9 +1638,12 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     posix_spawnattr_init(&at);
     for (i = 0; i < ASH_NFD; i++) { /* copies above all targets, so that 3>&1 1>&2 2>&3 comes out right */
         hi[i] = -1;
-        if (fd[i] && fd[i]->kind == F_OS) {
+        if (fd[i] && A_GET(&fd[i]->kind) == F_OS) {
+            ash_i_lock(&fd[i]->m);
             if ((hi[i] = fcntl((int)fd[i]->os, F_DUPFD_CLOEXEC, 32)) < 0) e = perr(errno);
-            else if (posix_spawn_file_actions_adddup2(&fa, hi[i], i)) e = E_NOMEM;
+            ash_i_unlock(&fd[i]->m);
+            if (e) continue;
+            if (posix_spawn_file_actions_adddup2(&fa, hi[i], i)) e = E_NOMEM;
         } else if (i < 3) {
             if (posix_spawn_file_actions_addclose(&fa, i)) e = E_NOMEM;
         }
@@ -1613,19 +1659,16 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     posix_spawnattr_setflags(&at, fl);
     if (!e) {
         const int other = sh->mask != sh->fam->mask0; /* umask in a subshell: the program inherits it, this process gives it back */
-        if (other) {
-            ash_i_lock(&sh->fam->m);
-            umask((mode_t)sh->mask);
-        }
+        mode_t was = 0;
+        mask_lock(other);
+        if (other) was = umask((mode_t)sh->mask);
 #ifndef __APPLE__ /* there the name is looked up before the directory changes */
         path = exe; /* as it was given: a script sees it in $0 */
 #endif
         do e = posix_spawn(&pid, path, &fa, &at, argv, env);
         while (e == EINTR);
-        if (other) {
-            umask((mode_t)sh->fam->mask0);
-            ash_i_unlock(&sh->fam->m);
-        }
+        if (other) umask(was);
+        mask_unlock(other);
         if (e) e = perr(e);
     }
     posix_spawnattr_destroy(&at);
@@ -1814,13 +1857,12 @@ int ash_i_os_ready(ash_file *f) {
     q.fd = (int)f->os, q.events = POLLIN, q.revents = 0;
     return poll(&q, 1, 0) != 0;
 }
-unsigned ash_i_umask(int set) {
-    static int busy; /* it can only be read by setting it: one shell at a time */
+unsigned ash_i_umask(int set) { /* it can only be read by setting it */
     mode_t was;
-    while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) nap(1000);
+    mask_lock(1);
     was = umask((mode_t)(set < 0 ? 022 : set));
     if (set < 0) umask(was);
-    A_SET(&busy, 0);
+    mask_unlock(1);
     return was;
 }
 /* Writing to a pipe nobody reads must give an error, not end the host. saved: 128 bytes. */
@@ -1920,8 +1962,25 @@ int ash_i_which(ash_shell *sh, const char *name, ash_buf *b) {
     return found;
 }
 
+int64_t ash_i_until(int64_t ns) {
+    const int64_t t = ash_i_mono();
+    return t > INT64_MAX / 2 - ns ? INT64_MAX / 2 : t + ns;
+}
+void ash_i_unblock(ash_fam *fam, ash_token *t) {
+    int i;
+    for (i = 0; i < 200; i++) { /* it may be on the list and not yet where it waits */
+        const ash_blocked *b;
+        int any = 0;
+        ash_i_lock(&fam->m);
+        for (b = fam->blocked; b; b = b->next)
+            if (ash_i_token_below(b->tok, t)) any = 1, wake(b);
+        ash_i_unlock(&fam->m);
+        if (!any) return;
+        nap(1000000);
+    }
+}
 int ash_i_sleep(ash_shell *sh, int64_t ns) {
-    const int64_t end = ash_i_mono() + (ns < 0 ? 0 : ns);
+    const int64_t end = ash_i_until(ns);
     if (closed_off(sh)) return ash_i_tick(sh, 1);
     for (;;) {
         const int64_t left = end - ash_i_mono();

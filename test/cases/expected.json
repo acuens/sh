@@ -7,6 +7,11 @@
 "err": "",
 "status": 0
 },
+"shell: a substring has two numbers": {
+"out": "${x:0:1:2} 1\n${x:0:1:} 1\nll\n${x:1?2:3:2} 0\nhe\n${x:0:1?2:3} 0\n\n${x:0:} 0\nh\n${x:0:(1)} 0\nl\n${x: -2:1} 0\nhe\n${x::2} 0\nll\n${x:(-3):2} 0\nell\n${x:1:-1} 0\nok\nnot closed\n",
+"err": "",
+"status": 0
+},
 "shell: alias of true in conditions": {
 "out": "has\nhasnt\nbanana\n",
 "err": "",
@@ -154,6 +159,11 @@
 },
 "shell: comments": {
 "out": "a#b\n# # # x#\n",
+"err": "",
+"status": 0
+},
+"shell: conditions in a row": {
+"out": "0\n1\n0\n0\n0 10\n0\n1\n0\n",
 "err": "",
 "status": 0
 },
@@ -432,6 +442,11 @@
 "err": "t.sh: line 1: x: unbound variable\nt.sh: line 1: nosuch: unbound variable\nt.sh: line 1: nosuch: unbound variable\nt.sh: line 1: x: unbound variable\n",
 "status": 1
 },
+"shell: numbers with a sign and a zero in front": {
+"out": "<-010> -8 -7\n<+010> 8 9\n< 010> 8 9\n< -010 > -8 -7\n<- 010> -8 -7\n<--010> 8 9\n<-9> -9 -8\n< 9 > 9 10\n<0> 0 1\n<-0> 0 1\n<> 0 1\n<0x1f> 31 32\n<-0x1f> -31 -30\n<08> no number\n<-08> no number\n< +09> no number\n-8\n2 8\n0\n1\n0\n-8\n1 2\n",
+"err": "",
+"status": 0
+},
 "shell: option parsing loop": {
 "out": "1 x out 2 file1 file2\n",
 "err": "",
@@ -509,6 +524,11 @@
 },
 "shell: process substitution": {
 "out": "a\nb\n2c2\n< 2\n---\n> 3\n1\n",
+"err": "",
+"status": 0
+},
+"shell: process substitutions inside each other": {
+"out": "outer\nin1\nin2\no1\no2\n1\n2\n3\ntop\nf\ng\nz\na b\n",
 "err": "",
 "status": 0
 },
@@ -757,6 +777,11 @@
 "err": "",
 "status": 0
 },
+"shell: the ends of an array": {
+"out": "9223372036854775806 x 1\n1 y 3x 1 5 5\n0 1\n2 3 5 c d f\n2 3 5 6\nno\n1 1 1 0 0 0 1 0 0 \n",
+"err": "",
+"status": 0
+},
 "shell: tilde": {
 "out": "/h /h/x a~ ~ <WORK> x=/h\nw\n",
 "err": "",
@@ -817,6 +842,11 @@
 "err": "t.sh: line 1: wait: pid 999999 is not a child of this shell\nt.sh: line 1: kill: (999999) - No such process\nt.sh: line 1: wait: %3: no such job\nt.sh: line 1: kill: %3: no such job\nt.sh: line 1: kill: FOO: invalid signal specification\n",
 "status": 0
 },
+"shell: what is in the background does not hold up what follows": {
+"out": "now\nlate\nfirst\nlast\n0\n",
+"err": "",
+"status": 0
+},
 "shell: while and until": {
 "out": "1\n3\n0\n0\n11\n21\n",
 "err": "",
@@ -845,6 +875,11 @@
 "tools: chmod and stat": {
 "out": "600\n711 -rwx--x--x\n4700 -rws------\n444\n664\n700 tree\n600 tree/main.c\n700 tree/sub/deep\n711 tree\n600 tree/main.c\n1\n1\n1\n1\n1\n664\ndrwx--x--t\n",
 "err": "chmod: invalid mode: '999'\nTry 'chmod --help' for more information.\nchmod: invalid mode: 'u=z'\nTry 'chmod --help' for more information.\nchmod: cannot access 'nosuch': No such file or directory\nchmod: missing operand\nTry 'chmod --help' for more information.\nchmod: missing operand after '644'\nTry 'chmod --help' for more information.\n",
+"status": 0
+},
+"tools: cmp with one name": {
+"out": "f - differ: byte 1, line 1\n1\n0\n1\n1\n1\n1\n1\n2\n1\n",
+"err": "cmp: EOF on - after byte 1, in line 1\ncmp: EOF on - which is empty\ncmp: EOF on - after byte 6, line 1\ncmp: EOF on f after byte 11, line 2\ncmp: EOF on - which is empty\ncmp: nosuch: No such file or directory\n",
 "status": 0
 },
 "tools: cp": {
@@ -887,6 +922,11 @@
 "err": "diff: tree/a.txt: No such file or directory\n",
 "status": 0
 },
+"tools: diff of links that lead back": {
+"out": "diff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\n2\ndiff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\nOnly in a/x/up: x\n1\n",
+"err": "diff: a/x/up: recursive directory loop\n",
+"status": 0
+},
 "tools: diff unified": {
 "out": "--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -1,6 +1,6 @@\n 1\n 2\n-3\n+3x\n 4\n 5\n 6\n@@ -12,7 +12,6 @@\n 12\n 13\n 14\n-15\n 16\n 17\n 18\n@@ -26,5 +25,6 @@\n 26\n 27\n 28\n+new\n 29\n 30\n1\n--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -2,3 +2,3 @@\n 2\n-3\n+3x\n 4\n@@ -14,3 +14,2 @@\n 14\n-15\n 16\n@@ -28,2 +27,3 @@\n 28\n+new\n 29\n--- x\t2020-01-02 03:04:05.000000000 +0000\n+++ y\t2020-01-02 03:04:05.000000000 +0000\n@@ -3 +3 @@\n-3\n+3x\n@@ -15 +14,0 @@\n-15\n@@ -28,0 +28 @@\n+new\n--- a\n+++ b\n@@ -1,6 +1,6 @@\n 1\n@@ -1,3 +1 @@\n one\n-two\n-three\n\\ No newline at end of file\n@@ -0,0 +1 @@\n+one\n@@ -1,7 +1,7 @@\n-1\n 2\n 3\n 4\n 5\n 6\n 7\n+8\n@@ -1,2 +1 @@\n-1\n 2\n@@ -7 +6,2 @@\n 7\n+8\n",
 "err": "",
@@ -895,6 +935,11 @@
 "tools: du": {
 "out": "43\ta.txt\n0\ttree/none\n0\ttree/void\n17\ttree/sub/deep\n23\ttree/sub\n131\ttree\n131\ttree\n0\tempty\n0\ttree/void/keep\n0\ttree/void\n1\n0\ttree/none\n0\ttree/void\n23\ttree/sub\n131\ttree\n43\ta.txt\n32\tn.txt\n75\ttotal\n0\tempty\n768\tbin\n",
 "err": "du: cannot access 'nosuch': No such file or directory\n",
+"status": 0
+},
+"tools: du names a thing once": {
+"out": "1\n2\n768\ts\n2\n",
+"err": "",
 "status": 0
 },
 "tools: egrep names and options": {
@@ -910,6 +955,11 @@
 "tools: expr": {
 "out": "3\n-2\n12\n3\n1\n1\n0\n1\n1\n1\nb\n0\n1\n3\n5\nell\n9\n1\n0\n1\n0\nx\n2\n2\n2\n2\n",
 "err": "expr: division by zero\nexpr: non-integer argument\nexpr: missing operand\nTry 'expr --help' for more information.\nexpr: syntax error: missing argument after '+'\n",
+"status": 0
+},
+"tools: expr inside parentheses": {
+"out": "( 1 / 0 ): 2\n( 1 + a ): 2\n( 1: 2\n( 1 2: 2\n14\n( ( 3 + 4 ) * 2 ): 0\n4\nlength abc + 1: 0\nell\nsubstr hello 2 3: 0\nlength\n+ length: 0\n-6\n( 2 - 5 ) * ( 1 + 1 ): 0\n( ): 2\n1\n",
+"err": "",
 "status": 0
 },
 "tools: find": {
@@ -962,8 +1012,18 @@
 "err": "grep: .: Is a directory\n",
 "status": 0
 },
+"tools: grep says whether a line was selected": {
+"out": "-L a.txt: 0\nnoeol\n-L noeol: 1\nnoeol\n-L a.txt noeol: 0\nempty\n-L empty: 1\n-L nosuch: 2\n-L a.txt nosuch: 2\n-Lv a.txt: 0\n-Lv noeol: 0\n-Lv a.txt noeol: 0\nempty\n-Lv empty: 1\n-Lv nosuch: 2\n-Lv a.txt nosuch: 2\n-Lq a.txt: 0\n-Lq noeol: 1\n-Lq a.txt noeol: 0\n-Lq empty: 1\n-Lq nosuch: 2\n-Lq a.txt nosuch: 0\n-lq a.txt: 0\n-lq noeol: 1\n-lq a.txt noeol: 0\n-lq empty: 1\n-lq nosuch: 2\n-lq a.txt nosuch: 0\n-Lc a.txt: 0\nnoeol\n-Lc noeol: 1\nnoeol\n-Lc a.txt noeol: 0\nempty\n-Lc empty: 1\n-Lc nosuch: 2\n-Lc a.txt nosuch: 2\na.txt\n-lc a.txt: 0\n-lc noeol: 1\na.txt\n-lc a.txt noeol: 0\n-lc empty: 1\n-lc nosuch: 2\na.txt\n-lc a.txt nosuch: 2\n-qc a.txt: 0\n-qc noeol: 1\n-qc a.txt noeol: 0\n-qc empty: 1\n-qc nosuch: 2\n-qc a.txt nosuch: 0\na.txt\n-l a.txt: 0\n-l noeol: 1\na.txt\n-l a.txt noeol: 0\n-l empty: 1\n-l nosuch: 2\na.txt\n-l a.txt nosuch: 2\na.txt\n-lv a.txt: 0\nnoeol\n-lv noeol: 0\na.txt\nnoeol\n-lv a.txt noeol: 0\n-lv empty: 1\n-lv nosuch: 2\na.txt\n-lv a.txt nosuch: 2\n-L -m1 a.txt: 0\nnoeol\n-L -m1 noeol: 1\nnoeol\n-L -m1 a.txt noeol: 0\nempty\n-L -m1 empty: 1\n-L -m1 nosuch: 2\n-L -m1 a.txt nosuch: 2\n-LZ a.txt: 0\nnoeol\n-LZ noeol: 1\nnoeol\n-LZ a.txt noeol: 0\nempty\n-LZ empty: 1\n-LZ nosuch: 2\n-LZ a.txt nosuch: 2\n",
+"err": "",
+"status": 0
+},
 "tools: grep unicode": {
 "out": "héllo wörld\n中文\nhéllo wörld\nÉtoile\nhéllo wörld\n4\n中文 测试\nhéllo wörld\n中文 测试\na\né\n中\né\n \nö\n中文 测试\nÉ\n",
+"err": "",
+"status": 0
+},
+"tools: grep with files of patterns": {
+"out": "1\napple\nbanana\ncherry\napple pie\nBanana split\n0\nbanana\nbanana\n5\n5\n\n0\na.txt\n1\n5\n1\n5\n1\na.txt\n1\n",
 "err": "",
 "status": 0
 },
@@ -987,6 +1047,11 @@
 "err": "cat: invalid option -- 'Y'\nTry 'cat --help' for more information.\nls: unrecognized option '--nosuch'\nTry 'ls --help' for more information.\nsort: invalid option -- 'Y'\nTry 'sort --help' for more information.\nwc: unrecognized option '--bad'\nTry 'wc --help' for more information.\nhead: invalid option -- 'Y'\nTry 'head --help' for more information.\ncp: unrecognized option '--bad'\nTry 'cp --help' for more information.\nrm: invalid option -- 'Y'\nTry 'rm --help' for more information.\nmkdir: invalid option -- 'Y'\nTry 'mkdir --help' for more information.\ntr: invalid option -- 'Y'\nTry 'tr --help' for more information.\nuniq: invalid option -- 'Y'\nTry 'uniq --help' for more information.\ncut: invalid option -- 'Y'\nTry 'cut --help' for more information.\ntail: option requires an argument -- 'n'\nTry 'tail --help' for more information.\n",
 "status": 0
 },
+"tools: links that lead back": {
+"out": "d\nfind: File system loop detected; 'd/self' is part of the same file system loop as 'd'.\nd/e\nfind: File system loop detected; 'd/e/again' is part of the same file system loop as 'd'.\nfind: File system loop detected; 'd/e/up' is part of the same file system loop as 'd'.\nd/e/f\nfind -L d: 1\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:x\ngrep -R x d: 0\ngrep: d/self: warning: recursive directory loop\ngrep: d/e/again: warning: recursive directory loop\ngrep: d/e/up: warning: recursive directory loop\nd/e/f:1\ngrep -Rc x d: 0\nd/e/f:x\ngrep -Rs x d: 0\ncp: cannot copy cyclic symbolic link 'd/e/up'\ncp: cannot copy cyclic symbolic link 'd/e/again'\ncp: cannot copy cyclic symbolic link 'd/self'\ncp -rL d c: 1\nc\nc/d\nc/d/e\nc/d/e/f\nc/e\nc/e/f\n0\n3\nd/self\nd/e/again\nd/e/up\n3\nd/e/f\n",
+"err": "",
+"status": 1
+},
 "tools: ln and readlink": {
 "out": "a.txt\napple\nbanana\ncherry\napple pie\nBanana split\nnosuch\n1\nn.txt\n1\n../a.txt\n1\nn.txt\nn.txt\nn.txt\n1\n1\nnosuch\n1\n'v' -> 'a.txt'\nd@\nl@\ntd@\nv@\n",
 "err": "ln: failed to create symbolic link 'l': File exists\nln: failed to access 'nosuch': No such file or directory\nln: missing file operand\nTry 'ln --help' for more information.\nln: tree: hard link not allowed for directory\n",
@@ -1000,6 +1065,11 @@
 "tools: ls": {
 "out": "a.txt\nbin\ncrlf\ncsv\ndup\nempty\nini\nn.txt\nnoeol\nt.sh\ntab\ntree\nu.txt\nzero\n.\n..\n.hidden\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n.hidden\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\ntree/sub:\ndeep\nz z.txt\n\ntree/void:\nkeep\ntree\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\nvoid\nutil.h\nutil.c\ntest_util.c\nsub\nnone\nmain.c\ntree:\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\n\ntree/none:\n\ntree/sub:\ndeep\nz z.txt\n\ntree/sub/deep:\nx.c\ny.txt\n\ntree/void:\nkeep\nmain.c\nnone/\nsub/\ntest_util.c\nutil.c\nutil.h\nvoid/\nmain.c\nnone/\nsub/\ntest_util.c\nutil.c\nutil.h\nvoid/\na.txt\nn.txt\n\ntree:\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\nbin\na.txt\nn.txt\nempty\n2\na.txt\n2\ntree/\ntree\na.txt\noldest\noldest\na.txt\n2\n",
 "err": "ls: cannot access 'nosuch': No such file or directory\nls: cannot access 'nosuch': No such file or directory\n",
+"status": 0
+},
+"tools: mkdir -p with a mode": {
+"out": "0\n755 a\n755 a/b\n555 a/b/c\n0\n755\n755\n0\n300 k\n300 k/l\n0 k/l/m\n711\nmkdir: created directory 'r'\nmkdir: created directory 'r/s'\nmkdir: created directory 'r/s/t'\n755 r\n755 r/s\n750 r/s/t\n",
+"err": "",
 "status": 0
 },
 "tools: mkdir and rmdir": {
@@ -1020,6 +1090,11 @@
 "tools: mktemp error": {
 "out": "1\nmktemp: fa: No such file or directory\n",
 "err": "mktemp: too few X's in template 'aX'\n",
+"status": 0
+},
+"tools: mktemp where the X may be": {
+"out": "1\n1\n1\n1\n1\n1\nfoo\n.c\naXXXb\ndXXXX/f\ndXXXX\ndup\n",
+"err": "mktemp: invalid suffix '/file', contains directory separator\nmktemp: too few X's in template 'dirXXX/fileXX'\nmktemp: invalid suffix 'a/b', contains directory separator\nmktemp: with --suffix, template 'fooXXXb' must end in X\nmktemp: too few X's in template 'foX'\nmktemp: invalid suffix '/', contains directory separator\n",
 "status": 0
 },
 "tools: mv": {
@@ -1159,6 +1234,11 @@
 },
 "tools: test program names": {
 "out": "0\n0\n0\n1\n",
+"err": "",
+"status": 0
+},
+"tools: test with many words": {
+"out": "0\n0\n1\n0\n0\n0\n",
 "err": "",
 "status": 0
 },

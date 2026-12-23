@@ -47,11 +47,12 @@ export local declare shopt getopts jobs kill wait ...`).
 | `find` | no `-printf`, `-xtype`, `-atime`, `-ctime`; `-exec`, `-delete`, `-prune`, `-perm`, `-mtime`, `-newer` are there |
 | `sort` | no `-g`, `-M`, `-d`, `-i`; order is by bytes, as with `LC_ALL=C` |
 | `grep` | no `-P`; `-E` has `\b \w \s \<`, back-references |
-| `diff` | normal and `-u`; no `-w`, `-b`, `-B` |
+| `diff` | normal and `-u`; no `-w`, `-b`, `-B`; an empty name is an error with `-rN` as well |
+| `unset` | `unset 'a[]'` and `unset '1[0]'` are errors, not silence |
 | `date -d` | `now`, `@SECONDS`, `YYYY-MM-DD [HH:MM[:SS]] [Z\|+HH:MM]`; no "yesterday" |
 | `tr` | bytes; `cut -c`, `wc -m`, patterns and `${#x}` count UTF-8 characters |
-| `gzip`, `zstd` | nothing is written of data whose check fails; `zstd` levels above 9 act as 9 |
-| Limits | functions and blocks 64 deep; one command's words 32 MiB; a line, or what `sort` holds, 1 GiB |
+| `gzip`, `zstd` | no file is made of data whose check fails; `-c` and pipes are a stream, so look at the status before you use what came; `zstd` levels above 9 act as 9 |
+| Limits | functions and blocks 64 deep; directories 256 deep for `find`, `rm -r`, `cp -r`, `grep -r` and patterns (`File name too long`); array indices below 2^63 - 1; one command's words 32 MiB; a line, or what `sort` holds, 1 GiB |
 
 ## Untrusted commands
 

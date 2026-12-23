@@ -139,6 +139,7 @@ ash_item *ash_i_var(ash_shell *sh, const char *name) { return ash_i_find(&sh->va
 
 const char *ash_i_elem(const ash_item *v, int64_t i) {
     size_t lo = 0, hi = v->arr_n;
+    if (i < 0) i += ash_i_top(v);
     if (!(v->flags & V_ARRAY)) return i == 0 ? v->val : NULL;
     if (hi && i >= 0 && (uint64_t)i < hi && v->arr[i].i == i) return v->arr[i].s; /* no holes */
     while (lo < hi) {
@@ -294,10 +295,11 @@ int ash_i_set(ash_shell *sh, const char *name, const char *v) {
 }
 int ash_i_set_at(ash_shell *sh, const char *name, int64_t i, const char *v) {
     ash_item *it = ash_i_find(&sh->vars, name);
+    int64_t k;
     if (locked(sh, name, it)) return 1;
-    if (i < 0 && (!it || i + ash_i_top(it) < 0)) return ash_i_warn(sh, "%s[%l]: bad array subscript", name, i), 1;
-    if (i < 0) i += ash_i_top(it);
-    if (!(it = ash_i_own(sh, name)) || to_array(it) || put_elem(it, i, v)) return ash_i_oom(sh);
+    k = i < 0 && it ? i + ash_i_top(it) : i;
+    if (k < 0 || k == INT64_MAX) return ash_i_warn(sh, "%s[%l]: bad array subscript", name, i), 1; /* there is always one behind the last */
+    if (!(it = ash_i_own(sh, name)) || to_array(it) || put_elem(it, k, v)) return ash_i_oom(sh);
     it->flags &= (uint8_t)~V_UNSET;
     return 0;
 }
@@ -401,9 +403,11 @@ int ash_i_fn_set(ash_shell *sh, const ash_node *def, ash_prog *prog) {
 void ash_i_fn_unset(ash_shell *sh, const char *name) { tab_del(&sh->fns, name); }
 
 char **ash_i_argv(char *const *v, int n) {
-    size_t need = ((size_t)n + 1) * sizeof *v;
+    size_t need;
     int i;
     char **p, *d;
+    if (n < 0) n = 0;
+    need = ((size_t)n + 1) * sizeof *v;
     for (i = 0; i < n; i++) need += strlen(v[i]) + 1;
     if (!(p = (char **)ash_i_alloc(need))) return NULL;
     d = (char *)(p + n + 1);
@@ -418,7 +422,7 @@ char **ash_i_argv(char *const *v, int n) {
 ash_params *ash_i_params(char *const *v, int n) {
     ash_params *p = (ash_params *)ash_i_zalloc(sizeof *p);
     if (!p) return NULL;
-    p->refs = 1, p->n = n;
+    p->refs = 1, p->n = n < 0 ? 0 : n;
     if ((p->v = ash_i_argv(v, n)) != NULL) return p;
     ash_i_free(p);
     return NULL;
