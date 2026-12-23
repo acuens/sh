@@ -42,7 +42,7 @@ export local declare shopt getopts jobs kill wait ...`).
 
 | Topic | Not there, or different |
 | --- | --- |
-| Language | associative arrays, aliases, extglob, `mapfile`, `coproc`, `select`, `ulimit`; messages say `line N:` as Bash does |
+| Language | associative arrays, aliases, extglob, `mapfile`, `coproc`, `select`, `ulimit`; messages say `line N:` as Bash does; `PS1` and `PS4` have no prompt escapes (`\w`), `PS4` is expanded (`$LINENO`) |
 | `sed` | no `e` command; error positions always say `-e expression #1` |
 | `find` | no `-printf`, `-xtype`, `-atime`, `-ctime`; `-exec`, `-delete`, `-prune`, `-perm`, `-mtime`, `-newer` are there |
 | `sort` | no `-g`, `-M`, `-d`, `-i`; order is by bytes, as with `LC_ALL=C` |

@@ -32,7 +32,6 @@ static int digest(sums *s, const char *path) { /* s->hex; 0 or E_* */
     apack_blake3_init(&s->b3);
 #endif
     ash_i_sha256_init(&s->sha);
-    ash_i_in_close(in);
     if ((e = ash_i_in_open(s->c, in, path)) != 0) return e;
     for (; ash_i_fill(in); in->at = in->n) {
         const char *const p = in->buf + in->at;
@@ -294,7 +293,6 @@ static void one(job *j, const char *path) {
         return;
     }
     if (!to && !dec && !(o & Z_f) && sh->fd[1] && sh->fd[1]->tty) ash_i_die(c, "compressed data not written to a terminal. Use -f to force compression.");
-    ash_i_in_close(&c->in);
     if ((e = ash_i_in_open(c, &c->in, path)) != 0) {
         ash_i_err(c, "%s: %e", path, e);
         return;

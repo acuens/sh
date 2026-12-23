@@ -60,9 +60,10 @@ A tool is written as if nothing could fail. `ash_i_xopen`, `ash_i_xnew`, `ash_i_
 to the call when something does; whatever must be released has been registered with `ash_i_later` before. Memory of a call
 is an arena that goes as a whole. No tool has a path for errors of its own to forget something on.
 
-`test/test_sh.c` runs nine scripts that use every part and lets the first, second, third ... allocation fail, more
+`test/test_sh.c` runs eleven scripts that use every part and lets the first, second, third ... allocation fail, more
 than 2,500 in turn: each time the script must end with an error or a message, the shell must work afterwards, nothing may be
-left in memory or on disk.
+left in memory or on disk. The same scripts run with 1, 2, 3 ... steps until there are enough, so that each tool is
+interrupted at every point where it can be.
 
 ## Words
 
@@ -106,8 +107,8 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 236 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
-| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, restricted shells, arguments, shells side by side, failing allocations; under ASan, UBSan, LSan, TSan |
+| `test/cases/*.txt` | 240 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |
 | `test/interop_parity.py` | gzip, zstd, hashes, text tools and `diff` against other implementations |

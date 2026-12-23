@@ -270,10 +270,7 @@ static void go(xargs *x) {
     x->any = 1;
     if (c->o & X_t) {
         x->b->n = 0;
-        for (i = 0; i < x->n; i++) {
-            if (i) ash_i_putc(x->b, ' ');
-            ash_i_quote(x->b, x->v[i], 0);
-        }
+        ash_i_quote_all(x->b, x->v, x->n);
         ash_i_putc(x->b, '\n');
         if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], ash_i_str(x->b), x->b->n);
     }
@@ -307,7 +304,7 @@ static void item(xargs *x, char *s, size_t n) { /* s[n] may be changed */
     if (x->n - c->argc >= x->max_args) go(x);
 }
 FN(xargs) {
-    static char echo[] = "echo", *const ECHO[] = {echo};
+    static char *const ECHO[] = {(char *)(uintptr_t) "echo"};
     xargs *const x = (xargs *)ash_i_xnew(c, sizeof *x);
     ash_buf *const w = ash_i_xbuf(c);
     int64_t v[4] = {INT64_MAX, 1, INT64_MAX, INT64_MAX};

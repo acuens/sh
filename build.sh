@@ -248,7 +248,7 @@ target_flags() {
         # No _GNU_SOURCE anywhere: glibc 2.38+ would redirect symbols past GLIBC_2.34. -U first:
         # some distributions' gcc already define _FORTIFY_SOURCE=3.
         linux) echo -fPIE -fstack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 ;;
-        macos) echo "-mmacosx-version-min=$MACOS_MIN" -fstack-protector-strong ;;
+        macos) echo "-mmacosx-version-min=$MACOS_MIN" -fstack-protector ;;
         # No -fstack-protector on Windows: MinGW's libssp imports ADVAPI32.
         windows) ;;
     esac
@@ -269,6 +269,27 @@ base_link() {
     esac
 }
 
+# macOS maps a program in pages of 16 KiB, so a segment with a few bytes too many costs a whole one: the constants go
+# where there is room, into the segment that is read-only once the program has started. Linkers differ: if this one
+# does not take all of these flags, it gets those that it takes, and the audit has the size gate.
+mac_link() {
+    local cc=$1 flag out=-Wl,-dead_strip probe=build/link_probe
+    local all="-Wl,-fixup_chains -Wl,-rename_section,__TEXT,__const,__DATA_CONST,__const $(llvm_flags) -Wl,-mllvm,-homogeneous-prolog-epilog"
+    mkdir -p build
+    echo 'int main(void) { return 0; }' >$probe.c
+    # shellcheck disable=SC2086
+    if "$cc" $(target_flags) -flto $out $all -o $probe $probe.c >/dev/null 2>&1; then
+        out="$out $all"
+    else
+        for flag in $all; do
+            # shellcheck disable=SC2086
+            if "$cc" $(target_flags) -flto $out "$flag" -o $probe $probe.c >/dev/null 2>&1; then out="$out $flag"; fi
+        done
+    fi
+    rm -f $probe $probe.c
+    echo "$out"
+}
+
 # linking the program: KERNEL32 and the UCRT only on Windows; PIE, RELRO, BIND_NOW and no
 # executable stack on Linux
 cli_link() {
@@ -276,7 +297,7 @@ cli_link() {
         linux)
             echo "$(base_link) -s -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,noseparate-code -Wl,--hash-style=gnu -Wl,--build-id=none"
             if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)"; fi ;;
-        macos) echo "-Wl,-dead_strip" ;;
+        macos) mac_link "$1" ;;
         windows)
             echo "$(base_link) -s -Wl,--gc-sections -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va"
             if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)"; fi ;;
@@ -371,6 +392,7 @@ build() {
 sanitizer_works() {
     local cc=$1 probe=build/san_probe_$2
     shift 2
+    rm -f "$probe$EXE" # another compiler may have left one
     echo 'int main(void){return 0;}' >"$probe.c"
     "$cc" "$@" -o "$probe$EXE" "$probe.c" >/dev/null 2>&1 && "./$probe$EXE"
 }
@@ -556,6 +578,32 @@ bench() {
 
 # ------------------------------------------------------------------ ARM64, audit
 
+# macOS: everything but ash_os.c compiles for it without its SDK, given the few declarations it needs, and the
+# library has no global symbol that is not ours
+macho_check() {
+    local c=$1 d=build/macho ar py src srcs=() objs=()
+    rm -rf "$d"
+    mkdir -p "$d/include"
+    echo '#include <stddef.h>
+void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t);
+void *memchr(const void *, int, size_t); int memcmp(const void *, const void *, size_t); size_t strlen(const char *);
+int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t); char *strchr(const char *, int);
+char *strrchr(const char *, int); char *strstr(const char *, const char *); char *strcpy(char *, const char *);
+size_t strspn(const char *, const char *); size_t strcspn(const char *, const char *); char *strpbrk(const char *, const char *);' >"$d/include/string.h"
+    echo '#include <stddef.h>
+void *malloc(size_t); void *realloc(void *, size_t); void free(void *); void abort(void);' >"$d/include/stdlib.h"
+    echo 'typedef int jmp_buf[48]; int _setjmp(jmp_buf); void _longjmp(jmp_buf, int) __attribute__((noreturn));' >"$d/include/setjmp.h"
+    echo 'typedef struct { long a[8]; } pthread_mutex_t; typedef struct { long a[6]; } pthread_cond_t;' >"$d/include/pthread.h"
+    for src in "${LIB_SRC[@]}"; do
+        [ "$src" = src/ash_os.c ] || { srcs+=("$src"); objs+=("$d/$(basename "${src%.c}").o"); }
+    done
+    objects "$c" "$d" "--target=arm64-apple-macos$MACOS_MIN" -ffreestanding -isystem "$d/include" -- "${srcs[@]}" || die "audit: a source does not compile for macOS on ARM64"
+    ar=$(command -v llvm-ar || archiver)
+    "$ar" rcs "$d/libacuens_sh.a" "${objs[@]}"
+    py=$(find_python) || die "audit: needs Python 3.8+"
+    "$py" -I test/audit.py --macho "$d/libacuens_sh.a"
+}
+
 # ARM64: the sources compile for Windows on ARM (Clang, -Werror), the same C as everywhere. Without
 # an aarch64 sysroot the MinGW CRT headers next to clang serve: they are the same for both CPUs.
 # The probe includes windows.h: a Linux clang finds some stdlib.h but no Windows header.
@@ -577,6 +625,7 @@ arm64_check() {
         "${to[@]}" "${PACK_FLAGS[@]}" "${PACK_SRC[@]}"
         "${to[@]}" -DASH_TRACK_ALLOC test/test_sh.c
         echo "audit arm64: ${#LIB_SRC[@]} library sources, acuens/pack's ${#PACK_SRC[@]}, the CLI and the tests compile for aarch64-w64-mingw32 with -Werror"
+        macho_check "$c"
         return 0
     done
     echo "audit arm64: skipped (no clang)"

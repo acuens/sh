@@ -495,7 +495,10 @@ static const char *const M[] = {
     "mkdir -p d/e; echo one >d/a; echo two >d/b; ls -l d >/dev/null; ls -R d; find d -name '[ab]' | sort; cat d/*; cp -r d d2; diff -r d d2; echo 3 >>d2/a; diff -u d/a d2/a | tail -n 2; grep -rn o d; mv d2/a d2/c; rm -r d d2; ls",
     "echo data | gzip -c | gunzip; echo data | zstd -c | unzstd; echo x | sha256sum; echo x | blake3sum; echo x | crc32; echo x >s; sha256sum s >l; sha256sum -c l; gzip s; gzip -d s.gz; rm s l; date -u -d @0 +%F; du . >/dev/null; stat -c %s . >/dev/null",
     "{ for i in 1 2 3; do (echo $i) & done; wait; } | sort; sleep 0 & wait $!; echo $?; cat <(echo p) <(echo q); set -o pipefail; false | true; echo $?; getopts ab: o -a; echo $o $OPTIND; let i=3+4; echo $i; echo ${i//7/8} ${#i}; shopt -s nullglob; echo x*; [ 1 -lt 2 ] && echo t",
+    "echo one >sa; echo two >sb; sed -i s/o/0/ sa nosuch sb; sed -i.bak '$d' sa; cat sa sb sa.bak; cp sb sc; echo c | tee sd | tail -f; touch sd; read IFS v <<<'a b'; echo $IFS$v; echo z | timeout 9 cat; rm sa sb sa.bak sc sd",
+    "PS4='$LINENO${n:+$(f() { echo $n; }; f & wait)}> '; set -x; echo a; n=1; b=(x 'y z'); for i in 1 2; do [[ $i = 1 ]]; done; case x in y) ;; esac; ((n++)); x=$(false); echo $?",
 };
+#define CLEAN "rm -rf d d2 l s*; ls -A; rm -f .[!.]*" /* a script may stop halfway, a tool leaves nothing half done */
 static void memory(void) {
     const char *const only = getenv("TEST_SH_ALLOC"); /* one of them: SCRIPT,NUMBER */
     size_t i;
@@ -537,7 +540,7 @@ static void memory(void) {
                 CHECK(r.st == ASH_ERR_NOMEM);
             }
             ash_mem_free(&r.m);
-            r = run(0, "rm -rf d d2 s l s.gz; ls -A; rm -f .[!.]*", NULL); /* a script may stop halfway, a tool leaves nothing half done */
+            r = run(0, CLEAN, NULL);
             if (!CHECK(r.st == 0 && !*out_of(&r))) printf("script %d, allocation %d of %d: left behind: %s%s", (int)i, (int)n, (int)total, out_of(&r), err_of(&r));
             ash_mem_free(&r.m);
             ash_i_alloc_stats(&now, &calls);
@@ -549,13 +552,40 @@ static void memory(void) {
     printf("memory: %d runs, each with another allocation failing\n", (int)runs);
 }
 
+/* ------------------------------------------------------------------ the steps run out everywhere once */
+
+static void interrupted(void) {
+    size_t i;
+    int64_t base, now, runs = 0;
+    for (i = 0; i < COUNT(M); i++) {
+        ash_opts o = opts_of(0);
+        int st;
+        do {
+            run_t r;
+            ash_i_alloc_stats(&base, NULL);
+            o.max_steps++;
+            r = run_with(&o, M[i], NULL);
+            st = r.st;
+            ash_mem_free(&r.m);
+            r = run(0, CLEAN, NULL);
+            if (!CHECK(r.st == 0 && !*out_of(&r))) printf("script %d, %d steps: left behind: %s%s", (int)i, (int)o.max_steps, out_of(&r), err_of(&r));
+            ash_mem_free(&r.m);
+            ash_i_alloc_stats(&now, NULL);
+            if (!CHECK(now == base)) printf("script %d, %d steps: %d blocks leaked\n", (int)i, (int)o.max_steps, (int)(now - base));
+            runs++;
+        } while (st == ASH_ERR_LIMIT && o.max_steps < 5000);
+        CHECK(st != ASH_ERR_LIMIT);
+    }
+    printf("interrupted: %d runs, each with one more step\n", (int)runs);
+}
+
 /* ------------------------------------------------------------------ main */
 
 int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"restricted", restricted}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"restricted", restricted}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];

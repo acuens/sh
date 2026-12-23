@@ -490,24 +490,23 @@ static int is_same(const ash_stat *a, const ash_stat *b) { return a->dev == b->d
 static void copy_data(copy *k, const char *from, const char *to, const ash_stat *src) {
     ash_call *const c = k->c;
     ash_shell *const sh = c->sh;
-    ash_file *out = NULL;
     int e;
-    ash_i_in_close(&c->in);
     if ((e = ash_i_in_open(c, &c->in, from)) != 0) {
         ash_i_err(c, "cannot open '%s' for reading: %e", from, e);
         return;
     }
-    e = ash_i_open(sh, to, HOW_WRITE | HOW_CREATE | HOW_TRUNC, src->mode & 0777, &out);
-    if (e && c->o & C_f && !ash_i_unlink(sh, to)) e = ash_i_open(sh, to, HOW_WRITE | HOW_CREATE | HOW_EXCL, src->mode & 0777, &out);
+    e = ash_i_open(sh, to, HOW_WRITE | HOW_CREATE | HOW_TRUNC, src->mode & 0777, &c->copy);
+    if (e && c->o & C_f && !ash_i_unlink(sh, to)) e = ash_i_open(sh, to, HOW_WRITE | HOW_CREATE | HOW_EXCL, src->mode & 0777, &c->copy);
     if (e) {
         ash_i_err(c, "cannot create regular file '%s': %e", to, e);
         return;
     }
     while (!e && ash_i_fill(&c->in)) {
-        e = ash_i_write(sh, out, c->in.buf + c->in.at, c->in.n - c->in.at);
+        e = ash_i_write(sh, c->copy, c->in.buf + c->in.at, c->in.n - c->in.at);
         c->in.at = c->in.n;
     }
-    ash_i_file_unref(out);
+    ash_i_file_unref(c->copy);
+    c->copy = NULL;
     if (c->in.err) ash_i_err(c, "error reading '%s': %e", from, c->in.err);
     else if (e) ash_i_err(c, "error writing '%s': %e", to, e);
 }

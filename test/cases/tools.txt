@@ -144,3 +144,7 @@ seq 3000000000 3000000002; seq -w 9999999999 10000000001; seq 100000000000000 10
 printf 'a\nb\n' | sed 99999999999999999d; printf 'a\nb\n' | sed -n '2,99999999999999999p'
 ### dates at the edge
 date -u -d '2000-02-29T01:02:03.25+05:30' '+%F %T %N'; date -u -d '1700-01-01' +%s; date -u -d '2200-01-01' +%s; touch -t 197001020304.05 x; TZ=UTC stat -c %Y x
+### sed -i and a file called -
+sed -i s/a/b/ -; echo $?; printf 'apple\n' >./-; sed -i s/a/b/ - </dev/null; echo $?; cat ./-; sed -i s/b/c/ nosuch - ; echo $?; cat ./-; echo xay | sed s/a/b/ -
+### tail -f ends with its pipe
+printf 'a\nb\nc\n' | tail -f; echo $?; printf 'a\nb\nc\n' | tail -n 1 -f -; printf 'a\nb\nc\n' | tail -n +2 -f | cat; seq 5 | tail -fn2

@@ -1681,15 +1681,30 @@ void ash_i_mutex_init(ash_mutex *m) { pthread_mutex_init(m, NULL); }
 void ash_i_mutex_free(ash_mutex *m) { pthread_mutex_destroy(m); }
 void ash_i_lock(ash_mutex *m) { pthread_mutex_lock(m); }
 void ash_i_unlock(ash_mutex *m) { pthread_mutex_unlock(m); }
+/* The time to wait until is one that nobody sets back. */
+#if defined(__APPLE__)
 void ash_i_cond_init(ash_cond *c) { pthread_cond_init(c, NULL); }
-void ash_i_cond_free(ash_cond *c) { pthread_cond_destroy(c); }
+void ash_i_wait(ash_cond *c, ash_mutex *m) {
+    const struct timespec t = {0, 50000000};
+    pthread_cond_timedwait_relative_np(c, m, &t);
+}
+#else
+void ash_i_cond_init(ash_cond *c) {
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(c, &a);
+    pthread_condattr_destroy(&a);
+}
 void ash_i_wait(ash_cond *c, ash_mutex *m) {
     struct timespec t;
-    clock_gettime(CLOCK_REALTIME, &t);
+    clock_gettime(CLOCK_MONOTONIC, &t);
     t.tv_nsec += 50000000;
     if (t.tv_nsec >= NS) t.tv_nsec -= NS, t.tv_sec++;
     pthread_cond_timedwait(c, m, &t);
 }
+#endif
+void ash_i_cond_free(ash_cond *c) { pthread_cond_destroy(c); }
 void ash_i_wake(ash_cond *c) { pthread_cond_broadcast(c); }
 
 typedef struct starter {
@@ -1800,12 +1815,12 @@ int ash_i_os_ready(ash_file *f) {
     return poll(&q, 1, 0) != 0;
 }
 unsigned ash_i_umask(int set) {
-    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; /* it can only be read by setting it: one shell at a time */
+    static int busy; /* it can only be read by setting it: one shell at a time */
     mode_t was;
-    pthread_mutex_lock(&m);
+    while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) nap(1000);
     was = umask((mode_t)(set < 0 ? 022 : set));
     if (set < 0) umask(was);
-    pthread_mutex_unlock(&m);
+    A_SET(&busy, 0);
     return was;
 }
 /* Writing to a pipe nobody reads must give an error, not end the host. saved: 128 bytes. */

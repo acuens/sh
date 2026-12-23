@@ -2,6 +2,11 @@
 "schema": "acuens-parity/1",
 "reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10",
 "cases": {
+"shell: PS4 is expanded": {
+"out": "+1:: f\n+1:f: echo in\nin\n++1:: echo a\n+1:: x=a\n+1:: a=(1 'b c')\n+1:: a[3]=z\n+1:: a+=(4)\n+1:: x+=y\n+1:: PS4='$((n++))> '\n0> for i in 1 2\n1> :\n2> for i in 1 2\n3> :\n4> [[ a == b ]]\n5> case x in\n6> (( 1+2 ))\n7> PS4='\"q\" \\'\n\"q\" \\echo b\nb\n\"q\" \\PS4='$(true)'\nfalse\nx=\necho 1\n1\nfalse\nfor i in 1\necho 1\n1\nPS4=\necho c\nc\nunset PS4\necho d\nd\n",
+"err": "",
+"status": 0
+},
 "shell: alias of true in conditions": {
 "out": "has\nhasnt\nbanana\n",
 "err": "",
@@ -527,6 +532,11 @@
 "err": "",
 "status": 0
 },
+"shell: read into IFS itself": {
+"out": "[p|x y]\n[-|b c]\n[x,y]\n[a:b]\n[c]\n",
+"err": "",
+"status": 0
+},
 "shell: read leaves the rest": {
 "out": "got l1\ngot l2\nl3\nend\n",
 "err": "",
@@ -1042,6 +1052,11 @@
 "err": "",
 "status": 0
 },
+"tools: sed -i and a file called -": {
+"out": "2\n0\nbpple\n2\ncpple\nxby\n",
+"err": "sed: can't read -: No such file or directory\nsed: can't read nosuch: No such file or directory\n",
+"status": 0
+},
 "tools: sed addresses": {
 "out": "banana\nthree\napple\ncherry\napple pie\nBanana split\napple\nBanana split\napple\ncherry\napple pie\nBanana split\nbanana\ncherry\napple pie\napple\napple\ncherry\napple pie\nBanana split\nApple\nbanana\ncherry\nApple pie\nBAnana split\n1\n4\n7\n10\n4\n8\n2\n3\n4\n3\n4\n5\n2\n9\n3\n4\n5\n3\n",
 "err": "",
@@ -1130,6 +1145,11 @@
 "tools: tail": {
 "out": "apple pie\nBanana split\napple pie\nBanana split\napple pie\nBanana split\n split\nlit\n==> a.txt <==\nBanana split\n\n==> noeol <==\nthree\nBanana split\nthree\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n18\n19\n20\none\ntwo\nthree\n1\n4\n5\n1\n",
 "err": "tail: cannot open 'nosuch' for reading: No such file or directory\ntail: invalid number of lines: 'x'\n",
+"status": 0
+},
+"tools: tail -f ends with its pipe": {
+"out": "a\nb\nc\n0\nc\nb\nc\n4\n5\n",
+"err": "",
 "status": 0
 },
 "tools: tee and cmp": {

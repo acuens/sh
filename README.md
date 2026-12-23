@@ -23,7 +23,7 @@ crawls and one that does not:
   `${x:1:2}`, `${x^^}`, `$'...'`, `<<<`, `<( )`, `{a,b}`, `{1..9}`, `set -euo pipefail`, `shopt -s nullglob`,
   `PIPESTATUS`, `trap` on EXIT, ERR, INT, TERM. Not there: `awk`, associative arrays, aliases, extglob,
   `mapfile`, coprocesses, `select`.
-* **The tools** say what those of GNU say, byte for byte, error messages included: 236 scripts are compared
+* **The tools** say what those of GNU say, byte for byte, error messages included: 240 scripts are compared
   with Bash, dash, coreutils, grep, sed, findutils and diffutils of Debian 13.
 * **Windows as it is**: UTF-8 names, paths of any length, `C:/x`, `C:\x` and `/c/x` alike; arguments with spaces,
   quotes, `\`, `%PATH%` and `&` arrive as they were written, batch files included; a script that is stopped takes

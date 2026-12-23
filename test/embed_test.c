@@ -27,7 +27,7 @@ static int sum(ash_call *c, int argc, char **argv, void *user) {
             else v = v * 10 + (b[i] - '0');
         }
     *(long *)user += n;
-    return ash_call_write(c, out, (size_t)sprintf(out, "%ld\n", total));
+    return ash_call_write(c, out, (size_t)snprintf(out, sizeof out, "%ld\n", total));
 }
 
 int main(void) {

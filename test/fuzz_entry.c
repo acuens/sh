@@ -24,6 +24,7 @@ static const char *const SCRIPT[] = {
     "sort $1 | uniq -c | cut $1 | tr \"$1\" \"$2\" | head $1",
     "gunzip -c | wc -c; date -u -d \"$1\"; sleep \"$1\"; seq $1",
     "unzstd -c | sha256sum; find $1; ls $1; env $1",
+    "PS4=$1; set -x; x=$(echo $2); for i in 1 2; do [[ $x = $i ]]; done; ((x)); case $2 in a) ;; esac",
 };
 
 int ac_fuzz_target(const uint8_t *data, size_t size) {

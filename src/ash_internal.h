@@ -567,6 +567,7 @@ int ash_i_assign(ash_shell *sh, const ash_assign *a);
 void ash_i_trace(ash_shell *sh, int argc, char **argv); /* set -x */
 void ash_i_trace_text(ash_shell *sh, const char *s);
 void ash_i_quote(ash_buf *b, const char *s, int how); /* so that the shell reads it back; how: 0 only when needed, or ' " \\ */
+void ash_i_quote_all(ash_buf *b, char *const *v, int n);
 int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode); /* backslash escapes: 'e'cho -e, 'p'rintf, %'b', '$'; 1: \c */
 
 int ash_i_arith(ash_shell *sh, const char *s, int64_t *v); /* 0; else a message was given (ash_arith.c) */
@@ -656,6 +657,7 @@ struct ash_call { /* one run of a built-in command, see ash_tool.c */
     ash_buf out;
     char *oa[16]; /* arguments of options, in the order of the spec */
     ash_in in;
+    ash_file *copy; /* what cp writes to */
     const char *name;
     const char *file;   /* what ash_i_next opened */
     const char *cannot; /* how it says that it cannot */

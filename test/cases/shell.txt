@@ -452,3 +452,7 @@ for t in '' a ab aabb 'a*b*c' /usr/lib/x.tar.gz héllo; do for p in '*' '?' '*a*
 ### empty substitutions
 echo "$()" x$( ) "$(  # nothing
 )" ``; cat <(); echo a > >(cat >/dev/null); echo $?; x=$(); echo "<$x> $?"
+### read into IFS itself
+IFS=' :'; read a IFS <<< 'p:x y'; echo "[$a|$IFS]"; unset IFS; read IFS a <<< '- b c'; echo "[$IFS|$a]"; IFS=,; read -r IFS <<< 'x,y'; echo "[$IFS]"; IFS=:; while read IFS; do echo "[$IFS]"; done <<< $'a:b\nc'
+### PS4 is expanded
+exec 2>&1; f() { echo in; }; PS4='+$LINENO:${FUNCNAME[0]}: '; set -x; f; x=$(echo a); a=(1 'b c'); a[3]=z; a+=(4); x+=y; PS4='$((n++))> '; for i in 1 2; do :; done; [[ a == b ]]; case x in y) ;; esac; ((1+2)); PS4='"q" \'; echo b; PS4='$(true)'; x=$(false); echo $?; false; for i in 1; do echo $?; done; PS4=; echo c; unset PS4; echo d

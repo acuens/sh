@@ -150,7 +150,7 @@ static int part(ash_call *c, int tail) {
             else last(c, bytes, n, z, 0);
         }
         rest(c);
-        while (o & F && c->at >= c->argc) {
+        while (o & F && c->at >= c->argc && (in->f->seek || in->f->tty || strcmp(c->file, "-"))) { /* a pipe has an end */
             in->eof = 0;
             rest(c);
             ash_i_flush(c);

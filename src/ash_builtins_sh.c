@@ -542,7 +542,7 @@ FN(read) {
     if (ASH_WIN && delim == '\n' && e > s && e[-1] == '\r' && r == 1 && f->tty) e--;
     *e = 0;
     r = r == 1 ? 0 : r == 2 ? 142 : r ? 130 : 1;
-    if (!ifs) ifs = " \t\n";
+    ifs = ifs ? ash_i_xdup(c, ifs, strlen(ifs)) : " \t\n"; /* a copy: IFS may be what is read */
     if (c->oa[6] || (!n && !arr)) { /* all of it, not split */
         for (a = e = s; *a; *e++ = *a++) a += ESC(a);
         *e = 0;

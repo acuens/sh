@@ -534,35 +534,51 @@ char *ash_i_expand_pat(ash_shell *sh, const ash_word *w, int regex) { return bui
 void ash_i_trace_text(ash_shell *sh, const char *s) {
     ash_buf t = {0};
     const char *ps4 = ash_i_get(sh, "PS4");
+    const int st = sh->status, subst = sh->subst_status;
     int i;
-    if (!ps4) ps4 = "+ ";
-    for (i = 0; i < sh->subst; i++) ash_i_put(&t, ps4, *ps4 != 0);
-    ash_i_fmt(&t, "%s%s\n", ps4, s);
+    ash_parser p;
+    ash_prog *g, *const old = sh->prog;
+    if (!(sh->opts & O_XTRACE)) return;
+    ash_i_fmt(&t, "<<\1\n%s.\n\1\n", ps4); /* it is expanded as a here-document is; the full stop for a \ at its end */
+    ash_i_parse_init(&p, sh, ash_i_str(&t), t.n, sh->line);
+    sh->opts ^= O_XTRACE;
+    ps4 = ash_i_parse(&p, &g) > 0 ? sh->prog = g, ash_i_expand1(sh, g->root->re->w) : NULL;
+    sh->opts ^= O_XTRACE;
+    sh->prog = old;
+    ash_i_prog_unref(g);
+    sh->subst_status = subst;
+    if (!sh->stop) sh->status = st, sh->jump = J_NONE; /* whatever happened there */
+    t.n = 0;
+    if (ps4 && ps4[2]) {
+        for (i = 0; i < sh->subst; i++) ash_i_putc(&t, *ps4);
+        ash_i_put(&t, ps4, strlen(ps4) - 2);
+    }
+    ash_i_fmt(&t, "%s\n", s);
     if (!t.err && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], t.p, t.n);
     ash_i_bfree(&t);
 }
+void ash_i_quote_all(ash_buf *b, char *const *v, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (i) ash_i_putc(b, ' ');
+        if (v[i] == AT) ash_i_fmt(b, "[%s]=", v[i + 1]), i += 2;
+        ash_i_quote(b, v[i], 0);
+    }
+}
 void ash_i_trace(ash_shell *sh, int argc, char **argv) {
     ash_buf b = {0};
-    int i;
-    for (i = 0; i < argc; i++) {
-        if (i) ash_i_putc(&b, ' ');
-        ash_i_quote(&b, argv[i], 0);
-    }
+    ash_i_quote_all(&b, argv, argc);
     ash_i_trace_text(sh, ash_i_str(&b));
     ash_i_bfree(&b);
 }
 
 static void trace(ash_shell *sh, const ash_assign *a, const char *idx, const char *s, const ash_list *l) {
     ash_buf b = {0};
-    int i;
-    ash_i_fmt(&b, idx ? "%s[%s]%s" : "%s%s%s", a->name, idx ? idx : a->append ? "+=" : "=", !idx ? "" : a->append ? "+=" : "=");
+    ash_i_fmt(&b, idx ? "%s[%s]" : "%s", a->name, idx);
+    ash_i_puts(&b, &"+="[!a->append]);
     if (s && *s) ash_i_quote(&b, s, 0);
     if (!s) ash_i_putc(&b, '(');
-    for (i = 0; i < l->n; i++) {
-        if (i) ash_i_putc(&b, ' ');
-        if (l->v[i] == AT) ash_i_fmt(&b, "[%s]=", l->v[i + 1]), i += 2;
-        ash_i_quote(&b, l->v[i], 0);
-    }
+    ash_i_quote_all(&b, l->v, l->n);
     if (!s) ash_i_putc(&b, ')');
     ash_i_trace_text(sh, ash_i_str(&b));
     ash_i_bfree(&b);

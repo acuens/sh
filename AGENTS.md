@@ -38,7 +38,7 @@ acuens/sh is a POSIX shell with the everyday Bash additions and nearly sixty too
 ./build.sh test [PART]         # unit, sanitize, cli, interop; all of them side by side
 ./build.sh fuzz DRIVER.c [...] # a coverage-guided driver that calls ac_fuzz_target (test/fuzz_entry.c), with ASan and UBSan
 ./build.sh bench               # --bench with its gate: the 1,000-file pipeline in 15 ms
-./build.sh audit [PART]        # binaries, source, deps, workflows, privacy, arm64
+./build.sh audit [PART]        # binaries, source, deps, workflows, privacy, arm64 (it compiles for Windows and macOS)
 python3 test/parity.py --sh build/acuens-sh --work build/p --only NAME   # one script against the references
 ```
 

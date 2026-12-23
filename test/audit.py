@@ -2,6 +2,7 @@
 """audit.py - the hard gates of acuens/sh, Python standard library only.
 
     audit.py --binaries build --os windows|linux|macos --cli-max N [--glibc-max 2.34]
+    audit.py --macho LIB.a         every global symbol of a library for macOS is ours, constants ('S') included
     audit.py --source .            layout, includes, no fork / libm / socket / third-party code, invariants.json, LF
     audit.py --deps .              deps.lock pins acuens/pack 1.0.0 file by file, the cache matches it
     audit.py --workflows .github/workflows
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -87,6 +89,87 @@ ALLOWED_DLL = re.compile(r"(?i)kernel32\.dll|api-ms-win-crt-[a-z0-9-]+\.dll")
 BANNED_DLL = re.compile(r"(?i)^(ws2_32|wsock32|winhttp|wininet|schannel|secur32|crypt32|bcrypt|advapi32|ole32|shell32|user32|zlib|libzstd|libpcre|libgcc|libwinpthread|libssl|libcrypto|msys|cygwin)")
 
 
+def macho_symbols(lib):
+    """the global symbols that the 64-bit Mach-O objects of an archive define: GNU nm does not know them, and not
+    every machine with clang has llvm-nm"""
+    data, syms, at = read(lib), [], 8
+    while data[:8] == b"!<arch>\n" and at + 60 <= len(data):
+        name, size = data[at:at + 16], int(data[at + 48:at + 58])
+        o = data[at + 60:at + 60 + size]
+        at += 60 + size + (size & 1)
+        if name.startswith(b"#1/"):  # BSD: the name comes before the object
+            o = o[int(name[3:]):]
+        if o[:4] != b"\xcf\xfa\xed\xfe":
+            continue
+        cmd = 32
+        for _ in range(struct.unpack_from("<I", o, 16)[0]):
+            kind, length = struct.unpack_from("<II", o, cmd)
+            if kind == 2:  # LC_SYMTAB
+                table, n, names = struct.unpack_from("<III", o, cmd + 8)
+                for i in range(n):
+                    strx, typ, _sect, _desc, value = struct.unpack_from("<IBBHQ", o, table + 16 * i)
+                    if typ & 1 and not typ & 0xE0 and (typ & 0x0E or value):  # external, not for debuggers, defined or common
+                        syms.append(o[names + strx:o.index(b"\0", names + strx)].decode())
+            cmd += length
+    return syms
+
+
+def symbols(lib, what, least):
+    syms = macho_symbols(lib)
+    if not syms:
+        rc, out, _ = run(tool("nm", "llvm-nm"), "-g", "--defined-only", lib)
+        syms = re.findall(r"^[0-9a-fA-F]+ [TDRBCSVW] (\S+)$", out.replace(chr(13), ""), re.M)
+    bad = [s for s in syms if not re.match(r"_?ash_[a-z0-9_]+$", s)]
+    check(len(syms) >= least and not bad, "%s: library symbols outside ash_ (acuens/pack belongs in its own archive): %s of %d" % (what, bad[:10], len(syms)))
+    check(not any(re.fullmatch(r"_?w?main", s) for s in syms), "%s: the library defines main" % what)
+    return len(syms)
+
+
+def macho_selftest():
+    """macho_symbols() on an object made here byte by byte, so that no compiler is needed: a function, a loose constant
+    in __TEXT,__const (class 'S'), a common one, and a local and an undefined one that do not count"""
+    names, table = b"\0", b""
+    for name, kind, sect, value in ((b"_ash_f", 0x0F, 1, 0), (b"_loose", 0x0F, 2, 8), (b"_ash_common", 0x01, 0, 16), (b"_local", 0x0E, 1, 4), (b"_memcpy", 0x01, 0, 0)):
+        table += struct.pack("<IBBHQ", len(names), kind, sect, 0, value)
+        names += name + b"\0"
+    head = struct.pack("<8I", 0xFEEDFACF, 0x0100000C, 0, 1, 1, 24, 0, 0)
+    obj = head + struct.pack("<6I", 2, 24, 56, 5, 56 + len(table), len(names)) + table + names
+    lib = b"!<arch>\n" + b"%-16s%-12d%-6d%-6d%-8s%-10d`\n" % (b"#1/8", 0, 0, 0, b"100644", len(obj) + 8) + b"ash_x.o\0" + obj + b"\n" * (len(obj) & 1)
+    os.makedirs("build", exist_ok=True)
+    fd, path = tempfile.mkstemp(suffix=".a", dir=os.path.abspath("build"))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(lib)
+        got = macho_symbols(path)
+        return check(got == ["_ash_f", "_loose", "_ash_common"], "macho: the reader finds %s in an archive made for it" % got)
+    finally:
+        os.remove(path)
+
+
+def macho_probe(clang, ar):
+    """does macho_symbols() see a loose constant table (class 'S')? with a clang that makes one"""
+    d = tempfile.mkdtemp(prefix="macho-probe-", dir=os.path.abspath("build"))
+    try:
+        src, obj, lib = (os.path.join(d, x) for x in ("probe.c", "probe.o", "libprobe.a"))
+        with open(src, "w") as f:
+            f.write("extern const int loose[2]; const int loose[2] = {7, 11}; int probe(int i) { return loose[i & 1]; }\n")
+        ok = run(clang, "--target=arm64-apple-macos12.0", "-O2", "-c", "-o", obj, src)[0] == 0 and run(ar, "rcs", lib, obj)[0] == 0
+        check(not ok or sorted(macho_symbols(lib)) == ["_loose", "_probe"], "macho: the probe's symbols are %s" % (macho_symbols(lib) if ok else ""))
+        return ok
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def audit_macho(lib):
+    macho_selftest()
+    clang, ar = tool("clang"), tool("llvm-ar", "ar")
+    seen = clang and ar and macho_probe(clang, ar)
+    n = symbols(lib, "macho", 300)
+    if not FAILS:
+        print("audit macho: %s, compiled for arm64-apple-macos12.0: %d global symbols, all ash_, no main; a loose constant of class 'S' is seen by the same "
+              "reader (an archive made byte by byte%s)" % (os.path.basename(lib), n, ", and one from clang" if seen else ""))
+
+
 def audit_binaries(d, osname, cli_max, glibc_max):
     exe = os.path.join(d, "acuens-sh" + (".exe" if osname == "windows" else ""))
     lib = os.path.join(d, "libacuens_sh.a")
@@ -139,18 +222,12 @@ def audit_binaries(d, osname, cli_max, glibc_max):
     m = re.search(r"selftest: (\d+) of (\d+) passed", out)
     check(rc == 0 and m and m.group(1) == m.group(2) and int(m.group(1)) >= 15, "binaries: --selftest failed:\n" + out)
     if os.path.isfile(lib):
-        nm = tool("nm", "llvm-nm")
-        rc, out, _ = run(nm, "-g", "--defined-only", lib)
-        out = out.replace(chr(13), "")
-        syms = re.findall(r"^[0-9a-fA-F]+ [TDRBCS] (\S+)$", out, re.M)
-        bad = [s for s in syms if not re.match(r"_?ash_[a-z0-9_]+$", s)]
-        check(len(syms) > 60 and not bad, "binaries: library symbols outside ash_ (acuens/pack belongs in its own archive): %s" % bad[:10])
-        check(not any(re.fullmatch(r"_?main|_?wmain", s) for s in syms), "binaries: the library defines main")
+        n = symbols(lib, "binaries", 300)
         rc, out, _ = run(tool("ar", "llvm-ar"), "t", lib)
         objs = [x.strip() for x in out.splitlines() if x.strip() and not x.startswith("__.SYMDEF")]  # Darwin's table of contents
         want = sorted("ash_%s.o" % x for x in UNITS)
         check(sorted(objs) == want, "binaries: objects %s in the library, want %s" % (objs, want))
-        note += "; %s: %d objects, %d global symbols, all ash_, no main" % (os.path.basename(lib), len(objs), len(syms))
+        note += "; %s: %d objects, %d global symbols, all ash_, no main" % (os.path.basename(lib), len(objs), n)
     if not FAILS:
         print("audit binaries (%s): %s %d B (limit %d, %d to spare); %s; --selftest PASS" % (osname, os.path.basename(exe), size, cli_max,
                                                                                           cli_max - size, note))
@@ -265,7 +342,7 @@ def audit_source(root):
     check(sh.startswith("#!/usr/bin/env bash") and "set -euo pipefail" in sh, "source: build.sh header")
     check("-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off" in sh and "-march=native" not in sh, "source: build.sh warning flags")
     check("-fsanitize=undefined -fsanitize-trap=all" in sh and "-fsanitize=address,undefined" in sh and "detect_leaks=1:abort_on_error=1" in sh and
-          "-fsanitize=thread" in sh and "aarch64-w64-mingw32" in sh and "#include <windows.h>" in sh and "-DASH_NO_PACK" in sh,
+          "-fsanitize=thread" in sh and "aarch64-w64-mingw32" in sh and "arm64-apple-macos" in sh and "#include <windows.h>" in sh and "-DASH_NO_PACK" in sh,
           "source: build.sh sanitizers, the build without acuens/pack and ARM64 checks")
     used = "".join(code_only(read(os.path.join(root, f)).decode("utf-8")) for f in files if re.fullmatch(r"src/ash_\w+\.[ch]", f))
     lent = sorted(set(re.findall(r"\bapack_\w+(?=\()", used)))
@@ -538,6 +615,9 @@ def main(argv):
             cli_max = int(a[a.index("--cli-max") + 1])
             gmax = a[a.index("--glibc-max") + 1] if "--glibc-max" in a else "2.34"
             audit_binaries(a[i + 1], osname, cli_max, gmax)
+            i += 2
+        elif a[i] == "--macho":
+            audit_macho(a[i + 1])
             i += 2
         elif a[i] == "--source":
             audit_source(a[i + 1])

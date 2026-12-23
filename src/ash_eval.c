@@ -268,7 +268,7 @@ static void job_main(void *arg) {
     why = ash_i_token_why(j->tok);
     ash_i_lock(&j->m);
     j->status = why ? why : st;
-    j->done = 1;
+    A_SET(&j->done, 1); /* some look without the lock */
     ash_i_wake(&j->c);
     ash_i_unlock(&j->m);
     ash_i_job_unref(j);
@@ -847,16 +847,12 @@ static int arith(ash_shell *sh, const ash_word *w, int64_t *v) { /* the text of 
 /* ------------------------------------------------------------------ loops and the rest */
 
 /* after a round: 1, leave the loop */
-static int leave(ash_shell *sh) {
+static ASH_NOINLINE int leave(ash_shell *sh) {
     if (sh->jump == J_BREAK) {
         if (--sh->jump_n <= 0) sh->jump = J_NONE;
         return 1;
     }
-    if (sh->jump == J_CONTINUE) {
-        if (--sh->jump_n > 0) return 1;
-        sh->jump = J_NONE;
-        return 0;
-    }
+    if (sh->jump == J_CONTINUE && --sh->jump_n <= 0) sh->jump = J_NONE;
     return sh->jump != J_NONE;
 }
 static int rest(ash_shell *sh) { /* a round is a step */
@@ -879,10 +875,8 @@ static int for_loop(ash_shell *sh, const ash_node *n) {
         if (ash_i_add(sh, &l, ash_i_keep(sh, sh->par->v[i]))) return sh->status;
     sh->loops++;
     for (i = 0; i < l.n && !rest(sh); i++) {
-        if (sh->opts & O_XTRACE) {
-            sh->line = n->line;
-            ash_i_trace_text(sh, n->src);
-        }
+        sh->line = n->line;
+        ash_i_trace_text(sh, n->src);
         if (ash_i_set(sh, n->name, l.v[i])) {
             st = 1;
             if (!sh->jump) sh->jump = J_DISCARD, sh->status = 1;
@@ -902,10 +896,9 @@ static int c_for(ash_shell *sh, const ash_node *n) {
     if (arith(sh, n->w, &v)) st = 1;
     while (!st && !rest(sh)) {
         const ash_mark m = ash_i_mark(&sh->mem);
-        const int empty = !n->w2->p;
         v = 1;
         sh->line = n->line;
-        if (!empty && arith(sh, n->w2, &v)) st = 1;
+        if (n->w2->p && arith(sh, n->w2, &v)) st = 1;
         if (st || !v) break;
         sh->status = ash_i_run(sh, n->a);
         if (leave(sh)) break;
@@ -942,7 +935,7 @@ static int case_of(ash_shell *sh, const ash_node *n) {
     const ash_node *c;
     int st = 0, on = 0;
     if (!s) return sh->status;
-    if (sh->opts & O_XTRACE) ash_i_trace_text(sh, n->src);
+    ash_i_trace_text(sh, n->src);
     for (c = n->a; c; c = c->next) {
         const ash_word *w;
         for (w = c->w; w && !on; w = w->next) {

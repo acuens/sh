@@ -421,28 +421,28 @@ static void show(sed *s, sout *o) { put_line(s, o, ash_i_str(s->p), s->p->n, s->
 static int open_next(sed *s) { /* 1: c->in is the next file that can be read */
     ash_call *const c = s->c;
     while (s->file < MAX(c->argc, 1)) {
-        const char *const name = c->argc ? c->argv[s->file] : "-";
+        const char *const name = c->argc ? c->argv[s->file] : "-", *const path = s->in_place && !strcmp(name, "-") ? "./-" : name;
         const int was = c->st;
         ash_stat st;
         int e;
         s->file++;
         c->bad = 4;
-        if (s->in_place && !ash_i_stat(c->sh, name, 1, &st) && st.type != 'f') {
+        if (s->in_place && !ash_i_stat(c->sh, path, 1, &st) && st.type != 'f') {
             ash_i_err(c, "couldn't edit %s: not a regular file", name);
             continue;
         }
-        if ((e = ash_i_in_open(c, &c->in, name)) != 0) {
+        if ((e = ash_i_in_open(c, &c->in, path)) != 0) {
             ash_i_err(c, "can't read %s: %e", name, e);
             c->st = MAX(was, 2);
             continue;
         }
         if (s->in_place) {
-            if (!(s->neu = ash_i_new_open(c, name, st.mode & 07777))) continue;
+            if (!(s->neu = ash_i_new_open(c, path, st.mode & 07777))) continue;
             ash_i_flush(c);
             c->to = s->neu->f, s->std.missing = 0;
         }
         c->in.delim = s->eol;
-        s->name = name;
+        s->name = path;
         return s->have_in = 1;
     }
     return 0;

@@ -31,12 +31,13 @@ void ash_i_xoom(ash_call *c) {
 }
 int ash_i_enter(ash_call *c, ash_shell *sh, const ash_bi *b, const ash_host_bi *h, int argc, char **argv) {
     c->sh = sh, c->name = b ? ash_i_bi_name(b) : h->name, c->to = NULL, c->path = NULL;
-    c->argc = argc, c->argv = argv, c->bad = 1, c->in.f = NULL, c->in.buf = NULL;
+    c->argc = argc, c->argv = argv, c->bad = 1, c->in.f = c->copy = NULL, c->in.buf = NULL;
     c->st = c->oerr = c->at = c->utc = 0, c->later = NULL, c->cannot = "%s: %e";
     memset(&c->out, 0, sizeof c->out), memset(c->oa, 0, sizeof c->oa);
     if (!ASH_CATCH(c->env)) c->st = b ? ash_i_bi_run(b, c) : h->fn(c, argc, argv, h->user);
     ash_i_flush(c);
     ash_i_in_close(&c->in);
+    ash_i_file_unref(c->copy);
     for (; c->later; c->later = c->later->next) c->later->fn(c->later->p);
     ash_i_bfree(&c->out);
     if (!c->oerr) return c->st;
@@ -291,20 +292,21 @@ uint64_t ash_i_xsize(ash_call *c, const char *s, const char *what) {
 
 /* ------------------------------------------------------------------ input */
 
-int ash_i_in_open(ash_call *c, ash_in *in, const char *path) {
+void ash_i_in_close(ash_in *in) {
+    if (in->f && in->at < in->n) ash_i_unread(in->f, in->buf + in->at, in->n - in->at);
+    ash_i_file_unref(in->f);
+    ash_i_free(in->buf);
+    in->f = NULL, in->buf = NULL;
+}
+int ash_i_in_open(ash_call *c, ash_in *in, const char *path) { /* what was open in it is closed */
     ash_shell *sh = c->sh;
+    ash_i_in_close(in);
     memset(in, 0, sizeof *in);
     in->c = c, in->delim = '\n';
     if (path[0] != '-' || path[1]) return ash_i_open(sh, path, HOW_READ, 0, &in->f);
     if (!(in->f = sh->fd[0])) return E_BADF;
     ash_i_file_ref(in->f);
     return 0;
-}
-void ash_i_in_close(ash_in *in) {
-    if (in->f && in->at < in->n) ash_i_unread(in->f, in->buf + in->at, in->n - in->at);
-    ash_i_file_unref(in->f);
-    ash_i_free(in->buf);
-    in->f = NULL, in->buf = NULL;
 }
 int ash_i_next(ash_call *c) {
     ash_in *in = &c->in;
@@ -364,9 +366,8 @@ int ash_i_line(ash_in *in, char **s, size_t *n) {
     }
 }
 int ash_i_read_all(ash_call *c, const char *path, ash_buf *b) {
-    int e;
-    ash_i_in_close(&c->in);
-    if ((e = ash_i_in_open(c, &c->in, path)) != 0) return e;
+    int e = ash_i_in_open(c, &c->in, path);
+    if (e) return e;
     while (ash_i_fill(&c->in)) { /* the buffer grows; it is handed over */
     }
     e = c->in.err;

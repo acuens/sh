@@ -272,7 +272,6 @@ static void walk(void *ctx, const ash_ent *x) {
 }
 FN(find) {
     find *const f = (find *)ash_i_xnew(c, sizeof *f);
-    static char dot[] = ".";
     int i, n;
     char **const v = c->argv + 1, *a;
     ash_ent x;
@@ -288,7 +287,7 @@ FN(find) {
     if (c->at < c->argc) ash_i_die(c, *peek(c) == ')' ? "you have too many ')'" : "unexpected argument '%s'", peek(c));
     memset(&x, 0, sizeof x);
     do {
-        ash_i_set_path(c, i < n ? v[i] : dot);
+        ash_i_set_path(c, i < n ? v[i] : ".");
         walk(f, &x);
     } while (++i < n);
     for (p = f->plus; p; p = p->b) send(f, p);
