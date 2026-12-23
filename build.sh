@@ -34,18 +34,19 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # the CLI's size in bytes, at most: Windows GCC / Clang, Linux GCC / Clang, macOS
-MAX_WIN_GCC=270000
-MAX_WIN_CLANG=290000
-MAX_LINUX_GCC=260000
-MAX_LINUX_CLANG=280000
-MAX_MACOS=280000
+MAX_WIN_GCC=415000
+MAX_WIN_CLANG=435000
+MAX_LINUX_GCC=400000
+MAX_LINUX_CLANG=425000
+MAX_MACOS=425000
 MACOS_MIN=12.0
 GLIBC_MAX=2.34
 DEP=build/_deps/acuens-pack-v1.0.0
 WARN=(-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off -Iinclude -Isrc "-I$DEP/include")
 LIB_SRC=(src/ash_util.c src/ash_vars.c src/ash_parse.c src/ash_arith.c src/ash_glob.c src/ash_expand.c src/ash_eval.c src/ash_pipe.c
     src/ash_os.c src/ash_api.c src/ash_regex.c src/ash_builtins_sh.c src/ash_builtins_sys.c src/ash_builtins_fs.c src/ash_builtins_text.c
-    src/ash_builtins_pack.c src/ash_find.c src/ash_sed.c src/ash_diff.c src/ash_tool.c src/ash_self.c)
+    src/ash_builtins_pack.c src/ash_find.c src/ash_sed.c src/ash_diff.c src/ash_rg.c src/ash_jq.c src/ash_awk.c src/ash_tar.c src/ash_edit.c src/ash_start.c src/ash_tool.c
+    src/ash_self.c)
 # acuens/pack's sources that have no operating system in them, as they are; src/ash_dep.h ties their loose ends
 PACK_SRC=("$DEP/src/apk_util.c" "$DEP/src/apk_hash.c" "$DEP/src/apk_deflate.c" "$DEP/src/apk_zstd.c")
 PACK_FLAGS=(-include src/ash_dep.h "-I$DEP/src")
@@ -225,20 +226,24 @@ need_deps() {
 
 # code generation for size. Each of these was measured on this code: what moves values out of loops, copies tails or
 # inlines makes it larger. Speed is made by the algorithms; ./build.sh bench has the gates.
+CALLED_ONCE=inline-threshold=-13500 # LLVM: what is called in one place only goes there when it is small, nothing else does
 size_flags() {
     if is_clang "$1"; then
-        echo -Oz -fno-jump-tables -fno-inline-functions
+        echo -Oz -fno-jump-tables -mllvm -$CALLED_ONCE -Wno-unused-command-line-argument -fno-vectorize -fno-slp-vectorize
     else
         echo -Oz -fno-jump-tables -fno-ipa-cp -fno-caller-saves -fno-tree-dominator-opts -fno-tree-loop-im -fno-tree-sra \
             -fno-inline-functions-called-once -fno-optimize-sibling-calls -fno-move-loop-invariants -fno-shrink-wrap \
-            -fno-gcse -fno-tree-tail-merge -fno-ipa-modref
+            -fno-gcse -fno-tree-tail-merge -fno-ipa-modref -fno-tree-forwprop -fno-tree-vrp -fno-tree-scev-cprop \
+            -fno-tree-loop-optimize
     fi
 }
 # the same for LLVM's back end, which runs in the linker
 llvm_flags() {
     local f
-    for f in enable-machine-outliner=always disable-machine-licm disable-lsr enable-gvn-memdep=false tail-merge-size=2 \
-        enable-pre=false two-entry-phi-node-folding-threshold=2 disable-block-placement split-spill-mode=size; do
+    for f in enable-machine-outliner=always disable-machine-licm disable-lsr enable-gvn-memdep=false tail-merge-size=1 \
+        enable-pre=false two-entry-phi-node-folding-threshold=2 disable-block-placement split-spill-mode=size \
+        disable-machine-cse enable-merge-functions addr-sink-using-gep=false greedy-reverse-local-assignment \
+        outliner-benefit-threshold=2 $CALLED_ONCE; do
         printf ' -Wl,-mllvm,-%s' "$f"
     done
 }
@@ -271,39 +276,43 @@ base_link() {
     esac
 }
 
-# macOS maps a program in pages of 16 KiB, so a segment with a few bytes too many costs a whole one: the constants go
-# where there is room, into the segment that is read-only once the program has started. Linkers differ: if this one
-# does not take all of these flags, it gets those that it takes, and the audit has the size gate.
-mac_link() {
-    local cc=$1 flag out=-Wl,-dead_strip probe=build/link_probe
-    local all="-Wl,-fixup_chains -Wl,-rename_section,__TEXT,__const,__DATA_CONST,__const $(llvm_flags) -Wl,-mllvm,-homogeneous-prolog-epilog"
+# CC FLAGS MORE...: the flags, and as many of the others as this linker takes. Linkers differ; the audit has the size gate
+fitting() {
+    local cc=$1 out=$2 flag probe=build/link_probe
+    shift 2
     mkdir -p build
     echo 'int main(void) { return 0; }' >$probe.c
     # shellcheck disable=SC2086
-    if "$cc" $(target_flags) -flto $out $all -o $probe $probe.c >/dev/null 2>&1; then
-        out="$out $all"
+    if "$cc" $(target_flags) -flto $out "$@" -o "$probe$EXE" $probe.c >/dev/null 2>&1; then
+        out="$out $*"
     else
-        for flag in $all; do
+        for flag in "$@"; do
             # shellcheck disable=SC2086
-            if "$cc" $(target_flags) -flto $out "$flag" -o $probe $probe.c >/dev/null 2>&1; then out="$out $flag"; fi
+            if "$cc" $(target_flags) -flto $out "$flag" -o "$probe$EXE" $probe.c >/dev/null 2>&1; then out="$out $flag"; fi
         done
     fi
-    rm -f $probe $probe.c
+    rm -f "$probe$EXE" $probe.c
     echo "$out"
 }
 
 # linking the program: KERNEL32 and the UCRT only on Windows; PIE, RELRO, BIND_NOW and no
 # executable stack on Linux
 cli_link() {
+    local cc=$1 out
     case $OS in
         linux)
-            echo "$(base_link) -s -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,noseparate-code -Wl,--hash-style=gnu -Wl,--build-id=none"
-            if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)"; fi ;;
-        macos) mac_link "$1" ;;
+            out="$(base_link) -s -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -Wl,-z,noseparate-code -Wl,--hash-style=gnu -Wl,--build-id=none"
+            # shellcheck disable=SC2046
+            if is_clang "$cc"; then fitting "$cc" "$out -fuse-ld=lld" $(llvm_flags); else echo "$out"; fi ;;
+        # it maps a program in pages of 16 KiB, so a segment with a few bytes too many costs a whole one: the constants go
+        # where there is room, into the segment that is read-only once the program has started
+        # shellcheck disable=SC2046
+        macos) fitting "$cc" -Wl,-dead_strip -Wl,-fixup_chains -Wl,-rename_section,__TEXT,__const,__DATA_CONST,__const $(llvm_flags) -Wl,-mllvm,-homogeneous-prolog-epilog ;;
         windows)
-            echo "$(base_link) -s -Wl,--gc-sections -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -Wl,--disable-auto-import"
+            out="$(base_link) -s -Wl,--gc-sections -Wl,--dynamicbase -Wl,--nxcompat -Wl,--high-entropy-va -Wl,--disable-auto-import"
             # a section takes 512 bytes at least: the three small read-only ones go where the constants are
-            if is_clang "$1"; then echo "-fuse-ld=lld $(llvm_flags)" -Wl,-Xlink=-merge:.{pdata,tls,eh_frame}=.rdata; fi ;;
+            # shellcheck disable=SC2046
+            if is_clang "$cc"; then fitting "$cc" "$out -fuse-ld=lld" $(llvm_flags) -Wl,-Xlink=-merge:.{pdata,tls,eh_frame}=.rdata; else echo "$out"; fi ;;
     esac
 }
 
@@ -324,25 +333,37 @@ archiver() {
 
 # ------------------------------------------------------------------ build
 
-# sources into dir/*.o, side by side: compiler dir flags... -- sources...
+# how many compilers side by side; ./build.sh test starts five sets of them at once
+JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+
+# sources into dir/*.o, $JOBS at a time: compiler dir flags... -- sources...
 objects() {
-    local cc=$1 dir=$2 flags=() src small pids="" pid bad=0
+    local cc=$1 dir=$2 flags=() src k i pids="" pid bad=0
     shift 2
     while [ "$1" != -- ]; do flags+=("$1"); shift; done
     shift
     mkdir -p "$dir"
-    for src in "$@"; do
-        case $src in
-            "$DEP"/*)
-                small=-UASH_SMALL
-                case $src in */apk_hash.c) small=-DASH_SMALL ;; esac # the small tables for CRC-32
-                "$cc" "${WARN[@]}" "${PACK_FLAGS[@]}" "$small" ${flags[@]+"${flags[@]}"} -c -o "$dir/$(basename "${src%.c}").o" "$src" & ;;
-            *) "$cc" "${WARN[@]}" ${flags[@]+"${flags[@]}"} -c -o "$dir/$(basename "${src%.c}").o" "$src" & ;;
-        esac
+    for ((k = 0; k < JOBS; k++)); do
+        (
+            i=0
+            for src in "$@"; do
+                if [ $((i++ % JOBS)) = "$k" ]; then object "$cc" "$dir" "$src" ${flags[@]+"${flags[@]}"} || exit 1; fi
+            done
+        ) &
         pids="$pids $!"
     done
     for pid in $pids; do wait "$pid" || bad=1; done
     [ "$bad" = 0 ]
+}
+object() { # compiler dir source flags...
+    local cc=$1 dir=$2 src=$3 small=-UASH_SMALL
+    shift 3
+    case $src in
+        "$DEP"/*)
+            case $src in */apk_hash.c) small=-DASH_SMALL ;; esac # the small tables for CRC-32
+            set -- "${PACK_FLAGS[@]}" "$small" "$@" ;;
+    esac
+    "$cc" "${WARN[@]}" "$@" -c -o "$dir/$(basename "${src%.c}").o" "$src"
 }
 
 # a program of the library, acuens/pack and main.c: compiler out main.c "link flags" compile flags...
@@ -452,12 +473,17 @@ test_unit() {
 
 # test_sh from compiler cc with a sanitizer's flags, built and run
 sanitized() {
-    local cc=$1 kind=$2 out=build/test_sh_$2 rc=0
+    local cc=$1 kind=$2 out=build/test_sh_$2 rc=0 part parts=("")
     shift 2
     unit_program "$cc" "$out$EXE" "$@"
-    ${RUN:-} "./$out$EXE" >"$out.log" 2>&1 || rc=$?
-    if [ "$rc" != 0 ]; then tail -n 60 "$out.log"; echo "test_sh ($kind): exit code $rc"; return 1; fi
-    echo "$kind: $(tail -n 1 "$out.log")"
+    # TSan keeps some memory for each thread there ever was: the parts that start thousands get a process of their own
+    if [ "$kind" = tsan ]; then parts=("not interrupted memory memory_term" interrupted memory memory_term); fi
+    for part in "${parts[@]}"; do
+        # shellcheck disable=SC2086
+        ${RUN:-} "./$out$EXE" $part >"$out.log" 2>&1 || rc=$?
+        if [ "$rc" != 0 ]; then tail -n 60 "$out.log"; echo "test_sh ($kind) $part: exit code $rc"; return 1; fi
+        echo "$kind: $(tail -n 1 "$out.log")${part:+ ($part)}"
+    done
 }
 
 # the program with a sanitizer against every script of test/cases
@@ -543,6 +569,7 @@ run_tests() {
     esac
     build_cli # never test a stale program
     # they share nothing but the program just built: side by side, each with its output in one piece
+    JOBS=$(((JOBS + 1) / 2))
     for part in unit sanitize cli interop; do
         ("test_$part") >"build/test-$part.log" 2>&1 &
         pids="$pids $!:$part"

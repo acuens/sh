@@ -1,6 +1,6 @@
 /*
- * acuens_sh.h - acuens/sh: a POSIX shell with the everyday Bash 3.2 additions and nearly sixty
- * tools (ls, find, grep, sed, sort, cp, rm, sha256sum, gzip, zstd, ...) built in, in pure C99.
+ * acuens_sh.h - acuens/sh: a POSIX shell with the everyday Bash 3.2 additions and nearly seventy
+ * tools (ls, find, grep, sed, sort, cp, rg, jq, awk, tar, gzip, zstd, ...) built in, in pure C99.
  * Pipelines of built-in tools run inside the process: no fork, no CreateProcess.
  *
  *     ash_shell *sh;
@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define ASH_VERSION "1.0.0"
+#define ASH_VERSION "1.1.0"
 #define ASH_SCHEMA "acuens-sh/1"
 #define ASH_NTS ((size_t)-1) /* a length: the text ends at its NUL */
 

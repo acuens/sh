@@ -303,8 +303,8 @@ FN(shift) {
 static const char OPT[] = "allexport\0braceexpand\0errexit\0errtrace\0functrace\0hashall\0monitor\0noclobber\0noexec\0noglob\0notify\0nounset\0pipefail\0posix\0privileged\0verbose\0xtrace\0";
 static const char OPT_CH[] = "aBeEThmCnfbu..pvx";
 static const uint16_t OPT_BIT[] = {O_ALLEXPORT, 0xffff, O_ERREXIT, 0, 0, 0xffff, 0, O_NOCLOBBER, O_NOEXEC, O_NOGLOB, 0, O_NOUNSET, O_PIPEFAIL, 0, 0, O_VERBOSE, O_XTRACE}; /* 0: known, always off */
-static const char SHOPT[] = "dotglob\0extglob\0failglob\0globstar\0inherit_errexit\0lastpipe\0nocaseglob\0nocasematch\0nullglob\0expand_aliases\0checkwinsize\0histappend\0";
-static const uint16_t SHOPT_BIT[] = {S_DOTGLOB, S_EXTGLOB, S_FAILGLOB, S_GLOBSTAR, S_INHERIT, S_LASTPIPE, S_NOCASEGLOB, S_NOCASEMATCH, S_NULLGLOB, 0, 0, 0};
+static const char SHOPT[] = "dotglob\0extglob\0failglob\0globstar\0inherit_errexit\0lastpipe\0nocaseglob\0nocasematch\0nullglob\0expand_aliases\0checkwinsize\0histappend\0autocd\0";
+static const uint16_t SHOPT_BIT[] = {S_DOTGLOB, S_EXTGLOB, S_FAILGLOB, S_GLOBSTAR, S_INHERIT, S_LASTPIPE, S_NOCASEGLOB, S_NOCASEMATCH, S_NULLGLOB, S_ALIASES, 0, 0, S_AUTOCD};
 
 static int opt_on(const ash_shell *sh, int k) { return OPT_BIT[k] == 0xffff || sh->opts & OPT_BIT[k]; }
 static void show_opt(ash_call *c, const char *cmd, const char *name, int on, int plus) {
@@ -443,6 +443,7 @@ FN(cd) {
     if (!e) e = ash_i_chdir(sh, full);
     if (e) return ash_i_err_line(c, "%s: %e", to, e);
     if (say) ash_i_outf(c, "%s\n", sh->cwd);
+    if (sh->interactive) ash_i_visit(sh);
     return ash_i_set_quiet(sh, "OLDPWD", old, V_EXPORT) | ash_i_set_quiet(sh, "PWD", sh->cwd, V_EXPORT) ? 1 : 0;
 }
 FN(pwd) {
@@ -744,12 +745,49 @@ FN(kill) {
 }
 /* ------------------------------------------------------------------ which command is that */
 
+static void show_alias(ash_call *c, const ash_item *a) {
+    ash_i_outf(c, "alias %s=", a->name);
+    ash_i_quote(&c->out, a->val, '\'');
+    ash_i_outc(c, '\n');
+    ash_i_more(c);
+}
+FN(alias) { /* and unalias */
+    ash_shell *const sh = c->sh;
+    const int un = c->name[0] == 'u';
+    const unsigned o = opts(c, un ? "^a" : "^p");
+    size_t n, k;
+    int i;
+    if (un && !o && !c->argc) c->bad = 2, ash_i_misuse(c, NULL);
+    if (o || (!un && !c->argc)) {
+        ash_item **const v = sorted(c, &sh->aliases, &n);
+        for (k = 0; k < n; k++) un ? (void)ash_i_alias(sh, v[k]->name, NULL) : show_alias(c, v[k]);
+        if (un) return 0;
+    }
+    for (i = 0; i < c->argc; i++) {
+        char *const s = c->argv[i], *const v = un || !*s ? NULL : strchr(s + 1, '=');
+        const ash_item *a;
+        if (v) *v = 0;
+        a = ash_i_find(&sh->aliases, s);
+        if (v && s[strcspn(s, " \t\n/$`\"'\\|&;()<>")]) ash_i_err_line(c, "`%s': invalid alias name", s);
+        else if (v ? ash_i_alias(sh, s, v + 1) : 0) ash_i_xoom(c);
+        else if (!v && !a) ash_i_err_line(c, "%s: not found", s);
+        else if (!v && !un) show_alias(c, a);
+        else if (un) ash_i_alias(sh, s, NULL);
+    }
+    return c->st;
+}
 static int tell(ash_call *c, const char *s, int how) { /* how: 'v' command -v, 'V' command -V and type, 't' type -t, 'p' type -p, 'P' type -P */
     static const char WORDS[] = "if\0then\0else\0elif\0fi\0case\0esac\0for\0while\0until\0do\0done\0in\0function\0time\0{\0}\0!\0[[\0]]\0";
     ash_shell *const sh = c->sh;
-    const ash_item *const f = ash_i_find(&sh->fns, s);
+    const ash_item *const f = ash_i_find(&sh->fns, s), *const a = sh->shopts & S_ALIASES ? ash_i_find(&sh->aliases, s) : NULL;
     const int word = ash_i_index(WORDS, s, strlen(s)) >= 0, bi = ash_i_builtin(s) != NULL || ash_i_host_builtin(sh, s) != NULL;
     ash_buf *const p = ash_i_xbuf(c);
+    if (a && how != 'P') {
+        if (how == 'v') show_alias(c, a);
+        else if (how == 't') ash_i_outs(c, "alias\n");
+        else if (how == 'V') ash_i_outf(c, "%s is aliased to `%s'\n", s, a->val);
+        return 0;
+    }
     if (how != 'P' && (word || f || bi)) {
         if (how == 'v') ash_i_outf(c, "%s\n", s);
         else if (how == 't') ash_i_outs(c, word ? "keyword\n" : f ? "function\n" : "builtin\n");
@@ -828,8 +866,12 @@ int ash_i_to_num(const char *s, int64_t *v) {
     return !any || *s ? 1 : over ? 2 : 0;
 }
 
-enum { P_LEFT = 1, P_ZERO = 2, P_PLUS = 4, P_SPACE = 8, P_ALT = 16 };
-static void padded(ash_buf *o, const char *s, size_t n, int64_t width, int how, size_t sign) {
+static const char FLAGS[] = "-0+ #";
+int ash_i_printf_flag(int c) {
+    const char *const p = c ? strchr(FLAGS, c) : NULL;
+    return p ? 1 << (p - FLAGS) : 0;
+}
+void ash_i_padded(ash_buf *o, const char *s, size_t n, int64_t width, int how, size_t sign) {
     int64_t pad = width - (int64_t)n;
     if ((how & (P_LEFT | P_ZERO)) == P_ZERO) {
         ash_i_put(o, s, sign);
@@ -838,6 +880,30 @@ static void padded(ash_buf *o, const char *s, size_t n, int64_t width, int how, 
     for (; !(how & P_LEFT) && pad > 0; pad--) ash_i_putc(o, how & P_ZERO ? '0' : ' ');
     ash_i_put(o, s, n);
     for (; pad > 0; pad--) ash_i_putc(o, ' ');
+}
+void ash_i_whole(ash_buf *o, ash_buf *t, int conv, uint64_t u, int down, int how, int64_t width, int64_t prec) {
+    const unsigned base = conv == 'o' ? 8 : (conv | 32) == 'x' ? 16 : 10;
+    char d[24];
+    size_t k = sizeof d, sign;
+    t->n = 0;
+    if (conv == 'd' || conv == 'i') ash_i_puts(t, down ? "-" : how & P_PLUS ? "+" : how & P_SPACE ? " " : "");
+    else if (how & P_ALT && base == 16 && u) ash_i_putc(t, '0'), ash_i_putc(t, conv);
+    sign = t->n;
+    for (; u || (k == sizeof d && prec); u /= base) d[--k] = (conv == 'X' ? "0123456789ABCDEF" : "0123456789abcdef")[u % base];
+    if (how & P_ALT && base == 8 && (k == sizeof d || d[k] != '0')) d[--k] = '0';
+    for (; prec > (int64_t)(sizeof d - k); prec--) ash_i_putc(t, '0');
+    ash_i_put(t, d + k, sizeof d - k);
+    ash_i_padded(o, ash_i_str(t), t->n, width, how, sign);
+}
+void ash_i_percent(ash_buf *b, int conv, int how, int64_t width, int64_t prec) {
+    int k;
+    b->n = 0;
+    ash_i_putc(b, '%');
+    for (k = 0; k < 5; k++)
+        if (how >> k & 1) ash_i_putc(b, FLAGS[k]);
+    if (width) ash_i_puti(b, width);
+    if (prec >= 0) ash_i_fmt(b, ".%l", prec);
+    ash_i_putc(b, conv);
 }
 static const char *next_arg(ash_call *c) { return c->at < c->argc ? c->argv[c->at++] : (c->at++, (char *)NULL); }
 static int64_t field(ash_call *c, const char **f) { /* a width, a precision */
@@ -853,9 +919,8 @@ static int64_t field(ash_call *c, const char **f) { /* a width, a precision */
 }
 /* one pass over the format, taking arguments from c->at on. 1: \c, or a bad format */
 static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
-    static const char FLAGS[] = "-0+ #";
     while (*f) {
-        const char *s, *const start = f, *p;
+        const char *s, *const start = f;
         int how = 0, bad;
         int64_t width, prec = -1, v = 0;
         size_t n, k;
@@ -876,7 +941,7 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
             f += n;
             continue;
         }
-        for (; *f && (p = strchr(FLAGS, *f)) != NULL; f++) how |= 1 << (p - FLAGS);
+        for (; (k = (size_t)ash_i_printf_flag(*f)) != 0; f++) how |= (int)k;
         width = field(c, &f);
         if (width < 0) how |= P_LEFT, width = -width;
         if (*f == '.') f++, prec = field(c, &f);
@@ -891,14 +956,11 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
                 if (*f == 'q') ash_i_quote(b, s, '\\');
                 if (*f == 'b') bad = ash_i_ansi(b, s, n, 'b');
                 if (*f == 'q' || *f == 'b') s = ash_i_xstr(c, b), n = b->n;
-                padded(o, s, prec >= 0 && (size_t)prec < n ? (size_t)prec : n, width, how & P_LEFT, 0);
+                ash_i_padded(o, s, prec >= 0 && (size_t)prec < n ? (size_t)prec : n, width, how & P_LEFT, 0);
                 if (bad) return 1;
                 break;
             case 'd': case 'i': case 'o': case 'u': case 'x': case 'X': {
                 const int neg = *f == 'd' || *f == 'i';
-                const unsigned base = *f == 'o' ? 8 : (*f | 32) == 'x' ? 16 : 10;
-                char t[72];
-                uint64_t u;
                 s = next_arg(c);
                 bad = s && *s ? ash_i_to_num(s, &v) : 0;
                 if (bad == 2) v = !neg ? -1 : *s == '-' ? INT64_MIN : INT64_MAX;
@@ -906,23 +968,12 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
                     if (bad == 2) ash_i_warn(c->sh, "printf: warning: %s: Numerical result out of range", s);
                     else ash_i_err_line(c, *s != '0' ? "%s: invalid number" : s[1] == 'x' ? "%s: invalid hex number" : "%s: invalid octal number", s);
                 }
-                u = neg && v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
-                if (neg) ash_i_puts(b, v < 0 ? "-" : how & P_PLUS ? "+" : how & P_SPACE ? " " : "");
-                else if (how & P_ALT && u) ash_i_puts(b, *f == 'o' ? "0" : *f == 'x' ? "0x" : *f == 'X' ? "0X" : "");
-                n = b->n;
-                for (k = sizeof t; u || (k == sizeof t && prec); u /= base) t[--k] = (*f == 'X' ? "0123456789ABCDEF" : "0123456789abcdef")[u % base];
-                for (v = prec - (int64_t)(sizeof t - k); v > 0; v--) ash_i_putc(b, '0');
-                ash_i_put(b, t + k, sizeof t - k);
-                padded(o, ash_i_xstr(c, b), b->n, width, prec < 0 ? how : how & ~P_ZERO, n);
+                ash_i_whole(o, b, *f, neg && v < 0 ? 0 - (uint64_t)v : (uint64_t)v, v < 0, prec < 0 ? how : how & ~P_ZERO, width, prec);
+                ash_i_xstr(c, b);
                 break;
             }
             case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
-                ash_i_putc(b, '%');
-                for (k = 0; k < 5; k++)
-                    if (how >> k & 1) ash_i_putc(b, FLAGS[k]);
-                if (width) ash_i_puti(b, width);
-                if (prec >= 0) ash_i_fmt(b, ".%l", prec);
-                ash_i_putc(b, *f);
+                ash_i_percent(b, *f, how, width, prec);
                 s = next_arg(c);
                 if (ash_i_double(o, ash_i_xstr(c, b), s ? s : "0")) ash_i_err_line(c, "%s: invalid number", s);
                 break;
@@ -1104,6 +1155,8 @@ FN(test) {
     X(dot, ".", source, B_STATE | B_SPAWN | B_SPECIAL, "FILE \2") \
     X(colon, ":", true, B_SPECIAL, "") \
     X(bracket, "[", test, 0, "EXPRESSION ]") \
+    X(alias, "alias", alias, B_STATE, "\4") \
+    X(awk, "awk", awk, B_FILES | B_SPAWN, "[-F FS] [-v NAME=VALUE]... [-f FILE | PROGRAM] \1") \
     X(basename, "basename", basename, 0, "NAME [SUFFIX] | [-az] [-s SUFFIX] NAME...") \
     PACK_B(X) \
     X(break, "break", break, B_STATE | B_SPECIAL, "[N]") \
@@ -1111,6 +1164,7 @@ FN(test) {
     X(cat, "cat", cat, B_FILES, "[-nbsETA] \1") \
     X(cd, "cd", cd, B_STATE, "[-L|-P] [DIR|-]") \
     X(chmod, "chmod", chmod, B_WRITES, "[-R] MODE FILE...") \
+    X(clear, "clear", clear, 0, "[-x]") \
     X(cmp, "cmp", cmp, B_FILES, "[-s] FILE1 [FILE2]") \
     X(command, "command", command, B_STATE | B_SPAWN, "[-pVv] NAME \2") \
     X(continue, "continue", break, B_STATE | B_SPECIAL, "[N]") \
@@ -1119,7 +1173,7 @@ FN(test) {
     X(cut, "cut", cut, B_FILES, "-b LIST | -c LIST | -f LIST [-d C] [-s] [--output-delimiter=S] [--complement] \1") \
     X(date, "date", date, 0, "[-uR] [-d TIME|@SECONDS] [-r FILE] [-I[date|hours|minutes|seconds|ns]] [+FORMAT]") \
     X(declare, "declare", declare, B_STATE | B_DECL, "[-aFfgirx] [-p] \4") \
-    X(diff, "diff", diff, B_FILES, "[-uqrsN] [-U N] [-x GLOB] FILE1 FILE2") \
+    X(diff, "diff", diff, B_FILES, "[-uqrsN] [-U N] [-x GLOB] [--color[=WHEN]] FILE1 FILE2") \
     X(dirname, "dirname", dirname, 0, "[-z] NAME...") \
     X(du, "du", du, B_FILES, "[-shbkac] [-d N] \1") \
     X(echo, "echo", echo, 0, "[-neE] [TEXT]...") \
@@ -1132,17 +1186,19 @@ FN(test) {
     X(false, "false", false, 0, "") \
     X(find, "find", find, B_FILES | B_SPAWN, "[PATH]... [-maxdepth N] [-mindepth N] [EXPRESSION]") \
     X(getopts, "getopts", getopts, B_STATE, "OPTIONS NAME \2") \
-    X(grep, "grep", grep, B_FILES, "[-EFivnclqorRHhwxsLza] [-A N] [-B N] [-C N] [-m N] [-e PATTERN] [-f FILE] [--include=GLOB] [--exclude=GLOB] [--exclude-dir=GLOB] PATTERN \1") \
+    X(grep, "grep", grep, B_FILES, "[-EFivnclqorRHhwxsLza] [-A N] [-B N] [-C N] [-m N] [-e PATTERN] [-f FILE] [--include=GLOB] [--exclude=GLOB] [--exclude-dir=GLOB] [--color[=WHEN]] PATTERN \1") \
     PACK(X) \
     X(hash, "hash", true, 0, "[-r]") \
     X(head, "head", head, B_FILES, "[-n [-]N] [-c [-]N] [-qv] \1") \
     X(help, "help", help, 0, "\3") \
+    X(history, "history", history, B_STATE, "[-c] [N]") \
     X(jobs, "jobs", jobs, B_STATE, "[-p]") \
+    X(jq, "jq", jq, B_FILES, "[-cCMejnrRsS] [--tab] [--arg NAME TEXT] [--argjson NAME JSON] [-f FILE | FILTER] \1") \
     X(kill, "kill", kill, B_STATE, "[-s SIGNAL | -SIGNAL] PID|%JOB... | -l") \
     X(let, "let", let, B_STATE, "EXPRESSION...") \
     X(ln, "ln", ln, B_WRITES, "[-sfnTv] TARGET... LINK") \
     X(local, "local", declare, B_STATE | B_DECL, "[-airx] \4") \
-    X(ls, "ls", ls, B_FILES, "[-aAl1RSthrdFnp] \1") \
+    X(ls, "ls", ls, B_FILES, "[-aAl1RSthrdFnpG] [--color[=WHEN]] \1") \
     X(mkdir, "mkdir", mkdir, B_WRITES, "[-pv] [-m MODE] DIR...") \
     X(mktemp, "mktemp", mktemp, B_WRITES, "[-dqut] [-p DIR] [--suffix=S] [TEMPLATE]") \
     X(mv, "mv", mv, B_WRITES, "[-fnTuv] SOURCE... DEST | -t DIR SOURCE...") \
@@ -1154,6 +1210,7 @@ FN(test) {
     X(readonly, "readonly", declare, B_STATE | B_SPECIAL | B_DECL, "\4 | -p") \
     X(realpath, "realpath", realpath, B_FILES, "[-emsqz] FILE...") \
     X(return, "return", return, B_STATE | B_SPECIAL, "[N]") \
+    X(rg, "rg", rg, B_FILES, "[-acFHIilLnNopqsSuvwx0.] [-A N] [-B N] [-C N] [-m N] [-d N] [-g GLOB] [-t TYPE] [-T TYPE] [-e PATTERN] [-f FILE] [--files] [--json] [--color WHEN] PATTERN [PATH]...") \
     X(rm, "rm", rm, B_WRITES, "[-rRfdv] FILE...") \
     X(rmdir, "rmdir", rmdir, B_WRITES, "[-pv] DIR...") \
     X(sed, "sed", sed, B_FILES, "[-nEirsz] [-e SCRIPT] [-f FILE] [SCRIPT] \1") \
@@ -1167,6 +1224,7 @@ FN(test) {
     X(source, "source", source, B_STATE | B_SPAWN | B_SPECIAL, "FILE \2") \
     X(stat, "stat", stat, B_FILES, "[-L] [-c FORMAT] [--printf=FORMAT] FILE...") \
     X(tail, "tail", tail, B_FILES, "[-n [+]N] [-c [+]N] [-fqv] \1") \
+    X(tar, "tar", tar, B_FILES, "-c|-x|-t [-f ARCHIVE] [-C DIR] [-vzakmpO] [--zstd] [--strip-components=N] [--exclude=GLOB] [--mtime=@SECONDS] [NAME]...") \
     X(tee, "tee", tee, B_FILES, "[-a] \1") \
     X(test, "test", test, 0, "EXPRESSION") \
     X(timeout, "timeout", timeout, B_SPAWN, "[-s SIGNAL] [-k TIME] TIME COMMAND \2") \
@@ -1177,15 +1235,18 @@ FN(test) {
     X(type, "type", command, B_STATE, "[-afptP] NAME...") \
     X(typeset, "typeset", declare, B_STATE | B_DECL, "[-aFfgirx] [-p] \4") \
     X(umask, "umask", umask, B_STATE, "[-S] [MODE]") \
+    X(unalias, "unalias", alias, B_STATE, "[-a] \3") \
     X(uname, "uname", uname, 0, "[-asnrvmo]") \
     X(uniq, "uniq", uniq, B_FILES, "[-cdiuz] [INPUT [OUTPUT]]") \
     X(unset, "unset", unset, B_STATE | B_SPECIAL, "[-fv] \3") \
+    X(unzip, "unzip", unzip, B_FILES, "[-lnopjq] [-d DIR] ARCHIVE [MEMBER]...") \
     PACK_ZSTD(X) \
     X(wait, "wait", wait, B_STATE, "[-n] [PID|%JOB]...") \
     X(wc, "wc", wc, B_FILES, "[-clmw] \1") \
     X(which, "which", which, 0, "[-a] NAME...") \
     X(xargs, "xargs", xargs, B_SPAWN, "[-0rt] [-n N] [-I TEXT] [-P N] [-d C] [-L N] [COMMAND \2]") \
     X(yes, "yes", yes, 0, "[TEXT]...") \
+    X(z, "z", z, B_STATE | B_FILES, "[-l] [WORD]... | -c") \
     PACK_Z(X)
 #ifdef ASH_NO_PACK
 #define PACK_ZSTD(X)

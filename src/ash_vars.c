@@ -403,6 +403,13 @@ int ash_i_fn_set(ash_shell *sh, const ash_node *def, ash_prog *prog) {
     return tab_put(&sh->fns, it) ? ash_i_oom(sh) : 0;
 }
 void ash_i_fn_unset(ash_shell *sh, const char *name) { tab_del(&sh->fns, name); }
+int ash_i_alias(ash_shell *sh, const char *name, const char *v) {
+    ash_item *it;
+    if (!v) return tab_del(&sh->aliases, name), 0;
+    if (!(it = item_new(name)) || !(it->val = ash_i_sdup(v))) return ash_i_item_unref(it), ash_i_oom(sh);
+    it->id = (uint32_t)A_ADD(&sh->fam->alias_seq, 1);
+    return tab_put(&sh->aliases, it) ? ash_i_oom(sh) : 0;
+}
 
 char **ash_i_argv(char *const *v, int n) {
     size_t need;

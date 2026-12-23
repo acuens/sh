@@ -85,8 +85,8 @@ def code_only(text):
 
 # ---------------------------------------------------------------- binaries
 
-ALLOWED_DLL = re.compile(r"(?i)kernel32\.dll|api-ms-win-crt-[a-z0-9-]+\.dll")
-BANNED_DLL = re.compile(r"(?i)^(ws2_32|wsock32|winhttp|wininet|schannel|secur32|crypt32|bcrypt|advapi32|ole32|shell32|user32|zlib|libzstd|libpcre|libgcc|libwinpthread|libssl|libcrypto|msys|cygwin)")
+ALLOWED_DLL = re.compile(r"(?i)(?:kernel32|advapi32)\.dll|api-ms-win-crt-[a-z0-9-]+\.dll")
+BANNED_DLL = re.compile(r"(?i)^(ws2_32|wsock32|winhttp|wininet|schannel|secur32|crypt32|bcrypt|ole32|shell32|user32|zlib|libzstd|libpcre|libgcc|libwinpthread|libssl|libcrypto|msys|cygwin)")
 
 
 def macho_symbols(lib):
@@ -183,7 +183,7 @@ def audit_binaries(d, osname, cli_max, glibc_max):
         rc, pe, _ = run(od, "-p", exe)
         dlls = re.findall(r"DLL Name: (\S+)", pe)
         bad = [x for x in dlls if not ALLOWED_DLL.fullmatch(x)]
-        check(dlls and not bad, "binaries: imports %s (allowed: KERNEL32 and the UCRT)" % bad)
+        check(dlls and not bad, "binaries: imports %s (allowed: KERNEL32, ADVAPI32 and the UCRT)" % bad)
         check(not any(BANNED_DLL.search(x) for x in dlls), "binaries: a socket, HTTP, COM, shell, crypto, compression or runtime DLL in the import table")
         for flag in ("DYNAMIC_BASE", "HIGH_ENTROPY_VA", "NX_COMPAT"):
             check(flag in pe, "binaries: %s missing" % flag)
@@ -236,10 +236,10 @@ def audit_binaries(d, osname, cli_max, glibc_max):
 # ---------------------------------------------------------------- source
 
 UNITS = ("util", "vars", "parse", "arith", "glob", "expand", "eval", "pipe", "os", "api", "regex", "builtins_sh", "builtins_sys", "builtins_fs",
-         "builtins_text", "builtins_pack", "find", "sed", "diff", "tool", "self")
+         "builtins_text", "builtins_pack", "find", "sed", "diff", "tool", "self", "rg", "jq", "awk", "tar", "edit", "start")
 LAYOUT = ["LICENSE", "README.md", "README_CN.md", "CHANGELOG.md", "AGENTS.md", "build.sh", "deps.lock", ".github/workflows/ci.yml",
           ".github/workflows/release.yml", "docs/ARCHITECTURE.md", "skills/acuens-sh/SKILL.md", "include/acuens_sh.h",
-          "src/ash_internal.h", "src/ash_dep.h", "src/ash_cli.c", "test/test_sh.c", "test/embed_test.c", "test/fuzz_entry.c", "test/cli_test.py",
+          "src/ash_internal.h", "src/ash_dep.h", "src/ash_cli.c", "test/test_sh.c", "test/test_term.h", "test/embed_test.c", "test/fuzz_entry.c", "test/cli_test.py",
           "test/parity.py", "test/interop_parity.py", "test/audit.py", "test/invariants.json", "test/cases/shell.txt", "test/cases/tools.txt",
           "test/cases/expected.json"] + ["src/ash_%s.c" % x for x in UNITS]
 POSIX = {"dirent.h", "errno.h", "fcntl.h", "grp.h", "limits.h", "poll.h", "pwd.h", "signal.h", "spawn.h", "sys/ioctl.h", "sys/stat.h", "sys/time.h", "sys/utsname.h",
@@ -250,11 +250,12 @@ ALLOWED = {
     "src/ash_dep.h": {"stdlib.h"},
     "src/ash_util.c": {"ash_internal.h", "stdlib.h"},
     "src/ash_builtins_pack.c": {"ash_internal.h", "acuens_pack.h"},
-    "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h"} | POSIX,
-    "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "signal.h", "termios.h", "unistd.h", "windows.h"},
-    "test/test_sh.c": {"ash_internal.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
+    "src/ash_tar.c": {"ash_internal.h", "acuens_pack.h"},
+    "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h", "mach-o/dyld.h"} | POSIX,
+    "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "poll.h", "signal.h", "sys/ioctl.h", "termios.h", "unistd.h", "windows.h"},
+    "test/test_sh.c": {"ash_internal.h", "test_term.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
     "test/embed_test.c": {"acuens_sh.h", "stdio.h", "string.h"},
-    "test/fuzz_entry.c": {"acuens_sh.h", "stdlib.h", "string.h"},
+    "test/fuzz_entry.c": {"ash_internal.h", "stdlib.h"},
 }
 LIBM = re.compile(r"#\s*include\s*<(?:math|tgmath|complex|fenv)\.h>")
 CALLS = re.compile(r"(?<![\w.>])(?:sqrtf?|sinf?|cosf?|tanf?|expf?|exp2f?|logf?|log2f?|log10f?|powf?|floorf?|ceilf?|fabsf?|roundf?|lrintf?|fmodf?)\s*\(")
@@ -285,8 +286,9 @@ def invariants(root, h):
         return int(v[0].rstrip("u"), 0) << int(v[1] if len(v) > 1 else 0)
 
     want = {"max_call_depth": "ASH_MAX_CALL_DEPTH", "max_parse_depth": "ASH_MAX_PARSE_DEPTH", "max_tree_depth": "ASH_MAX_TREE_DEPTH",
-            "max_expand_bytes": "ASH_MAX_EXPAND_BYTES", "max_pipe_bytes": "ASH_MAX_PIPE_BYTES", "max_regex_backtrack_steps": "ash_i_re_max_steps"}
-    check(inv.get("schema") == "acuens-invariants/1" and inv.get("library") == "acuens-sh" and inv.get("version") == "1.0.0", "source: invariants.json: head")
+            "max_expand_bytes": "ASH_MAX_EXPAND_BYTES", "max_pipe_bytes": "ASH_MAX_PIPE_BYTES", "max_regex_backtrack_steps": "ash_i_re_max_steps",
+            "max_exec_output_bytes": "ASH_EXEC_OUTPUT_MOST"}
+    check(inv.get("schema") == "acuens-invariants/1" and inv.get("library") == "acuens-sh" and inv.get("version") == "1.1.0", "source: invariants.json: head")
     for k, name in want.items():
         check(inv.get(k) == value(name), "source: invariants.json: %s is %r, the sources say %r" % (k, inv.get(k), value(name)))
     check(read(os.path.join(root, "test/invariants.json")).count(b"\n") <= 80, "source: invariants.json has more than 80 lines")
@@ -327,7 +329,7 @@ def audit_source(root):
         check(not (f.startswith("src/") and f not in ("src/ash_os.c", "src/ash_cli.c", "src/ash_util.c") and re.search(r"(?<![\w.>])(?:f?printf|fopen|malloc|calloc|realloc|free|time|getenv|qsort)\s*\(", code)),
               "source: %s calls the C library directly (only ash_os.c, ash_util.c and the CLI may)" % f)
     h = read(os.path.join(root, "include/acuens_sh.h")).decode()
-    check('#define ASH_VERSION "1.0.0"' in h and '#define ASH_SCHEMA "acuens-sh/1"' in h and 'extern "C"' in h, "source: version, schema, extern C")
+    check('#define ASH_VERSION "1.1.0"' in h and '#define ASH_SCHEMA "acuens-sh/1"' in h and 'extern "C"' in h, "source: version, schema, extern C")
     for fn in ("ash_version", "ash_strerror", "ash_opts_init", "ash_open", "ash_close", "ash_eval", "ash_eval_file", "ash_set_args", "ash_set_var", "ash_get_var",
                "ash_last_status", "ash_exited", "ash_finish", "ash_cancel", "ash_set_io", "ash_io_memory", "ash_mem_free", "ash_register_builtin",
                "ash_call_read", "ash_call_write", "ash_call_error", "ash_call_shell", "ash_selftest"):
@@ -353,7 +355,7 @@ def audit_source(root):
         n += 1
         check(codes.get("ASH_" + name) == str(v), "source: ASH_%s is not %d" % (name, v))
     check(not os.path.exists(os.path.join(root, "third_party")), "source: third_party/ exists")
-    names = [f[:-4] + ": " + re.sub(r" \[[^\]]*\]$", "", ln[4:]) for f in ("shell.txt", "tools.txt")
+    names = [f[:-4] + ": " + re.sub(r" \[[^\]]*\]$", "", ln[4:]) for f in sorted(os.listdir(os.path.join(root, "test/cases"))) if f.endswith(".txt")
              for ln in read(os.path.join(root, "test/cases", f)).decode().splitlines() if ln.startswith("### ") and not re.search(r"\[.*\blive\b.*\]$", ln)]
     known = json.loads(read(os.path.join(root, "test/cases/expected.json")).decode())["cases"]
     check(len(names) >= 150 and sorted(names) == sorted(known), "source: test/cases and expected.json differ: %s" % sorted(set(names) ^ set(known))[:5])
@@ -367,7 +369,7 @@ def audit_source(root):
     skill = read(os.path.join(root, "skills/acuens-sh/SKILL.md")).decode()
     check(80 <= skill.count("\n") <= 130, "source: SKILL.md has %d lines (80 to 130)" % skill.count("\n"))
     log = read(os.path.join(root, "CHANGELOG.md")).decode()
-    check(re.search(r"^## v1\.0\.0\b", log, re.M), "source: CHANGELOG.md lacks ## v1.0.0")
+    check(re.search(r"^## v1\.1\.0\b", log, re.M), "source: CHANGELOG.md lacks ## v1.1.0")
     if not FAILS:
         print("audit source: layout of %d files; headers on the allow-list (the public header: stddef.h and stdint.h); no math.h, libm call or -lm; no fork, "
               "exec, system(), network, dlopen or change of the process's directory or environment; programs started by ash_os.c only; no third_party/; "

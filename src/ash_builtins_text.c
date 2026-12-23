@@ -234,15 +234,40 @@ typedef struct grep {
     ash_re *re; /* NULL: there is no pattern, nothing matches */
     ash_buf *held;
     int64_t before, after, max;
-    int names, found, any, depth;
+    int names, found, any, depth, color;
     char z;
 } grep;
 
+static void grep_name(grep *g, const char *name, int sep) {
+    const char ch = (char)sep;
+    ash_i_paint(g->c, g->color ? "35" : NULL, name, strlen(name));
+    if (g->c->o & G_Z || ch == '\n') ash_i_outc(g->c, g->c->o & G_Z ? 0 : ch);
+    else ash_i_paint(g->c, g->color ? "36" : NULL, &ch, 1);
+}
+static int grep_find(grep *g, const char *s, size_t n, size_t from, ptrdiff_t *cap) {
+    const int hit = g->re ? ash_i_re_exec(g->re, s, n, from, cap) : 0;
+    if (g->re && ash_i_tick(g->c->sh, ash_i_re_cost(g->re))) ash_i_quit(g->c, 1);
+    return hit;
+}
 static void grep_line(grep *g, const char *name, int64_t no, int sep, const char *s, size_t n) {
     ash_call *c = g->c;
-    if (g->names) ash_i_outf(c, "%s%c", name, c->o & G_Z ? 0 : sep);
-    if (c->o & G_n) ash_i_outf(c, "%l%c", no, sep);
-    ash_i_out(c, s, n);
+    const char ch = (char)sep;
+    size_t at = 0, i = 0;
+    ptrdiff_t cap[2 * RE_GROUPS];
+    if (g->names) grep_name(g, name, sep);
+    if (c->o & G_n) {
+        const char *const d = ash_i_num(c->sh, no);
+        ash_i_paint(c, g->color ? "32" : NULL, d, strlen(d));
+        ash_i_paint(c, g->color ? "36" : NULL, &ch, 1);
+    }
+    while (g->color && sep == ':' && !(c->o & (G_v | G_o)) && i <= n && grep_find(g, s, n, i, cap) > 0) {
+        i = (size_t)cap[1] + (cap[1] == cap[0]);
+        if (cap[1] == cap[0]) continue;
+        ash_i_out(c, s + at, (size_t)cap[0] - at);
+        ash_i_paint(c, "1;31", s + cap[0], (size_t)(cap[1] - cap[0]));
+        at = i;
+    }
+    ash_i_paint(c, g->color && c->o & G_o ? "1;31" : NULL, s + at, n - at);
     ash_i_outc(c, g->z);
 }
 static int grep_file(grep *g, const char *name) { /* was anything selected? */
@@ -262,13 +287,12 @@ static int grep_file(grep *g, const char *name) { /* was anything selected? */
             if (o & G_I) return 0;
             binary = 1;
         }
-        hit = g->re ? ash_i_re_exec(g->re, s, n, 0, o & G_o ? cap : NULL) : 0;
+        hit = grep_find(g, s, n, 0, o & G_o ? cap : NULL);
         if (hit < 0) {
             ash_i_err(c, "%s: a regular expression took too many steps", name);
             break;
         }
         no++;
-        if (g->re && ash_i_tick(c->sh, ash_i_re_cost(g->re))) ash_i_quit(c, 1);
         if (hit == !(o & G_v) && hits < g->max) { /* behind the last one there is only context */
             hits++;
             if (o & (G_q | G_l | G_L)) break;
@@ -280,7 +304,7 @@ static int grep_file(grep *g, const char *name) { /* was anything selected? */
                 ash_i_say(c->sh, "%s: %s: binary file matches", c->name, name);
                 break;
             }
-            if ((g->before || g->after) && g->any && no - kept > last + 1) ash_i_outs(c, "--\n");
+            if ((g->before || g->after) && g->any && no - kept > last + 1) ash_i_paint(c, g->color ? "36" : NULL, "--", 2), ash_i_outc(c, '\n');
             for (; kept; kept--) {
                 const char *e = (const char *)memchr(held->p, g->z, held->n);
                 const size_t k = (size_t)(e - held->p) + 1;
@@ -293,7 +317,7 @@ static int grep_file(grep *g, const char *name) { /* was anything selected? */
                 do {
                     if (cap[1] > cap[0]) grep_line(g, name, no, ':', s + cap[0], (size_t)(cap[1] - cap[0]));
                     else cap[1]++;
-                } while ((size_t)cap[1] <= n && ash_i_re_exec(g->re, s, n, (size_t)cap[1], cap) > 0);
+                } while ((size_t)cap[1] <= n && grep_find(g, s, n, (size_t)cap[1], cap) > 0);
             }
             g->any = 1, last = no, left = g->after;
         } else if (left) {
@@ -314,7 +338,7 @@ static int grep_file(grep *g, const char *name) { /* was anything selected? */
     if (in->err && !(o & G_s)) ash_i_err(c, c->cannot, name, in->err);
     if (in->err) c->st = 2;
     if (o & G_c) {
-        if (g->names) ash_i_outf(c, "%s%c", name, o & G_Z ? 0 : ':');
+        if (g->names) grep_name(g, name, ':');
         ash_i_outf(c, "%l\n", hits);
     }
     return hits > 0;
@@ -368,7 +392,7 @@ static void grep_path(void *ctx, const ash_ent *x) { /* c->path; x NULL: an oper
         hit = grep_file(g, name);
     }
     ash_i_in_close(&c->in);
-    if (o & (G_l | G_L) && hit == !(o & G_L)) ash_i_outf(c, "%s%c", name, o & G_Z ? 0 : '\n');
+    if (o & (G_l | G_L) && hit == !(o & G_L)) grep_name(g, name, '\n');
     g->found |= hit; /* with -L too: a line was selected */
     if (o & G_q && hit) ash_i_quit(c, 0);
     ash_i_more(c);
@@ -397,6 +421,7 @@ FN(grep) {
     c->o = o;
     g.c = c, g.max = INT64_MAX, g.z = o & G_z ? 0 : '\n';
     g.held = ash_i_xbuf(c);
+    g.color = ash_i_color(c, c->oa[10] && !*c->oa[10] ? NULL : c->oa[10]);
     for (i = 0; i < 5; i++)
         if (c->oa[i]) {
             const uint64_t n = ash_i_xsize(c, c->oa[i], i == 4 ? "max count" : "context length argument");
@@ -410,7 +435,7 @@ FN(grep) {
     }
     if (c->oa[5])
         g.re = ash_i_xre(c, c->oa[5], strlen(c->oa[5]),
-                         RE_LENIENT | RE_LINES | (o & G_E ? RE_ERE : 0) | (o & G_F ? RE_LITERAL : 0) | (o & G_i ? RE_ICASE : 0) | (o & G_w ? RE_WORD : 0) | (o & G_x ? RE_LINE : 0) | (o & G_o ? 0 : RE_NOSUB), NULL);
+                         RE_LENIENT | RE_LINES | (o & G_E ? RE_ERE : 0) | (o & G_F ? RE_LITERAL : 0) | (o & G_i ? RE_ICASE : 0) | (o & G_w ? RE_WORD : 0) | (o & G_x ? RE_LINE : 0) | (o & G_o || g.color ? 0 : RE_NOSUB), NULL);
     if ((!g.max || (!g.re && !(o & G_v))) && !(o & G_L)) return 1; /* nothing can be selected: no file is opened, no count given */
     g.names = o & G_H ? 1 : !(o & G_h) && (c->argc > 1 || o & (G_r | G_R));
     for (i = 0; !i || i < c->argc; i++) {

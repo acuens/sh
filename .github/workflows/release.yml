@@ -175,11 +175,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld mingw-w64-x86-64-dev zstd python3-venv
+          sudo apt-get install -y -qq gcc-14 clang lld mingw-w64-x86-64-dev zstd python3-venv
           python3 -m venv build/venv
           build/venv/bin/pip install -q pyyaml
           echo "PYTHON=$PWD/build/venv/bin/python" >> "$GITHUB_ENV"
           echo "PARITY=--recorded" >> "$GITHUB_ENV"
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
 
       - name: acuens/pack 1.0.0 from deps.lock, the CLI and the library
         run: |

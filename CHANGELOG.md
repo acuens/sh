@@ -2,6 +2,26 @@
 
 All notable user-facing changes to this project are documented here.
 
+## v1.1.0
+
+- **Six more tools**: `rg` (ripgrep), `jq`, `awk`, `tar`, `unzip` and `clear`, written here like the others; `ls`, `grep` and `diff`
+  know `--color`. `tar` and `unzip` make nothing outside the directory they unpack to, whatever the archive says.
+- **The terminal**: a line editor with suggestions from the history, colors, completion with a menu, search with ^R,
+  lines of several rows, pasted text that is not run, history in a file, `z`, a prompt with the branch.
+- **A portable root**: `ROOT/bin/acuens-sh` sets up `HOME`, `PATH` and the like inside `ROOT`; start-up files (`-l`, `-i`,
+  `--noprofile`, `--norc`). Scripts, `-c` and pipes see nothing of either.
+- **`--exec-json`**: what a command wrote, its status and its time as one line of JSON; `--max-output`, `--timeout`.
+- **The language**: `alias` and `unalias`; `**` as in Bash 5; a directory alone as a command (`shopt -s autocd`).
+- **Windows**: `mv`, `cp` and `chmod` find `tool.exe` where a script says `tool`, as the installers of Bun and others expect;
+  `mv file new/` and `>new/` are errors that leave nothing behind.
+- Fixed: a directory that could not be read to its end for want of memory on Windows was taken for a shorter one; memory
+  that ran out while a script was read from a terminal or pipe was not given back; `printf '%.0f' 2.5` on Windows says 2, as elsewhere.
+- **When you upgrade**: a script that says `awk`, `jq`, `rg`, `tar`, `unzip` or `clear` now gets the one built in, not the
+  program in `PATH`, and each knows less than the original (`skills/acuens-sh/SKILL.md` says what). For the program, give its
+  path: `"$(type -P awk)"`.
+- The public header has not changed but for its version; the scripts the tests of v1.0.0 compare give the same output, byte for
+  byte. The size: about 400 KB.
+
 ## v1.0.0
 
 - **Initial release**: a POSIX shell with its tools built in, in pure C99; acuens/pack 1.0.0 is the only

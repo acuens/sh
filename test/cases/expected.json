@@ -1,7 +1,447 @@
 {
 "schema": "acuens-parity/1",
-"reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10",
+"reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10, mawk 1.3.4, tar 1.35; where a case needs one: jq, ripgrep, gawk as MSYS2 has them",
 "cases": {
+"alias: alias: as text of an alias ends in the middle": {
+"out": "a  b\nin\n3\na\nb\n",
+"err": "t.sh: line 7: syntax error near unexpected token `)'\nt.sh: line 7: `alias arr='a=(1 2'; arr 3); echo ${a[@]}'\n",
+"status": 2
+},
+"alias: alias: names and values": {
+"out": "",
+"err": "t.sh: line 2: a.b: command not found\nt.sh: line 2: fg: no job control\nt.sh: line 2: @: command not found\nt.sh: line 3: syntax error near unexpected token `}'\nt.sh: line 3: `alias n='echo a; echo b' p='echo p |' r='>f echo' o='{ echo o' ; n c; p cat; r into; cat f; o; }'\n",
+"status": 2
+},
+"alias: alias: one line is read before any of it runs": {
+"out": "one next line\none in eval\ntwo in the next eval\ntwo fixed when it was read\nthree\n127\nsourced yes\n",
+"err": "t.sh: line 9: s: command not found\n",
+"status": 127
+},
+"alias: alias: where one counts": {
+"out": "LL a b\nx\nhi THERE\nhi echo e\nalias e='echo'\nalias hi='echo hi '\nalias ll='echo LL'\nalias there='THERE'\nalias ll='echo LL'\nalias e='echo'\nst=1\nrec=127\n127\n1\n2\nafter-empty\nc\nLL pipe\nassigned\nsub LL sub2 tick quoted\n7\nLL in-fn z\nloop\none\ntwo\nll is aliased to `echo LL'\nalias\nalias ll='echo LL'\nt.sh: line 22: e: command not found\nt.sh: line 22: e: command not found\nt.sh: line 23: type: ll: not found\n1\n",
+"err": "t.sh: line 6: alias: nosuch: not found\nt.sh: line 23: unalias: ll: not found\nt.sh: line 35: unexpected EOF while looking for matching `''\n",
+"status": 2
+},
+"alias: globstar: links and levels": {
+"out": "** =>  a a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f dead f l0 lf x x/a x/a/b x/a/b/f x/f x/la\n**/ =>  a/ a/b/ a/b/c/ a/b/c/d/ a/b/up/ l0/ x/ x/a/ x/a/b/ x/la/\n**/f =>  a/b/c/f a/b/f a/f f x/a/b/f x/f\n**/b/** =>  a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up x/a/b x/a/b/f\na/** =>  a/ a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f\na/**/ =>  a/ a/b/ a/b/c/ a/b/c/d/ a/b/up/\n**/** =>  a a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f dead f l0 lf x x/a x/a/b x/a/b/f x/f x/la\n**/**/f =>  a/b/c/f a/b/f a/f f x/a/b/f x/f\n**/**/** =>  a a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f dead f l0 lf x x/a x/a/b x/a/b/f x/f x/la\n**/**/ =>  a/ a/b/ a/b/c/ a/b/c/d/ a/b/up/ l0/ x/ x/a/ x/a/b/ x/la/\na** =>  a\n**f =>  f lf\n**/la/** =>  x/la x/la/b x/la/b/c x/la/b/c/d x/la/b/c/f x/la/b/f x/la/b/up x/la/f\n**/la/ =>  x/la/\nx/la/** =>  x/la/ x/la/b x/la/b/c x/la/b/c/d x/la/b/c/f x/la/b/f x/la/b/up x/la/f\n**/b/**/f =>  a/b/c/f a/b/f a/b/up/f x/a/b/f\n./** =>  ./ ./a ./a/b ./a/b/c ./a/b/c/d ./a/b/c/f ./a/b/f ./a/b/up ./a/f ./dead ./f ./l0 ./lf ./x ./x/a ./x/a/b ./x/a/b/f ./x/f ./x/la\n./**/f =>  ./a/b/c/f ./a/b/f ./a/b/up/f ./a/f ./f ./x/a/b/f ./x/f ./x/la/f\n**/.h =>  .h\n.h/** =>  .h/ .h/f .h/z .h/z/f\n**/up/** =>  a/b/up a/b/up/b a/b/up/b/c a/b/up/b/c/d a/b/up/b/c/f a/b/up/b/f a/b/up/b/up a/b/up/f\n*/**/ =>  a/ a/b/ a/b/c/ a/b/c/d/ a/b/up/ l0/ x/ x/a/ x/a/b/ x/la/\n**/* =>  a a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f dead f l0 lf x x/a x/a/b x/a/b/f x/f x/la\n**/*/ =>  a/ a/b/ a/b/c/ a/b/c/d/ a/b/up/ l0/ x/ x/a/ x/a/b/ x/la/\na/**/b/**/f =>  a/b/c/f a/b/f a/b/up/b/c/f a/b/up/b/f a/b/up/b/up/f a/b/up/f\n/tmp/none/** =>  /tmp/none/**\nl0/** =>  l0/\nl0/**/ =>  l0/\n**/lf =>  lf\n**/dead =>  dead\n**/[b]/ =>  a/b/ x/a/b/\n**/../f =>  a/../f a/b/../f a/b/c/../f a/b/c/d/../f l0/../f x/../f x/a/../f\na//** =>  a// a//b a//b/c a//b/c/d a//b/c/f a//b/f a//b/up a//f\nnosuch/** =>  nosuch/**\n**/b/up =>  a/b/up\n**/b/up/ =>  a/b/up/\ndot .h/f .h/z/f a/b/c/f a/b/f a/f f x/a/b/f x/f\ndot .h .h/f .h/z .h/z/f a a/b a/b/c a/b/c/d a/b/c/f a/b/f a/b/up a/f dead f l0 lf x x/a x/a/b x/a/b/f x/f x/la\nnull\n",
+"err": "",
+"status": 0
+},
+"awk: awk arrays": {
+"out": "B 1\na 2\nb 2\nc 3\nin\nnot\n0 1\npair\n1-2\n0\n4\nq| 2\nann 37 18.5\nbob 4 4.0\ncy 100 100.0\n500 166666500 1 0\na\nb\nB\nc\none\ntwo\nthree\n",
+"err": "",
+"status": 0
+},
+"awk: awk characters": {
+"out": "11 HÉLLO WÖRLD éll 3\n2 2 1\n5 中文 测试 文 测 0\n1 1 2\n6 ÉTOILE toi 5\n1 1 1\n5 PLAIN lai 2\n0 0 -1\n    é|中文   |é|é|é|中\néà 2 文测\n3 é 中 x\n1 a<é>b\n6 -a-<-é->-b-\n1 1 1\nb 3\n1 a\n2 b\n",
+"err": "",
+"status": 0
+},
+"awk: awk conversions": {
+"out": "3.14159 3.14159\n3.14 3.14159\n3.14 3.14\n17 17 1 0.3\n0.3\n2 2\n1000000 123456789 -5 0.0001 1e-05\n",
+"err": "",
+"status": 0
+},
+"awk: awk errors": {
+"out": "2\n2\n2\n2\n2\n2\n2\n2\n2\nfine\n0\n2\n2\n2\n2\n2\n",
+"err": "awk: line 1: missing ) near }\nawk: line 2: missing } near end of file\nawk: line 1: extra '}'\nawk: line 1: syntax error at or near end of line\nawk: line 2: function f never defined\nawk: line 1: illegal reference to variable x\nawk: line 1: redefinition of f\nawk: line 1: runaway string constant \"abc } ...\nawk: line 1: runaway regular expression /abc } ...\nawk: cannot open \"nosuch\" (No such file or directory)\nawk: line 1: regular expression compile failed (missing ')')\n(\nawk: line 1: a is duplicated in argument list\nawk: line 1: return outside function body\nawk: line 1: syntax error at or near ,\nawk: line 1: syntax error at or near }\n",
+"status": 0
+},
+"awk: awk fields": {
+"out": "3\na|c|c|b\na X c\n3\na b c  e\n5\na b\na b\na b  |\nx 2\nx y z\na-b-c\na-b\na  c d\n4\n3\n12 34 7 -1 0.75 3\n| 2\na 1\n6\n1 2 3\n",
+"err": "",
+"status": 0
+},
+"awk: awk functions": {
+"out": "3628800 610\nv\n7 1 2\n|0\nba\n10\ndeep 1\nx!!\n",
+"err": "",
+"status": 0
+},
+"awk: awk getline": {
+"out": "got banana 2\n5\nx=banana apple 2\n5 0\n-1\nfirst: apple\nsecond: banana\nmain: cherry\nmain: apple pie\nmain: Banana split\none three 0 3\none 1 0\ntwo\none three\n2\n3\n7\n0 end\n",
+"err": "",
+"status": 0
+},
+"awk: awk in the shell": {
+"out": "v\nb\nfrom\napple\n3\ny\ny\ny\ny\ny\nfailed\n1\n42\none\ntwo\nthree\nawk is\n",
+"err": "",
+"status": 0
+},
+"awk: awk input that looks like numbers": {
+"out": "10 0 0 1 0\n9 0 1 1 0\n2 1 1 0 1\n1 0 1 0 0\n-5 0 1 0 0\n3.5 0 1 0 0\n100 0 0 1 0\n2 1 1 0 1\n 0 1 0 0\n1e2 0 0 1 0\n1 0 1 1 1 0 0\n1 3\n3\n4\n5\nboth\nfalse\n0 0\n1e2\n20\n1\n",
+"err": "",
+"status": 0
+},
+"awk: awk mathematics": {
+"out": "0.8414709848 0.5403023059 0.4636476090 2.7182818285\n2.3025850930 1.4142135624 1.4142135624\n2.0611536e-09 -0.3499935 0.71011936\n3.14159 -1.5708 0 1 0 4 0 1 1000000000000000 1\n0.500000000000 0.500000000000\n9.357622969e-14 -6.907755279e+00 1.000000000e+00;3.784906243e-12 1.960235619e+00 1.144714243e+00;1.530892548e-10 2.653312385e+00 1.842015749e+00;6.192047683e-09 3.058754020e+00 3.500000000e+00;2.504516372e-07 3.346424356e+00 7.429336310e+00;1.013009360e-05 3.569560865e+00 1.713711913e+01;4.097349790e-04 3.751877727e+00 4.225000000e+01;1.657267540e-02 3.906025054e+00 1.101056524e+02;6.703200460e-01 4.039553931e+00 3.009195950e+02;2.711263892e+01 4.157335011e+00 8.573750000e+02;1.096633158e+03 4.262693961e+00 2.534920422e+03;4.435585513e+04 4.358002861e+00 7.748638760e+03;1.794074773e+06 4.445013171e+00 2.441406250e+04;7.256548837e+07 4.525054976e+00 7.908843773e+04;2.935078394e+09 4.599162174e+00 2.628556665e+05;1.187160091e+11 4.668154375e+00 8.946609688e+05;4.801742554e+12 4.732692309e+00 3.113491629e+06;1.942175425e+14 4.793316413e+00 1.106323852e+07;7.855576055e+15 4.850474367e+00 4.008947514e+07;3.177368756e+17 4.904541176e+00 1.479855140e+08;\n",
+"err": "",
+"status": 0
+},
+"awk: awk numbers": {
+"out": "1 1 1.5 0.5 5 1000 0.01 100000 1000000 1234567 0.3 0.333333 1000000 100000 123457 1.23457e+06\n1 -1 1 1.5 1024 1.41421 0.5 512 -4 2.5 6 3 0 1 1 0 -1\n3 -3 12 0 3 -3 101 0.5 5 12 0 0\n12 7 2 5\n2\n32\n1 1 0 1 1 0 0\n",
+"err": "",
+"status": 0
+},
+"awk: awk patterns and actions": {
+"out": "apple\nbanana\ncherry\napple pie\nBanana split\none\ntwo\nthree\nbanana\nBanana split\nbanana\nhéllo wörld\n中文 测试\nÉtoile\nbanana\ncherry\napple pie\n2: banana\n3: cherry\napple pie\nBanana split\napple\n-\ncherry\n-\nBanana split\nb\n5 Banana split\none\ntwo\nx\ny\n10\n0\ncherry\napple pie\nno input\n",
+"err": "",
+"status": 0
+},
+"awk: awk pipes": {
+"out": "two\nthree\none\ndone\nhi\nb 2\n6\nagain again\n0\nto cat\nafter\n3 0\nfrom the shell\n0\nbefore in\nafter\na\nb\nc\nout\nunset\nnoeol\n-1\nx\n",
+"err": "",
+"status": 0
+},
+"awk: awk print and printf": {
+"out": "42 -3    42|42   |00042|+42| 42\nstr      right|left      |cu|cA\n3.141590 3.14    3.142|3.1     |3.141590e+04 3.142E+04 0.0001 1E+10\nff FF 10 0xff 010 7\n   42|42   |3.14\n%|    a|a\tb\np-q\nno newline\n50%\n1 2\n12\n1 2\n12\na b\n-1-1\n1\n0 2 2 0.2 1.00\n 10.0|1.23e+04|-003.14|+2.0\n1000000 0.1 1.23457e+06\n0 12\n\u0000|\n",
+"err": "",
+"status": 0
+},
+"awk: awk program files": {
+"out": "8\n2: banana\n5: Banana split\n0\nfrom standard input\nname\nann\nbob\ncy\nann\nid,name,qty\n2\n",
+"err": "",
+"status": 0
+},
+"awk: awk ranges one by one": {
+"out": "3\n4\n5\n\nsame 2\nsame 12\n\na2\na3\nb3\na4\nb4\nb5\n\n4\n5\n3\n",
+"err": "",
+"status": 0
+},
+"awk: awk records": {
+"out": "1 a\n2 b\n3 c\n1: a,c,3\n2: d,f,3\na|b\nc|\n2\n1 a\n2 b\n3 c\n\na-1|b-2|\na\nb\nc\n\n3 v\nl\n2 x\n",
+"err": "",
+"status": 0
+},
+"awk: awk redirection": {
+"out": "one\ntwo\nthree\nx\nx\nx\n\nread a\nread b\na\nd\n1\n3\n2\n-1\nd\nz\nto stderr\nx\ny\n",
+"err": "",
+"status": 0
+},
+"awk: awk regular expressions": {
+"out": "a: apple\nnone: cherry\na: apple pie\n1 0 1 0 0 1 1 1\n2 2 2 0 0 -1 4 4 0\n1 1 1 1 1 1 1 1 1 1\n3\n2 1 1 1\n",
+"err": "",
+"status": 0
+},
+"awk: awk reports": {
+"out": "id=1 name=ann qty=30  \nid=2 name=bob qty=4   \nid=3 name=cy  qty=100 \nid=4 name=ann qty=7   \napple     2\nbanana    2\ncherry    1\npie       1\nsplit     1\nBanana split\napple pie\ncherry\nbanana\napple\napple\nbanana\ncherry\napple,pie\nBanana,split\none.key=1\ntwo.key=2\ntwo.other=xy\n12 Banana split\n1 3 5 9\n50.5 28.8661\nd5ed256e56a600703e1cc58df3b273dea10042637b491799bcd6440d264bafbd\n1 1 1 5\n",
+"err": "",
+"status": 0
+},
+"awk: awk separators": {
+"out": "name\nann\nbob\ncy\nann\n141\na b c 3\nb c\n3\nb\nc\n4 b\n2\n4\na\nc d\na:b\nc\na\nb\nb\nb$c\nb\ne\nx\n\n",
+"err": "",
+"status": 0
+},
+"awk: awk split": {
+"out": "3 a c\n3 b\n0 0\n3 c\n1 abc\n2 a\n3 |||\n2\n1\n2 q\n",
+"err": "",
+"status": 0
+},
+"awk: awk statements": {
+"out": "0\n2\n3\n7\n3\nonce\nt\nthree\n4\nblock\n-1\na\n0\n1\n1\nyes\na\n0 0\n1 0\nend\n3\napple\ne\n4\n2\nnoeol one\nnoeol two\nnoeol three\n1\n2\n3\n",
+"err": "",
+"status": 0
+},
+"awk: awk strings": {
+"out": "5 0 5 4\nello ell lo | |||\n3 0 4\nABC1xyz!\nab12 1 2 2x x2\ntab\tq\"b\\s/A0\nababab 1\n1 x\n11 11 5\n",
+"err": "",
+"status": 0
+},
+"awk: awk sub and gsub": {
+"out": "2 heLLo\n1 heLLLo\n0 heLLLo\n3 &&&\n4 -a-a-a-\n4 -a-b-c-\n1 abc!\n1 !abc\n2 abc\npath\\to\\x\nh<e>ll<o>\n1 b[an]ana\nba\nApple\npple\nbAnAnA\nbnAnA\ncherry\ncherry\nApple pie\npple\nBAnAnA split\nBnAnA\n4 y\na  y c\n4\n3 bbb\nqq\n",
+"err": "",
+"status": 0
+},
+"awk: awk syntax in odd places": {
+"out": "ok\n1 2\n0\ne\n0x\n0\nab\nbx\n0\n1\n0 1\nb|\n0 0 1-1 -6 0.5\n0 1\n1 a\n33\ne\n10 5\n5 items\n0.5\n1 0\n1\n10 10\nbanana\nBanana split\n2\n4\nyz\n12\nno\n",
+"err": "",
+"status": 0
+},
+"awk: awk variables": {
+"out": "a.txt 4 1\na.txt 5 2\na.txt 6 3\na.txt 7 4\na.txt 8 5\n4\n1 a\n2 b c\n3 d=e\n6 a b\n1 one\n1 two\n1 three\n2 one\n2 two\n2 three\n7\n8\n3 in\n3 in\ne v |\na\tb\\n\n0 0 0 |\u001c| | |\n|%.6g %.6g\none\ntwo\nthree\nnoeol: one\nnoeol: two\nnoeol: three\n10\n10\n10\n10\n10 010 0 1 0\n",
+"err": "",
+"status": 0
+},
+"awk: awk where the references differ": {
+"out": "hello hel he\n9007199254740992 9007199254740992 1000000000000000000 123456789012345680\n1099511627776 1099511627776\n+inf -inf -nan\n1 0\n2 a b\n1 d\na\\/b /\nword\n3 0 0\n3\n1 2 2\n2 1 2 3\n3 1 2\n1\n1000000000000 1180591620717411303424\n",
+"err": "",
+"status": 0
+},
+"jq: jq any all": {
+"out": "true\nfalse\nfalse\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\nfalse\nfalse\ntrue\nfalse\n1\n2\n1\n2\n[]\n[]\nnull\nnull\n",
+"err": "",
+"status": 0
+},
+"jq: jq arithmetic": {
+"out": "3\n-2\n12\n2.5\n0.3333333333333333\n1\n-1\n1\n1\n2000\n0.75\n-3\n-1\n0\n0\n10\n14\n20\n5\n\"ab\"\n[1,2,1]\n[2,3]\n{\"a\":1,\"b\":2}\n{\"a\":1,\"b\":2}\n1\n1\nnull\n{\"a\":{\"b\":1,\"c\":2}}\n[\"a\",\"b\",\"c\"]\n0.30000000000000004\n1e+17\n3\n1e-05\n123456789012\n",
+"err": "",
+"status": 0
+},
+"jq: jq arithmetic errors": {
+"out": "5\n5\n5\n5\n5\n5\n5\n5\n5\n-1\n0\n-2\n0\n5\n5\n5\n5\n",
+"err": "jq: error (at <unknown>): number (1) and string (\"a\") cannot be added\njq: error (at <unknown>): string (\"a\") and string (\"b\") cannot be subtracted\njq: error (at <unknown>): object ({}) and number (1) cannot be subtracted\njq: error (at <unknown>): array ([]) and number (2) cannot be multiplied\njq: error (at <unknown>): number (1) and number (0) cannot be divided because the divisor is zero\njq: error (at <unknown>): number (1) and number (0) cannot be divided (remainder) because the divisor is zero\njq: error (at <unknown>): object ({}) and array ([]) cannot be added\njq: error (at <unknown>): string (\"a\") and number (2) cannot be divided (remainder)\njq: error (at <unknown>): number (0) and string (\"a\") cannot be subtracted\njq: error (at <unknown>): null (null) and number (1) cannot be subtracted\njq: error (at <unknown>): boolean (true) and boolean (true) cannot be added\njq: error (at <unknown>): string (\"a\") and number (1) cannot be divided\njq: error (at <unknown>): array ([1]) and array ([1]) cannot be divided\n",
+"status": 0
+},
+"jq: jq assignment": {
+"out": "{\"a\":5,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":2,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":3,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":-1,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":3,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":0.5,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":0,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":7}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[2,3,4],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,9,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2,3,null,null,1],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":null},\"x\":{\"y\":{\"z\":1}}}\n{\"a\":1,\"b\":[2,3,4],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,20,30],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":1,\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":null},\"n\":0,\"m\":0}\n{\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[2,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[2],\"c\":{\"d\":null}}\n{\"b\":[1,2,3],\"c\":{}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1],\"c\":{\"d\":null}}\n1\n{\"a\":1,\"b\":[1,2,7],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2],\"c\":{\"d\":null}}\n{\"a\":1,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":2,\"b\":[1,2,3],\"c\":{\"d\":null}}\n{\"a\":3,\"b\":[1,2,3],\"c\":{\"d\":3}}\n{\"a\":1,\"b\":[1],\"c\":{\"d\":null}}\n{}\n{\"a\":1,\"b\":[2,3],\"c\":{\"d\":null}}\n{}\n[\"a\",\"b\",\"c\"]\n5\n[null,null,1]\n{\"a\":[null,1]}\n",
+"err": "jq: error (at <stdin>:1): Cannot index array with string (\"b\")\n",
+"status": 0
+},
+"jq: jq big stream": {
+"out": "{\"id\":500,\"s\":501,\"t\":\"<t500>\"}\n{\"id\":1000,\"s\":1001,\"t\":\"<t1000>\"}\n{\"id\":1500,\"s\":1501,\"t\":\"<t1500>\"}\n{\"id\":2000,\"s\":2001,\"t\":\"<t2000>\"}\n{\"id\":2500,\"s\":2501,\"t\":\"<t2500>\"}\n{\"id\":3000,\"s\":3001,\"t\":\"<t3000>\"}\n500500\n1000\n500\n{\"0\":6633,\"1\":6700,\"2\":6767}\n",
+"err": "",
+"status": 0
+},
+"jq: jq color": {
+"out": "\u001b[1;39m{\u001b[0m\n  \u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\n    \u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[1;39m{}\u001b[0m\n  \u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\n  \u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m{\u001b[0m\n    \u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[]\u001b[0m\n  \u001b[1;39m}\u001b[0m\n\u001b[1;39m}\u001b[0m\n\u001b[1;39m{\u001b[0m\u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m[\u001b[0m\u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\u001b[1;39m{}\u001b[0m\u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m{\u001b[0m\u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m[]\u001b[0m\u001b[1;39m}\u001b[0m\u001b[1;39m}\u001b[0m\n\u001b[1;39m{\u001b[0m\n\t\u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m{\u001b[0m\n\t\t\u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[]\u001b[0m\n\t\u001b[1;39m}\u001b[0m\u001b[1;39m,\u001b[0m\n\t\u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\n\t\t\u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[1;39m{}\u001b[0m\n\t\u001b[1;39m]\u001b[0m\n\u001b[1;39m}\u001b[0m\n{\n  \"b\": [\n    1,\n    null,\n    true,\n    false,\n    \"s\",\n    {}\n  ],\n  \"a\": {\n    \"x\": []\n  }\n}\ns\n\u001b[1;39m[]\u001b[0m\n{\"b\":[1,null,true,false,\"s\",{}],\"a\":{\"x\":[]}}\n",
+"err": "",
+"status": 0
+},
+"jq: jq comparisons": {
+"out": "[true,true,true,true,false,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,true]\n[null,false,true,1.5,3,\"\",\"a\",\"b\",[],[1,1],[2],{},{\"a\":1},{\"a\":2},{\"b\":1}]\nnull\n{\"b\":1}\n[null,false,true,1.5,3,\"\",\"a\",\"b\",[],[1,1],[2],{},{\"a\":1},{\"a\":2},{\"b\":1}]\n",
+"err": "",
+"status": 0
+},
+"jq: jq conditionals": {
+"out": "\"one\"\n1\n1\n[1,2]\n\"two\"\n2\n\"two\"\n[1,2]\n\"many\"\n3\n3\n[1,2]\n\"many\"\nnull\nnull\n[1,2]\n",
+"err": "",
+"status": 0
+},
+"jq: jq constructions": {
+"out": "{\"a\":1}\n{\"a\":1}\n{\"a\":[2,3]}\n{\"key\":1}\n{\"x y\":1}\n{\"a\":1,\"b\":2}\n{\"a\":1,\"b\":3}\n{\"key\":2}\n{\"key\":3}\n{\"z\":2}\n{\"z\":3}\n[1,2,3]\n[]\n{}\n[4,6]\n{\"v1\":2}\n{\"v\":1}\n{\"if\":1,\"and\":2}\n{\"a\":1,\"b\":2}\n",
+"err": "",
+"status": 0
+},
+"jq: jq contains": {
+"out": "true\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n0\n1\nnull\n3\nnull\n2\n5\n",
+"err": "jq: error (at <unknown>): number (1) and string (\"a\") cannot have their containment checked\n",
+"status": 0
+},
+"jq: jq conversions": {
+"out": "1\n1.5\n-2\n\"bad\"\n\"bad\"\n\"bad\"\n\"bad\"\n\"bad\"\n5\n\"5\"\n[\"1\",\"a\",\"null\",\"true\",\"[1,\\\"b\\\"]\",\"{\\\"a\\\":1.5}\"]\n[\"1\",\"\\\"a\\\"\",\"null\",\"true\",\"[1,\\\"b\\\"]\",\"{\\\"a\\\":1.5}\"]\n[1,{\"a\":2}]\n[1,-2,2,0,-2,2,3]\n[2,-1,2,1,-1,3,4]\n[2,-2,2,0,-2,3,4]\n5\n5\n",
+"err": "jq: error (at <unknown>): array ([]) cannot be parsed as a number\njq: error (at <unknown>): string (\"a\") number required\n",
+"status": 0
+},
+"jq: jq entries": {
+"out": "[{\"key\":\"b\",\"value\":1},{\"key\":\"a\",\"value\":null}]\n{\"b\":1,\"a\":null}\n{\"b\":\"1\",\"a\":\"null\"}\n{\"b\":1}\n{\"kb\":1,\"ka\":null}\n",
+"err": "jq: error (at <stdin>:1): Cannot use null (null) as object key\n",
+"status": 5
+},
+"jq: jq everyday": {
+"out": "Ann\t31\nBo\t25\nCy\t40\n[\"Ann\",\"Cy\"]\n32\n\"Ann\",31,\"x|y\"\n\"Bo\",25,\"\"\n\"Cy\",40,\"y\"\n{\"Ann\":31,\"Bo\":25,\"Cy\":40}\nRome\n[\"Cy\",\"Ann\",\"Bo\"]\n[{\"t\":\"x\",\"n\":1},{\"t\":\"y\",\"n\":2}]\n\"Ann\"\n\"Cy\"\n{\"users\":[{\"name\":\"Ann\",\"age\":31,\"addr\":{\"city\":\"Rome\"}},{\"name\":\"Bo\",\"age\":25},{\"name\":\"Cy\",\"age\":40,\"addr\":null}],\"total\":3}\n3\n[\"addr\",\"age\",\"name\",\"tags\"]\nusers=array\ntotal=number\n{\"name\":\"Bo\",\"age\":25,\"tags\":[]}\n",
+"err": "",
+"status": 0
+},
+"jq: jq files": {
+"out": "1\n2\n3\n[{\"a\":1},{\"a\":2},{\"a\":3}]\n[1,2,3]\n2\n3\n4\n2\n{\"a\":1}\n{\"a\":1}\n2\n1\n{\"f\":2}\n{\"f\":3}\n1\n",
+"err": "",
+"status": 0
+},
+"jq: jq flatten and add": {
+"out": "[1,2,3,4,{\"a\":[5]}]\n[1,2,[3,[4]],{\"a\":[5]}]\n[1,[2,[3,[4]]],[],{\"a\":[5]}]\n[1,2,3,[4],{\"a\":[5]}]\n[\"a\",\"b\",\"c\"]\n{\"a\":3,\"b\":2}\n\"xy\"\nnull\n3\n1\n6\nnull\n6\n",
+"err": "",
+"status": 0
+},
+"jq: jq formats": {
+"out": "1,\"a\"\"b,c\",,true,1.5\n1\ta\"b,c\t\ttrue\t1.5\n[1,\"a\\\"b,c\",null,true,1.5]\n[1,\"a\\\"b,c\",null,true,1.5]\n1 'a\"b,c' null true 1.5\n&lt;a href=&quot;x&quot;&gt;&amp;&apos;é&lt;/a&gt; ?=+/%\n%3Ca%20href%3D%22x%22%3E%26%27%C3%A9%3C%2Fa%3E%20%3F%3D%2B%2F%25\nPGEgaHJlZj0ieCI+JifDqTwvYT4gPz0rLyU=\n'<a href=\"x\">&'\\''é</a> ?=+/%'\n\"<a href=\\\"x\\\">&'é</a> ?=+/%\"\n<a href=\"x\">&'é</a> ?=+/%\na\\tb\tc\\\\d\te\\nf\tg\\rh\n\nYQ==\nYWI=\nYWJj\nYWJjZA==\n5\n5\n",
+"err": "",
+"status": 0
+},
+"jq: jq generators": {
+"out": "[0,1,2,3,4]\n[2,3,4]\n[]\n[]\n[0,1,2,1,2]\n[0,1,2]\n[0.5,1.5,2.5]\n[0,1,2]\n[]\n[1]\n3\n[]\n[1,2]\n[null,1,2,3]\n",
+"err": "",
+"status": 0
+},
+"jq: jq input flags": {
+"out": "[1,2,3]\n[1,2,3]\n1\n[1,2]\n5\n\"a\"\n\"b \\\"c\\\"\"\n\"\"\n\"d\"\n\"a\\nb\\n\"\n[\"a\",\"b\"]\n\"a\"\nnull\n[1,2,3]\n0\n[]\n\"\"\n1\n2\n3\n[4]\n{\"a\":5}\n\"x\"\nnull\n1\n2\n1\n",
+"err": "jq: error (at <stdin>:3): break\n",
+"status": 0
+},
+"jq: jq interpolation": {
+"out": "hello Bob!\n[1,\"a\"] {\"k\":null} 2\nabc\n1-3\n2-3\n1-4\n2-4\ntab\there é é 😀 \"q\" \\ /\n@Bob@\n",
+"err": "",
+"status": 0
+},
+"jq: jq join and split": {
+"out": "a, 1, , true, b\na1trueb\n\"\"\n\"a\"\n[\"a\",\" b\",\"c\"]\n[\"a\",\"b,c\"]\n[\"a\",\",\",\" \",\"b\",\",\",\"c\"]\n[\"a, b,c\"]\n[]\n[]\n[\"a\",\"b\"]\n5\n",
+"err": "jq: error (at <stdin>:1): string (\"\") and array ([1]) cannot be added\n",
+"status": 0
+},
+"jq: jq keys and lengths": {
+"out": "[\"a\",\"b\",\"c\",\"d\",\"e\"]\n[\"b\",\"a\",\"c\",\"d\",\"e\"]\n5\n[1,3,2,0,5]\n[0,1,2]\n3\n[\"number\",\"array\",\"string\",\"null\",\"number\"]\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\n{\"b\":1,\"a\":[1,2,3],\"c\":\"añ\",\"d\":null,\"e\":-5}\n[1,3,2,0,5]\n5\n1\n5\n0\n5\n",
+"err": "jq: error (at <stdin>:1): string (\"a\") has no keys\njq: error (at <stdin>:1): boolean (true) has no keys\njq: error (at <stdin>:1): number (5) has no keys\njq: error (at <stdin>:1): boolean (true) has no length\njq: error (at <stdin>:1): Cannot check whether string has a number key\njq: error (at <stdin>:1): Cannot check whether boolean has a number key\njq: error (at <stdin>:1): Cannot check whether number has a number key\n",
+"status": 0
+},
+"jq: jq numbers": {
+"out": "100000000000000000000\n[100000000000000000000]\n{\"a\":100000000000000000000}\n12345678901234567890\n[12345678901234567890]\n{\"a\":12345678901234567890}\n1.000\n[1.000]\n{\"a\":1.000}\n0.10\n[0.10]\n{\"a\":0.10}\n-0\n[-0]\n{\"a\":-0}\n3.0\n[3.0]\n{\"a\":3.0}\n1.5\n[1.5]\n{\"a\":1.5}\n9007199254740993\n[9007199254740993]\n{\"a\":9007199254740993}\n-123456789012345678901\n[-123456789012345678901]\n{\"a\":-123456789012345678901}\n[12345678901234567890,12345678901234567891]\nfalse\ntrue\n[12345678901234567890,12345678901234567891]\n\"[12345678901234567890,12345678901234567891]\"\n4\n2.1\n12345678901234567000\n3.14159\n100\n0.001\n0.1\n0.3333333333333333\n0.6666666666666666\n1000000000000000.5\n-0.14285714285714285\n",
+"err": "",
+"status": 0
+},
+"jq: jq object merges and duplicates": {
+"out": "{\"a\":3,\"b\":2}\n[\"a\",\"b\"]\n2\ntrue\n[{\"b\":1,\"a\":2}]\n[[{\"b\":1,\"a\":2},{\"a\":2,\"b\":1}]]\n1\n1\n[\"\",\" \"]\n",
+"err": "",
+"status": 0
+},
+"jq: jq output flags": {
+"out": "{\n  \"b\": [\n    1,\n    {\n      \"c\": \"x\\ty\"\n    }\n  ],\n  \"a\": [],\n  \"o\": {}\n}\n{\"b\":[1,{\"c\":\"x\\ty\"}],\"a\":[],\"o\":{}}\n{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"c\": \"x\\ty\"\n    }\n  ],\n  \"o\": {}\n}\n{\"a\":[],\"b\":[1,{\"c\":\"x\\ty\"}],\"o\":{}}\n{\n\t\"b\": [\n\t\t1,\n\t\t{\n\t\t\t\"c\": \"x\\ty\"\n\t\t}\n\t],\n\t\"a\": [],\n\t\"o\": {}\n}\nx\ty\n[\n  1,\n  {\n    \"c\": \"x\\ty\"\n  }\n]\nx\ty1z\n[1,{\"c\":\"x\\ty\"}]\n{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"c\": \"x\\ty\"\n    }\n  ],\n  \"o\": {}\n}\n\"é😀\\u007f\\u001f\"\n",
+"err": "",
+"status": 0
+},
+"jq: jq path errors": {
+"out": "== .a.b\n5\n== .[0]\n5\n== .a[\"x\"]\n5\n== .a[0].b\n5\n== .a[1][0]\n5\n== .a[]|.x\n5\n== .a[0][]\n5\n== .n.x.y\nnull\n0\n== .n[]\n5\n== .[1:2]\n5\n== .a.b?\n0\n== .[0]?\n0\n== (.a.b)?\n0\n== .a[0][]?\n0\n== .a|.[\"x\"]?\n0\n== [.a[]|.x?]\n[]\n0\n",
+"err": "jq: error (at <stdin>:1): Cannot index array with string (\"b\")\njq: error (at <stdin>:1): Cannot index object with number (0)\njq: error (at <stdin>:1): Cannot index array with string (\"x\")\njq: error (at <stdin>:1): Cannot index number with string (\"b\")\njq: error (at <stdin>:1): Cannot index string with number (0)\njq: error (at <stdin>:1): Cannot index number with string (\"x\")\njq: error (at <stdin>:1): Cannot iterate over number (1)\njq: error (at <stdin>:1): Cannot iterate over null (null)\njq: error (at <stdin>:1): Cannot index object with object ({\"start\":1,\"end\":2})\n",
+"status": 0
+},
+"jq: jq path functions": {
+"out": "[\"a\",0,\"b\"]\n[[\"a\"],[\"a\",0],[\"a\",0,\"b\"],[\"c\"]]\n[[\"a\",0,\"b\"],[\"c\"]]\n[[],[\"a\"],[\"a\",0],[\"a\",0,\"b\"],[\"c\"]]\n1\nnull\n[[\"a\",0]]\n[\"a\",0]\n[[\"a\",{\"start\":0,\"end\":1}]]\n[\"a\",0,\"b\"]\n[\"c\"]\n[1,2]\n5\n",
+"err": "",
+"status": 0
+},
+"jq: jq paths": {
+"out": "{\"a\":{\"b\":[1,2,{\"c\":\"d\"}]},\"x y\":3,\"é\":null}\n{\"b\":[1,2,{\"c\":\"d\"}]}\n[1,2,{\"c\":\"d\"}]\n1\n{\"c\":\"d\"}\n\"d\"\nnull\n3\n3\n2\n[1,2,{\"c\":\"d\"}]\nnull\nnull\n2\n1\n2\n{\"c\":\"d\"}\n{\"b\":[1,2,{\"c\":\"d\"}]}\n3\nnull\n[1,2,{\"c\":\"d\"}]\n[2,{\"c\":\"d\"}]\n[1,2]\n[2]\n[2,{\"c\":\"d\"}]\n[]\n[{\"a\":{\"b\":[1,2,{\"c\":\"d\"}]},\"x y\":3,\"é\":null},{\"b\":[1,2,{\"c\":\"d\"}]},[1,2,{\"c\":\"d\"}],1,2,{\"c\":\"d\"},\"d\",3,null]\n1\n1\n2\n[1,2,{\"c\":\"d\"}]\n[]\n2\n",
+"err": "",
+"status": 0
+},
+"jq: jq reduce foreach def": {
+"out": "10\n[1,2,3,4]\n[1,3,6,10]\n[[1,1],[2,3],[3,6],[4,10]]\n[2,3,4,5]\n[2,4,6,8]\n3\n[1,2,6,24]\n16\n5\n",
+"err": "",
+"status": 0
+},
+"jq: jq slices of text": {
+"out": "\"ñb😀cd\"\n\"añ\"\n\"b😀\"\n\"cd\"\n\"añb😀c\"\n\"😀\"\n\"\"\n6\n10\n",
+"err": "",
+"status": 0
+},
+"jq: jq sorting": {
+"out": "[{\"b\":\"n\"},{\"a\":1,\"b\":\"y\"},{\"a\":1,\"b\":\"b\"},{\"a\":3,\"b\":\"x\"},{\"a\":3,\"b\":\"a\"}]\n[{\"b\":\"n\"},{\"a\":1,\"b\":\"b\"},{\"a\":1,\"b\":\"y\"},{\"a\":3,\"b\":\"a\"},{\"a\":3,\"b\":\"x\"}]\n[{\"a\":3,\"b\":\"x\"},{\"a\":3,\"b\":\"a\"},{\"a\":1,\"b\":\"y\"},{\"a\":1,\"b\":\"b\"},{\"b\":\"n\"}]\n[[{\"b\":\"n\"}],[{\"a\":1,\"b\":\"y\"},{\"a\":1,\"b\":\"b\"}],[{\"a\":3,\"b\":\"x\"},{\"a\":3,\"b\":\"a\"}]]\n[{\"b\":\"n\"},{\"a\":1,\"b\":\"y\"},{\"a\":3,\"b\":\"x\"}]\n{\"b\":\"n\"}\n{\"a\":3,\"b\":\"a\"}\n[\"x\",\"y\",\"a\",\"n\",\"b\"]\n[1,1,2,3,3]\n[1,2,3]\n1\n3\n10\n[1,3,2,1,3]\n[[1,1],[2],[3,3]]\nnull\nnull\nnull\n[]\n[]\n[]\n[]\n",
+"err": "jq: error (at <stdin>:1): Cannot index string with number (2)\n",
+"status": 5
+},
+"jq: jq status": {
+"out": "0\n1\n1\n1\n0\n4\n0\n0\nnull\n1\n5\n2\n3\n3\n2\n4\n0\n5\n",
+"err": "jq: error (at <stdin>:1): string (\"a\") and number (1) cannot be added\n",
+"status": 0
+},
+"jq: jq syntax errors": {
+"out": "3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n3\n",
+"err": "jq: error: syntax error, unexpected end of file, expecting FORMAT or QQSTRING_START or '[' at <top-level>, line 1, column 3:\n    .a.\n      ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file, expecting '|' or ',' or ']' at <top-level>, line 1, column 2:\n    [1\n     ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file, expecting '}' at <top-level>, line 1, column 2:\n    {a\n     ^\njq: 1 compile error\njq: error: syntax error, unexpected '}', expecting ':' at <top-level>, line 1, column 5:\n    {(1)}\n        ^\njq: 1 compile error\njq: error: syntax error, unexpected LITERAL, expecting end of file at <top-level>, line 1, column 3:\n    1 2\n      ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file at <top-level>, line 1, column 2:\n    .[\n     ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file, expecting QQSTRING_TEXT or QQSTRING_INTERP_START or QQSTRING_END at <top-level>, line 1, column 2:\n    \"a\n     ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file at <top-level>, line 1, column 11:\n    if 1 then 2\n              ^\njq: error: Possibly unterminated 'if' statement at <top-level>, line 1, column 1:\n    if 1 then 2\n    ^^^^^^^^^^^\njq: 2 compile errors\njq: error: nosuch/1 is not defined at <top-level>, line 1, column 1:\n    nosuch(1)\n    ^^^^^^\njq: 1 compile error\njq: error: $x is not defined at <top-level>, line 1, column 1:\n    $x\n    ^^\njq: 1 compile error\njq: error: syntax error, unexpected INVALID_CHARACTER, expecting end of file at <top-level>, line 1, column 1:\n    )\n    ^\njq: 1 compile error\njq: error: syntax error, unexpected IDENT, expecting BINDING or '[' or '{' at <top-level>, line 1, column 6:\n    1 as x|2\n         ^\njq: 1 compile error\njq: error: syntax error, unexpected end of file, expecting '(' at <top-level>, line 1, column 13:\n    reduce . as $x\n                ^^\njq: 1 compile error\njq: error: syntax error, unexpected INVALID_CHARACTER, expecting end of file at <top-level>, line 1, column 1:\n    @\n    ^\njq: 1 compile error\njq: error: syntax error, unexpected IDENT, expecting end of file at <top-level>, line 1, column 4:\n    .a b\n       ^\njq: 1 compile error\njq: error: syntax error, unexpected INVALID_CHARACTER, expecting end of file at <top-level>, line 1, column 1:\n    }\n    ^\njq: 1 compile error\njq: error: syntax error, unexpected '|', expecting end of file at <top-level>, line 1, column 1:\n    |\n    ^\njq: 1 compile error\njq: error: map/0 is not defined at <top-level>, line 1, column 1:\n    map\n    ^^^\njq: 1 compile error\njq: error: syntax error, unexpected end of file, expecting '|' or ',' or ';' at <top-level>, line 1, column 8:\n    def f: 1\n           ^\njq: 1 compile error\njq: error: Invalid escape at line 1, column 4 (while parsing '\"\\x\"') at <top-level>, line 1, column 2:\n    \"\\x\"\n     ^^\njq: 1 compile error\njq: error: syntax error, unexpected end of file at <top-level>, line 1, column 4:\n    .a |\n       ^\njq: 1 compile error\n",
+"status": 0
+},
+"jq: jq test": {
+"out": "true\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\n\"abc\"\n",
+"err": "",
+"status": 0
+},
+"jq: jq tests of text": {
+"out": "true\nfalse\ntrue\ntrue\nfalse\n\"bar\"\n\"foobar\"\n\"foo\"\n\"\"\n\"foobar\"\ntrue\nfalse\n1\nnull\n3\n\"FOOBAR\"\n\"Àbc\"\n\"ÀBC\"\n5\n5\n5\n",
+"err": "jq: error (at <unknown>): startswith() requires string inputs\n",
+"status": 0
+},
+"jq: jq truth": {
+"out": "[false,true,true,false]\n[true,false,false]\n[true,true,false]\nfalse\ntrue\n1\nnull\n1\n1\n2\n4\n\"d\"\nfalse\n1\n8\n",
+"err": "",
+"status": 0
+},
+"jq: jq try": {
+"out": "[\"no\",\"no\",2]\n[2]\n\"x\"\n1\n[1,\"bad\",\"bad\"]\n[1,\"a\",{\"b\":2}]\n[1,\"y\"]\n\"out\"\n[1,3]\n5\n5\n5\n5\nnull\n",
+"err": "jq: error (at <unknown>): boom\njq: error (at <unknown>) (not a string): {\"a\":1}\njq: error (at <unknown>): a\njq: error (at <unknown>) (not a string): null\n",
+"status": 0
+},
+"jq: jq variables": {
+"out": "[1,2,3]\n10\n20\n6\n5\n{\"a\":1,\"k\":\"a\"}\n\"1\"\n\"x \\\"y\\\"\"\n[1,2]\n6\n[\"1\",5]\n3\n2\n\"5\"\n\"5\"\n",
+"err": "",
+"status": 0
+},
+"rg: rg basics": {
+"out": "apple\napple pie\n0\n2:banana\n5:Banana split\nbanana\nBanana split\n2:banana\n5:Banana split\napple\ncherry\napple pie\n2\na.txt\nn.txt\n0\n1\n0\nnoeol:one\na.txt:banana\na.txt:Banana split\none\napple pie\nBanana split\nan\nan\nan\nan\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:1:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:2:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:3:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:4:\ncsv:5:\ncsv:5:\ncsv:5:\ncsv:5:\ncsv:5:\ncsv:5:\ncsv:5:\ncsv:5:\napple pie\napple\nbanana\n1\nnoeol:one\nnoeol:one\n1\n",
+"err": "",
+"status": 0
+},
+"rg: rg binary": {
+"out": "binary file matches (found \"\\0\" byte around offset 1)\n0\n0000000   a  \\0   b  \\n\n0000004\nzero\n1\nbinary file matches (found \"\\0\" byte around offset 1)\n./a.txt:cherry\n./bin: binary file matches (found \"\\0\" byte around offset 0)\n./csv:3,cy,100\n./dup:c\n./dup:c\n./dup:c\n./tab:a\tb\tc\n./tree/sub/z z.txt:space\n./zero: binary file matches (found \"\\0\" byte around offset 1)\n0\nb/y:foo\nb/x:foo\nb/y:foo\nb/y:1\nbinary file matches (found \"\\0\" byte around offset 4)\nbinary file matches (found \"\\0\" byte around offset 4)\n0\nb/y:1:foo\nb/z:1:foo\nb/z: WARNING: stopped searching binary file after match (found \"\\0\" byte around offset 200005)\n1:foo\nbinary file matches (found \"\\0\" byte around offset 200005)\nb/y:1\n0\nbinary file matches (found \"\\0\" byte around offset 4)\n",
+"err": "",
+"status": 0
+},
+"rg: rg case": {
+"out": "Étoile\nÉtoile\nÉtoile\nbanana\nBanana split\nBanana split\nbanana\nbanana\nbanana\nBanana split\nbanana\nBanana split\nBanana split\nbanana\nBanana split\napple pie\nbanana\nBanana split\napple pie\nbanana\nBanana split\nS\nK\n",
+"err": "",
+"status": 0
+},
+"rg: rg columns": {
+"out": "2:2:banana\n5:2:Banana split\n4:7:apple pie\n2:2:an\n2:4:an\n5:2:an\n5:4:an\n2:banana\n2:Banana split\na.txt:4\n4\n3\ntree/main.c\n1:int main(void) { return 0; }\n\ntree/util.c\n1:int util(int a) { return a + 1; } // TODO\n\ntree/util.h\n1:int util(int a);\ntree/main.c:1\ntree/util.c:1\ntree/util.h:1\nint util(int a);\n1:2:héllo wörld\n1:apple\n3:cherry\n4:apple pie\n",
+"err": "",
+"status": 0
+},
+"rg: rg context": {
+"out": "5:5\n6-6\n7-7\n3-3\n4-4\n5:5\n4-4\n5:5\n6-6\n--\n8-8\n9:9\n10-10\n11:11\n12-12\n9\n10\n11\n--\n19\n20\n21\n--\n29\n30\n2\n3\n4\n5\n6\n2\n3\n4\n5\n1:1\n2-2\n--\n8-8\n9:9\n3\n4\n5\n6\ntree/sub/deep/y.txt:TODO later\n--\ntree/test_util.c:// test TODO\n--\ntree/util.c:int util(int a) { return a + 1; } // TODO\n1-apple\n2:an\n2:an\n3-cherry\n4-apple pie\n5:an\n5:an\n7\n8\n9\n1\n",
+"err": "",
+"status": 0
+},
+"rg: rg fixed": {
+"out": "a.b\na+b(c\naxb\na+b(c\na.b\na+b(c\naxb\na\na\na\na.b\naxb\na+b(c\naa\naa\nabc\nabd\nabcd\naxb\na+b(c\n1\n3\n",
+"err": "",
+"status": 0
+},
+"rg: rg gitignore": {
+"out": "./a.c\n./doc/b.txt\n./src/b.c\n./src/keep.o\n./src/top\n\n./!b\n./#h\n./a.c\n./a.o\n./build/x\n./doc/a.txt\n./doc/b.txt\n./sp x\n./src/b.c\n./src/b.o\n./src/build/y\n./src/deep/c.o\n./src/keep.o\n./src/top\n./top\n./é\n\n./!b\n./#h\n./a.c\n./a.o\n./build/x\n./doc/a.txt\n./doc/b.txt\n./sp x\n./src/b.c\n./src/b.o\n./src/build/y\n./src/deep/c.o\n./src/keep.o\n./src/top\n./top\n./é\n\nsrc/b.c\nsrc/b.o\nsrc/build/y\nsrc/deep/c.o\nsrc/keep.o\nsrc/top\n\nsrc/keep.o\na.o\n\nsrc/b.c\nsrc/keep.o\nsrc/top\n\n./b.c\n./keep.o\n./top\n\n./b.c\n./b.o\n./build/y\n./deep/c.o\n./keep.o\n./top\n\n./b.c\n./keep.o\n./top\n",
+"err": "",
+"status": 0
+},
+"rg: rg gitignore globs": {
+"out": "== a/**/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== **/b\n./a/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== a/**\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== /a/b\n./a/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== a/b\n./a/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== b\n./a/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== b/\n./a/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== f[12]\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== f[!12]\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== x/a?\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/abc\n== x/*\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./f3\n== * !f1\n./f1\n== * !*/ !abc\n./x/abc\n== x/a[.-]b\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/ab\n./x/abc\n== \\[z]\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== /* !/x\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== a !a/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== **\n== X/ab 1/\n./a/1\n./a/b/1\n./a/b/c/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n== /**/c\n./a/1\n./a/b/1\n./a/x/b/1\n./f1\n./f2\n./f3\n./x/1\n./x/A\n./x/[z]\n./x/a-b\n./x/a.b\n./x/ab\n./x/abc\n",
+"err": "",
+"status": 0
+},
+"rg: rg globs": {
+"out": "tree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\n\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/util.h\ntree/void/keep\n\ntree/main.c\ntree/sub/deep/x.c\ntree/util.c\n\ntree/main.c\ntree/sub/deep/x.c\ntree/test_util.c\ntree/util.c\n\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/util.h\n\n\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\n\n\ntree/.hidden\n\n1\ntree/util.h:int util(int a);\na.txt\ntree/util.h\ntree/sub/deep/x.c\ntree/sub/z z.txt\ntree/main.c\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/keep\n8\n",
+"err": "",
+"status": 0
+},
+"rg: rg ignore levels": {
+"out": "./0.y\n./a/b/2.x\n./a/b/2.y\n./c/3.x\n./c/3.y\n\n./a/b/2.x\n./a/b/2.y\n./c/3.x\n./c/3.y\n\n./0.x\n./0.y\n./a/1.x\n./a/b/2.x\n./a/b/2.y\n./c/3.x\n./c/3.y\n\na/b/2.x\na/b/2.y\n\na/b/2.x\na/b/2.y\n\n./0.x\n./a/1.x\n./a/b/2.x\n./a/b/2.y\n./c/3.x\n./c/3.y\n\n../../0.x\n../../a/1.x\n../../a/b/2.x\n../../a/b/2.y\n../../c/3.x\n../../c/3.y\n\n./3.x\n./3.y\n",
+"err": "",
+"status": 0
+},
+"rg: rg json": {
+"out": "{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"a.txt\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"banana\\n\"},\"line_number\":2,\"absolute_offset\":6,\"submatches\":[{\"match\":{\"text\":\"an\"},\"start\":1,\"end\":3},{\"match\":{\"text\":\"an\"},\"start\":3,\"end\":5}]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"Banana split\\n\"},\"line_number\":5,\"absolute_offset\":30,\"submatches\":[{\"match\":{\"text\":\"an\"},\"start\":1,\"end\":3},{\"match\":{\"text\":\"an\"},\"start\":3,\"end\":5}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"a.txt\"}}}\n{\"type\":\"context\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"apple pie\\n\"},\"line_number\":4,\"absolute_offset\":20,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"Banana split\\n\"},\"line_number\":5,\"absolute_offset\":30,\"submatches\":[{\"match\":{\"text\":\"split\"},\"start\":7,\"end\":12}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"<stdin>\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"a\\\"\\\\\\t\\u0001\\r\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[{\"match\":{\"text\":\"\\\"\"},\"start\":1,\"end\":2}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"noeol\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"one\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"two\\n\"},\"line_number\":2,\"absolute_offset\":4,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"three\"},\"line_number\":3,\"absolute_offset\":8,\"submatches\":[]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"noeol\"},\"binary_offset\":null\n",
+"err": "",
+"status": 0
+},
+"rg: rg limits": {
+"out": "tree/main.c\ntree/test_util.c\ntree/util.c\ntree/util.h\n\ntree/main.c\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/keep\n\n1\na.txt\n0\n./crlf\n./ini\n./n.txt\n./t.sh\n./tab\n./tree/sub/deep/x.c\n\n./big\n./t.sh\n1\n2\n2\n",
+"err": "",
+"status": 0
+},
+"rg: rg options": {
+"out": "2\n2\n2\n2\n2\n2\n4:apple pie\n5-Banana split\n2\napple pie\nBanana split\napple pie\nBanana split\n5:-5\n-5\n4:apple pie\napple pie\n0\na.txt:apple pie\n2\n2\n0\na.txt\n1\n4:apple pie\napple pie\napple pie\na.txt:apple pie\napple pie\n2\na.txt:apple pie\n2\n",
+"err": "rg: ripgrep requires at least one pattern to execute a search\nrg: unrecognized flag --nosuch\nrg: unrecognized flag -y\nrg: invalid CLI arguments: unexpected argument for option '--files': \"1\"\nrg: missing value for flag -e: missing argument for option '-e'\nrg: error parsing flag --color: choice 'foo' is unrecognized\nrg: error parsing flag -A: value is not a valid number: invalid digit found in string\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: error parsing glob '[': unclosed character class; missing ']'\n",
+"status": 0
+},
+"rg: rg regex": {
+"out": "foo,foobar,f,o,12,a_b,fOO,é,ü,\n1,2,\nfoo,foobar,f,fOO,\no,o,\n f, f, 1, a, f, é,\nfoo,foobar,f,o,a_b,fOO,é,ü,\n12,_,\nf.o,\nfo,fo,\nfoob,\nfoo,foo,\nfoo,foobar,\noo,oo,o,\nfo,fo,\nfo,fo,\nOO,\né-ü,\nfo,\né,ü,\noo,oo,\nb,a,a,_,b,-,\nfoo f,oobar, f.o , a_b ,fOO é,\nf,f,f,f,\nr,f,\n1:a\n1:\n1:a\nfoo,\nü,\n.,12,_,OO,é-ü,\nfo,fo,.o,\n.,\n-,\n",
+"err": "",
+"status": 0
+},
+"rg: rg regex errors": {
+"out": "2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n",
+"err": "rg: regex parse error:\n    (?:()\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:))\n        ^\nerror: unopened group\nrg: regex parse error:\n    (?:[a)\n       ^\nerror: unclosed character class\nrg: regex parse error:\n    (?:a{2)\n        ^^\nerror: unclosed counted repetition\nrg: regex parse error:\n    (?:*)\n       ^\nerror: repetition operator missing expression\nrg: regex parse error:\n    (?:a{3,2})\n        ^^^^^\nerror: invalid repetition count range, the start must be <= the end\nrg: regex parse error:\n    (?:\\q)\n       ^^\nerror: unrecognized escape sequence\nrg: regex parse error:\n    (?:(?=a))\n       ^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\nrg: regex parse error:\n    (?:(?<!a))\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\nrg: regex parse error:\n    (?:\\1)\n       ^^\nerror: backreferences are not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.\nrg: regex parse error:\n    (?:[b-a])\n        ^^^\nerror: invalid character class range, the start must be <= the end\nrg: regex parse error:\n    (?:[a-\\d])\n          ^^\nerror: invalid range boundary, must be a literal\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\nrg: regex parse error:\n    (?:\\)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:\\x{110000})\n          ^^^^^^\nerror: hexadecimal literal is not a Unicode scalar value\nrg: regex parse error:\n    (?:\\xz)\n         ^\nerror: invalid hexadecimal digit\nrg: the literal \"\\n\" is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short).\nWhen multiline mode is enabled, new line characters can be matched.\n",
+"status": 0
+},
+"rg: rg stdin": {
+"out": "foo\n1:foo\n<stdin>:foo\n<stdin>:1\n<stdin>\n0\ncrlf:x\r\nini:other = x y\nn.txt:0x1f\nt.sh:export MSYS2_ARG_CONV_EXCL='*'; rg() { command rg -N --sort path --path-separator / --color never \"$@\"; }; printf 'foo\\nbar\\n' | rg foo; printf 'foo\\nbar\\n' | rg -n foo -; printf 'foo\\n' | rg foo - a.txt; printf 'foo\\n' | rg -c foo -H; printf 'foo\\n' | rg -l foo; echo $?; rg x </dev/null; echo $?; rg pie <a.txt; cd tree; rg --files </dev/null; rg -n TODO ./\ntab:\tx\t\ntree/sub/deep/x.c:x\n0\napple pie\nmain.c\nsub/deep/x.c\nsub/deep/y.txt\nsub/z z.txt\ntest_util.c\nutil.c\nutil.h\nvoid/keep\n./sub/deep/y.txt:2:TODO later\n./test_util.c:1:// test TODO\n./util.c:1:int util(int a) { return a + 1; } // TODO\n",
+"err": "",
+"status": 0
+},
+"rg: rg tree": {
+"out": "tree/sub/deep/y.txt:TODO later\ntree/test_util.c:// test TODO\ntree/util.c:int util(int a) { return a + 1; } // TODO\ntree/sub/deep/y.txt:2:TODO later\ntree/test_util.c:1:// test TODO\ntree/util.c:1:int util(int a) { return a + 1; } // TODO\ntree/main.c:1\ntree/util.c:1\ntree/util.h:1\ntree/main.c\ntree/util.c\ntree/util.h\n./tree/main.c\n./tree/util.c\n./tree/util.h\ntree/main.c\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/keep\ntree/.hidden\ntree/main.c\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/keep\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/main.c\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\na.txt\n1\nsecret\ntree/.hidden:secret\n2\ntree/main.c!tree/util.c!tree/util.h!\ntree/main.c!1\ntree/util.c!1\ntree/util.h!1\n",
+"err": "",
+"status": 0
+},
+"rg: rg types": {
+"out": "== c\n./a.c\n./a.h\n== cpp\n./a.h\n./b.cpp\n./r.hpp\n== h\n./a.h\n./r.hpp\n== py\n./c.py\n== js\n./d.js\n== ts\n./e.ts\n./p.tsx\n== rust\n./f.rs\n== go\n./g.go\n== sh\n./.bashrc\n./h.sh\n== md\n./i.md\n== json\n./j.json\n== yaml\n./k.yaml\n./q.yml\n== toml\n./l.toml\n== html\n./m.html\n== css\n./n.css\n== txt\n./o.txt\n== make\n./Makefile\n== python\n./c.py\n== markdown\n./i.md\n\n./a.c\n./a.h\n./c.py\n\n./Makefile\n./b.cpp\n./d.js\n./e.ts\n./f.rs\n./g.go\n./h.sh\n./i.md\n./j.json\n./k.yaml\n./l.toml\n./m.html\n./n.css\n./o.txt\n./p.tsx\n./q.yml\n./r.hpp\n\n./a.c\n\n./c.py\n./g.go\n2\n",
+"err": "",
+"status": 0
+},
 "shell: PS4 is expanded": {
 "out": "+1:: f\n+1:f: echo in\nin\n++1:: echo a\n+1:: x=a\n+1:: a=(1 'b c')\n+1:: a[3]=z\n+1:: a+=(4)\n+1:: x+=y\n+1:: PS4='$((n++))> '\n0> for i in 1 2\n1> :\n2> for i in 1 2\n3> :\n4> [[ a == b ]]\n5> case x in\n6> (( 1+2 ))\n7> PS4='\"q\" \\'\n\"q\" \\echo b\nb\n\"q\" \\PS4='$(true)'\nfalse\nx=\necho 1\n1\nfalse\nfor i in 1\necho 1\n1\nPS4=\necho c\nc\nunset PS4\necho d\nd\n",
 "err": "",
@@ -867,6 +1307,131 @@
 "err": "+ x=1\n+ echo 'a b' 1 q\n+ for i in a\n+ :\n+ case $x in\n+ :\n+ z=3\n+ true '' 'it'\\''s'\n++ echo sub\n+ echo sub\n+ x+=2\n+ '[' 12 = 12 ']'\n+ :\n+ false\n+ f\n+ local q=1\n+ :\n+ set +x\n",
 "status": 0
 },
+"tar: tar -C counts from where it stands": {
+"out": "a.txt\nmain.c\ndeep/\ndeep/x.c\ndeep/y.txt\ncsv\na.txt\nmain.c\ndeep/\ndeep/x.c\ndeep/y.txt\ncsv\nmain.c\ndeep/\ndeep/x.c\ndeep/y.txt\ncsv\no:\ndeep\nmain.c\n\no/deep:\nx.c\ny.txt\n\np:\ncsv\n./\n./.hidden\n./main.c\n2\n2\n",
+"err": "tar: nosuch: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\ntar: nosuch: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\n",
+"status": 0
+},
+"tar: tar and FIFOs, and itself": {
+"out": "prw-r--r-- 0 1970-01-01 00:00 p\n-rw-r--r-- 46 2023-11-14 22:13 csv\n0\nd/\nd/x\n0\nd/\nd/a.tar\nd/x\n",
+"err": "tar: d/a.tar: archive cannot contain itself; not dumped\ntar: d/b.tar: archive cannot contain itself; not dumped\n",
+"status": 0
+},
+"tar: tar and archives that end early": {
+"out": "512\nx\n2\n600\nx\n2\n1000\nx\n2\n1024\nx\n0\n1536\nx\ncsv\n2\n1700\nx\ncsv\n2\n2047\nx\ncsv\n2\n2048\nx\ncsv\n0\n2560\nx\ncsv\n0\n3072\nx\ncsv\n0\n2\n2\n",
+"err": "tar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: Unexpected EOF in archive\ntar: Error is not recoverable: exiting now\ntar: A lone zero block at 5\n",
+"status": 0
+},
+"tar: tar and damage in the middle": {
+"out": "csv\n2\n2\n2\n",
+"err": "tar: Skipping to next header\ntar: Exiting with failure status due to previous errors\ntar: This does not look like a tar archive\ntar: Skipping to next header\ntar: Exiting with failure status due to previous errors\ntar: This does not look like a tar archive\ntar: Skipping to next header\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar and gzip": {
+"out": "csv\ncsv\ntree/sub/deep/x.c\n0\napple\nbanana\ncherry\napple pie\nBanana split\na.txt\ncsv\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\ncsv\n",
+"err": "",
+"status": 0
+},
+"tar: tar and gzip, damaged": {
+"out": "2\n2\n2\n2\n",
+"err": "\ngzip: stdin: not in gzip format\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now\n\ngzip: stdin: unexpected end of file\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now\n\ngzip: stdin: invalid compressed data--crc error\n\ngzip: stdin: invalid compressed data--length error\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now\n\ngzip: stdin: invalid compressed data--format violated\ntar: Child returned status 1\ntar: Error is not recoverable: exiting now\n",
+"status": 0
+},
+"tar: tar and hard links": {
+"out": "-rw-r--r-- 2 1970-01-01 00:00 x\nhrw-r--r-- 0 1970-01-01 00:00 y link to x\nhrw-r--r-- 0 1970-01-01 00:00 z link to x\n-rw-r--r-- 46 1970-01-01 00:00 csv\nlinked\nagain\n2\nr/w\nw\n",
+"err": "tar: y: Cannot hard link to 'x': No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar and long names": {
+"out": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/\nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中/\nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中/中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中\nsame\n1\n",
+"err": "",
+"status": 0
+},
+"tar: tar and modes": {
+"out": "-rw-r----- 2 1970-01-01 00:00 x\n-rwsr-xr-x 2 1970-01-01 00:00 y\ndr-xr-xr-x 0 1970-01-01 00:00 d/\n-r--r--r-- 2 1970-01-01 00:00 d/z\no/x 640 0\no/y 4755 0\no/d 555 0\no/d/z 444 0\np/x 640\np/y 4755\np/d 555\np/d/z 444\n",
+"err": "",
+"status": 0
+},
+"tar: tar and names in front of the top": {
+"out": "tar: Removing leading `/'\n0\ne/f/g\ncsv\ne/h\ne/f/g\nf/g\n./\nf/\nf/g\n",
+"err": "tar: Removing leading `../' from member names\ntar: Removing leading `../' from hard link targets\ntar: Removing leading `../' from member names\ntar: Removing leading `../' from hard link targets\ntar: Removing leading `./f/../' from member names\ntar: Removing leading `./f/../' from hard link targets\n",
+"status": 0
+},
+"tar: tar and symbolic links": {
+"out": "d/\nd/dangling\nd/l\ne\n../csv\nnowhere\nd\nd\nkeep\nnew\na file\nmain.c\n",
+"err": "",
+"status": 0
+},
+"tar: tar and what is no archive": {
+"out": "2\n2\n2\n2\n0\n0\n",
+"err": "tar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\ntar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\ntar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\ntar: This does not look like a tar archive\ntar: Exiting with failure status due to previous errors\ntar: A lone zero block at 1\n",
+"status": 0
+},
+"tar: tar and what is not there": {
+"out": "2\ncsv\n2\n2\ncsv\n2\n2\n2\n",
+"err": "tar: nosuch: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\ntar: nosuch.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\ntar: nosuch: Not found in archive\ntar: Exiting with failure status due to previous errors\ntar: csv: Not found in archive\ntar: Exiting with failure status due to previous errors\ntar: nosuch/a.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\ntar: tree/nosuch/x: Cannot stat: No such file or directory\ntar: tree/nosuch: Cannot stat: No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar does not climb": {
+"out": "/abs\nok\n2\n.:\na.tar\na.txt\nbin\ncrlf\ncsv\ndup\nempty\nh.tmp\nini\nn.txt\nnoeol\no\nt.sh\ntab\ntree\nu.txt\nzero\n\no:\nabs\nok\n4342\n../up\na/../../up\n/abs\nok\n..\n0\nh1\nh2\nok\n2\nok\n",
+"err": "tar: Removing leading `../' from member names\ntar: ../up: Member name contains '..'\ntar: Removing leading `a/../../' from member names\ntar: a/../../up: Member name contains '..'\ntar: Removing leading `/' from member names\ntar: Removing leading `..' from member names\ntar: ..: Member name contains '..'\ntar: Exiting with failure status due to previous errors\ntar: Removing leading `../' from member names\ntar: Removing leading `a/../../' from member names\ntar: Removing leading `/' from member names\ntar: Removing leading `..' from member names\ntar: h1: Cannot hard link to 'none': No such file or directory\ntar: Removing leading `/' from hard link targets\ntar: h2: Cannot hard link to 'ok': No such file or directory\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar keeps what is there with -k": {
+"out": "2\nold\ncsv\n2\nnew\n0\nnew\n",
+"err": "tar: csv: Cannot open: File exists\ntar: tree/util.h: Cannot open: File exists\ntar: Exiting with failure status due to previous errors\ntar: csv: Cannot open: File exists\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar leaves out what --exclude names": {
+"out": "tree/\ntree/.hidden\ntree/none/\ntree/sub/\ntree/sub/deep/\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/util.h\ntree/void/\ntree/void/keep\ntree/\ntree/.hidden\ntree/main.c\ntree/none/\ntree/test_util.c\ntree/util.c\ntree/util.h\n./tree/\n./tree/.hidden\n./tree/main.c\n./tree/none/\n./tree/sub/\n./tree/sub/z z.txt\n./tree/test_util.c\n./tree/util.c\n./tree/util.h\n./tree/void/\n./tree/void/keep\ntree/\ntree/.hidden\ntree/main.c\ntree/none/\ntree/sub/\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/\ntree/void/keep\ntree/\ntree/.hidden\ntree/main.c\ntree/none/\ntree/sub/\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/void/\ntree/void/keep\no:\ntree\n\no/tree:\nnone\ntest_util.c\nutil.h\nvoid\n\no/tree/none:\n\no/tree/void:\nkeep\ntree/\ntree/.hidden\ntree/main.c\ntree/none/\ntree/sub/\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/\ntree/void/keep\ntree/none/\n",
+"err": "",
+"status": 0
+},
+"tar: tar lists what it packed": {
+"out": "tree/\ntree/.hidden\ntree/main.c\ntree/none/\ntree/sub/\ntree/sub/deep/\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/test_util.c\ntree/util.c\ntree/util.h\ntree/void/\ntree/void/keep\na.txt\ndrwxr-xr-x 0 2023-11-14 22:13 tree/\n-rw-r--r-- 7 2023-11-14 22:13 tree/.hidden\n-rw-r--r-- 29 2023-11-14 22:13 tree/main.c\ndrwxr-xr-x 0 2023-11-14 22:13 tree/none/\ndrwxr-xr-x 0 2023-11-14 22:13 tree/sub/\ndrwxr-xr-x 0 2023-11-14 22:13 tree/sub/deep/\n-rw-r--r-- 2 2023-11-14 22:13 tree/sub/deep/x.c\n-rw-r--r-- 15 2023-11-14 22:13 tree/sub/deep/y.txt\n-rw-r--r-- 6 2023-11-14 22:13 tree/sub/z z.txt\n-rw-r--r-- 13 2023-11-14 22:13 tree/test_util.c\n-rw-r--r-- 42 2023-11-14 22:13 tree/util.c\n-rw-r--r-- 17 2023-11-14 22:13 tree/util.h\ndrwxr-xr-x 0 2023-11-14 22:13 tree/void/\n-rw-r--r-- 0 2023-11-14 22:13 tree/void/keep\n-rw-r--r-- 43 2023-11-14 22:13 a.txt\n5\ntree/void/\ntree/void/keep\na.txt\ntree/\ntree/.hidden\na.txt\n20480\n",
+"err": "",
+"status": 0
+},
+"tar: tar reads headers of other kinds": {
+"out": "-rw-r--r-- 1/2               3 2023-11-14 22:13 LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\nlrw-r--r-- 1/2               0 2023-11-14 22:13 link -> target\nabc-rw-r--r-- 1/2               1 1970-01-01 00:00 a\n-rw-r--r-- 1/2               0 1970-01-01 00:01 c\ndrw-r--r-- 1/2               0 1970-01-01 00:01 e/f/g\n-rw-r--r-- 1/2               3 2023-11-14 22:13 a\ndrw-r--r-- 1/2               0 2023-11-14 22:13 dir/\nCrw-r--r-- 1/2               2 2023-11-14 22:13 odd\n?rw-r--r-- 1/2               3 2023-11-14 22:13 new unknown file type ‘Q’\nVrw-r--r-- 1/2               0 2023-11-14 22:13 VOLUME--Volume Header--\nprw-r--r-- 1/2               0 2023-11-14 22:13 fifo\ncrw-r--r-- 1/2             0,0 2023-11-14 22:13 c\nxyzhinew",
+"err": "",
+"status": 0
+},
+"tar: tar replaces files, links and empty directories": {
+"out": "f\n2\ny\nx/\nx/i\ni\ni\n",
+"err": "tar: x: Cannot open: File exists\ntar: Exiting with failure status due to previous errors\n",
+"status": 0
+},
+"tar: tar shows a name in escapes": {
+"out": "a b\nq'\n中文\n-rw-r--r-- 0 1970-01-01 00:00 中文\n1",
+"err": "",
+"status": 0
+},
+"tar: tar shows a name in escapes, elsewhere": {
+"out": "n\\nl\nn.txt\nnoeol\nt\\tb\ntab\ne\\033[1m\nempty\n\\177\nb\\\\s\nbin\nx\\377\n0\n$'o/e\\E[1m'\no/empty\n$'o/n\\nl'\no/n.txt\no/noeol\n$'o/t\\tb'\no/tab\n$'o/\\177'\n",
+"err": "",
+"status": 0
+},
+"tar: tar takes letters without a dash": {
+"out": "a.txt\ncsv\nmain.c\nutil.c\nsub/deep/x.c\nsub/deep/x.c\nx.c\ncsv\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\n2\n",
+"err": "",
+"status": 0
+},
+"tar: tar times and dates": {
+"out": "-rw-r--r-- 46 1970-01-01 00:00 csv\n-rw-r--r-- 46 2009-02-13 23:31 csv\n-rw-r--r-- 46 2001-02-03 04:05 csv\n",
+"err": "",
+"status": 0
+},
+"tar: tar unpacks": {
+"out": "tree/sub/\ntree/sub/deep/\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ncsv\np:\ncsv\ntree\n\np/tree:\nsub\ntree/sub/deep/\ntree/sub/deep/x.c\ntree/sub/deep/y.txt\ntree/sub/z z.txt\ntree/void/keep\nq:\ndeep\nkeep\nz z.txt\n\nq/deep:\nx.c\ny.txt\nx\nwhy\nTODO later\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\no/csv 1700000000 644\no/tree 1700000000 755\no/tree/sub/deep 1700000000 755\ntouched\n",
+"err": "",
+"status": 0
+},
+"tar: tar without sense": {
+"out": "2\n2\n64\n2\n64\n64\n2\n2\n64\n",
+"err": "tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options\nTry 'tar --help' or 'tar --usage' for more information.\ntar: You may not specify more than one '-Acdtrux', '--delete' or  '--test-label' option\nTry 'tar --help' or 'tar --usage' for more information.\ntar: option requires an argument -- 'f'\nTry 'tar --help' or 'tar --usage' for more information.\ntar: Cowardly refusing to create an empty archive\nTry 'tar --help' or 'tar --usage' for more information.\nls: cannot access 'a.tar': No such file or directory\ntar: unrecognized option '--nosuch'\nTry 'tar --help' or 'tar --usage' for more information.\ntar: invalid option -- 'y'\nTry 'tar --help' or 'tar --usage' for more information.\ntar: x: Invalid number of elements\nTry 'tar --help' or 'tar --usage' for more information.\ntar: -1: Invalid number of elements\nTry 'tar --help' or 'tar --usage' for more information.\ntar: option '--file' requires an argument\nTry 'tar --help' or 'tar --usage' for more information.\n",
+"status": 0
+},
 "tools: basename and dirname": {
 "out": "c.txt\nc\nb\n/\n\nx\ny\n1\n2\nc.txt\n/a/b\n.\na\n/\n/\n.\na\nx\n.\n1\n1\n",
 "err": "basename: missing operand\nTry 'basename --help' for more information.\ndirname: missing operand\nTry 'dirname --help' for more information.\n",
@@ -885,6 +1450,11 @@
 "tools: cmp with one name": {
 "out": "f - differ: byte 1, line 1\n1\n0\n1\n1\n1\n1\n1\n2\n1\n",
 "err": "cmp: EOF on - after byte 1, in line 1\ncmp: EOF on - which is empty\ncmp: EOF on - after byte 6, line 1\ncmp: EOF on f after byte 11, line 2\ncmp: EOF on - which is empty\ncmp: nosuch: No such file or directory\n",
+"status": 0
+},
+"tools: colors": {
+"out": "\u001b[36m1,5c1,3\u001b[0m\n\u001b[31m< apple\u001b[0m\n\u001b[31m< banana\u001b[0m\n\u001b[31m< cherry\u001b[0m\n\u001b[31m< apple pie\u001b[0m\n\u001b[31m< Banana split\u001b[0m\n---\n\u001b[32m> one\u001b[0m\n\u001b[32m> two\u001b[0m\n\u001b[32m> three\u001b[0m\n\\ No newline at end of file\n\u001b[1m--- a\u001b[0m\n\u001b[1m+++ b\u001b[0m\n\u001b[36m@@ -1,5 +1,3 @@\u001b[0m\n\u001b[31m-apple\u001b[0m\n\u001b[31m-banana\u001b[0m\n\u001b[31m-cherry\u001b[0m\n\u001b[31m-apple pie\u001b[0m\n\u001b[31m-Banana split\u001b[0m\n\u001b[32m+one\u001b[0m\n\u001b[32m+two\u001b[0m\n\u001b[32m+three\u001b[0m\n\\ No newline at end of file\n\u001b[1m--- a\u001b[0m\n\u001b[1m+++ b\u001b[0m\n\u001b[36m@@ -1,3 +1,5 @@\u001b[0m\n\u001b[31m-one\u001b[0m\n\u001b[31m-two\u001b[0m\n\u001b[31m-three\u001b[0m\n\\ No newline at end of file\n\u001b[32m+apple\u001b[0m\n\u001b[32m+banana\u001b[0m\n\u001b[32m+cherry\u001b[0m\n\u001b[32m+apple pie\u001b[0m\n\u001b[32m+Banana split\u001b[0m\n--- a\n+++ b\n@@ -1,8 +1,5 @@\n-a\n-a\n-b\n-B\n-b\n-c\n-c\n-c\n+apple\n+banana\n+cherry\n+apple pie\n+Banana split\n1,8c1,5\n< a\n< a\n< b\n< B\n< b\n< c\n< c\n< c\n---\n> apple\n> banana\n> cherry\n> apple pie\n> Banana split\n1,8c1,5\n< a\n< a\n< b\n< B\n< b\n< c\n< c\n< c\n---\n> apple\n> banana\n> cherry\n> apple pie\n> Banana split\nFiles dup and a.txt differ\n0\nbanana\nBanana split\na.txt:2:banana\na.txt:5:Banana split\n2\n1\nbanana\nBanana split\nmain.c\nnone\nsub\ntest_util.c\nutil.c\nutil.h\nvoid\nmain.c\nnone/\nsub/\ntest_util.c\nutil.c\nutil.h\nvoid/\n",
+"err": "",
 "status": 0
 },
 "tools: cp": {
@@ -1117,6 +1687,11 @@
 "err": "",
 "status": 0
 },
+"tools: printf rounds to the even digit": {
+"out": "0 2 2 0.2 1.12 2e+01 1.12\n",
+"err": "",
+"status": 0
+},
 "tools: realpath": {
 "out": "R/a.txt\nR/a.txt\nR/tree\nR/a.txt\nR/nosuch\n1\n1\nR/nosuch/x\n/\n1\n1\n",
 "err": "realpath: nosuch: No such file or directory\nrealpath: nosuch/x: No such file or directory\nrealpath: missing operand\nTry 'realpath --help' for more information.\nrealpath: loop: Too many levels of symbolic links\n",
@@ -1289,6 +1864,21 @@
 },
 "tools: yes and true": {
 "out": "y\ny\na b\n0\n1\n0\n",
+"err": "",
+"status": 0
+},
+"unzip: unzip and what is damaged or not there": {
+"out": "9\nArchive:  a.zip\n11\nArchive:  a.zip\n extracting: b                       \n11\n10\nArchive:  csv\n9\nArchive:  empty\n9\n9\n0\n1\nid,name,qty\n1,ann,31\n2\n2\nArchive:  b.zip\n1\n81\n50\na/\nb\n",
+"err": "unzip:  cannot find or open nosuch, nosuch.zip or nosuch.ZIP.\ncaution: filename not matched:  nosuch\ncaution: filename not matched:  nosuch\nUnZip 6.00 of 20 April 2009, by Info-ZIP.  Maintained by C. Spieler.  Send\nbug reports using http://www.info-zip.org/zip-bug.html; see README for details.\n\nUsage: unzip [-Z] [-opts[modifiers]] file[.zip] [list] [-x xlist] [-d exdir]\n  Default action is to extract files in list, except those in xlist, to exdir;\n  file[.zip] may be a wildcard.  -Z => ZipInfo mode (\"unzip -Z\" for usage).\n\n  -p  extract files to pipe, no messages     -l  list files (short format)\n  -f  freshen existing files, create none    -t  test compressed archive data\n  -u  update files, create if necessary      -z  display archive comment only\n  -v  list verbosely/show version info       -T  timestamp archive to latest\n  -x  exclude files that follow (in xlist)   -d  extract files into exdir\nmodifiers:\n  -n  never overwrite existing files         -q  quiet mode (-qq => quieter)\n  -o  overwrite files WITHOUT prompting      -a  auto-convert any text files\n  -j  junk paths (do not make directories)   -aa treat ALL files as text\n  -U  use escapes for all non-ASCII Unicode  -UU ignore any Unicode fields\n  -C  match filenames case-insensitively     -L  make (some) names lowercase\n  -X  restore UID/GID info                   -V  retain VMS version numbers\n  -K  keep setuid/setgid/tacky permissions   -M  pipe through \"more\" pager\n  -O  CHARSET  specify a character encoding for DOS, Windows and OS/2 archives\n  -I  CHARSET  specify a character encoding for UNIX and other archives\n\nSee \"unzip -hh\" or unzip.txt for more help.  Examples:\n  unzip data1 -x joe   => extract all files except joe from zipfile data1.zip\n  unzip -p foo | more  => send contents of foo.zip via pipe into program more\n  unzip -fo foo ReadMe => quietly replace existing ReadMe if archive file newer\n  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of csv or\n        csv.zip, and cannot find csv.ZIP, period.\n  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of empty or\n        empty.zip, and cannot find empty.ZIP, period.\n[b.zip]\n  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of b.zip or\n        b.zip.zip, and cannot find b.zip.ZIP, period.\nwarning [b.zip]:  18 extra bytes at beginning or within zipfile\n  (attempting to process anyway)\nb                       bad CRC f6218572  (should be 98ad9e33)\nb                       bad CRC f6218572  (should be 98ad9e33)\nwarning [b.zip]:  zipfile is empty\nerror:  cannot delete old k/a\n        Is a directory\n",
+"status": 0
+},
+"unzip: unzip asks before it replaces something": {
+"out": "Archive:  a.zip\n1\nold\nold\nArchive:  a.zip\n  inflating: a                       \n0\n==> a <==\napple\n\n==> b <==\nold\nArchive:  a.zip\n  inflating: a                       \n  inflating: b                       \n==> a <==\napple\n\n==> b <==\nid,name,qty\nArchive:  a.zip\n0\nold\nold\n0\na\na.txt\na.zip\nb\nbin\nc\ncrlf\ncsv\ndup\nempty\nini\nn.txt\nnoeol\nt.sh\ntab\ntree\nu.txt\nzero\nold\n==> b <==\nid,name,qty\n\n==> c <==\napple\nArchive:  a.zip\n0\nold\nold\nArchive:  a.zip\n  inflating: a                       \n  inflating: b                       \n==> a <==\napple\n\n==> b <==\nid,name,qty\n",
+"err": "replace a? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\nreplace a? [y]es, [n]o, [A]ll, [N]one, [r]ename: replace b? [y]es, [n]o, [A]ll, [N]one, [r]ename: replace a? [y]es, [n]o, [A]ll, [N]one, [r]ename: replace a? [y]es, [n]o, [A]ll, [N]one, [r]ename: replace a? [y]es, [n]o, [A]ll, [N]one, [r]ename: error:  invalid response [maybe]\nreplace a? [y]es, [n]o, [A]ll, [N]one, [r]ename: new name: replace b? [y]es, [n]o, [A]ll, [N]one, [r]ename: ",
+"status": 0
+},
+"unzip: unzip lists and unpacks": {
+"out": "Archive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2023-11-14 22:13   d/\n       43  2023-11-14 22:13   d/a.txt\n       46  2023-11-14 22:13   d/csv\n       42  2023-11-14 22:13   中文.txt\n      768  2023-11-14 22:13   tree/bin\n---------                     -------\n      899                     5 files\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2023-11-14 22:13   d/\n       43  2023-11-14 22:13   d/a.txt\n       46  2023-11-14 22:13   d/csv\n       42  2023-11-14 22:13   中文.txt\n      768  2023-11-14 22:13   tree/bin\n---------                     -------\n      899                     5 files\n        0  2023-11-14 22:13   d/\n       43  2023-11-14 22:13   d/a.txt\n       46  2023-11-14 22:13   d/csv\n       42  2023-11-14 22:13   中文.txt\n      768  2023-11-14 22:13   tree/bin\nArchive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2023-11-14 22:13   d/\n       43  2023-11-14 22:13   d/a.txt\n       46  2023-11-14 22:13   d/csv\n       42  2023-11-14 22:13   中文.txt\n---------                     -------\n      131                     4 files\nArchive:  c.zip\na comment\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  2023-11-14 22:13   x\n       46  2023-11-14 22:13   y\n---------                     -------\n       46                     2 files\nArchive:  a.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n---------                     -------\n        0                     0 files\n11\nArchive:  a.zip\n   creating: d/\n  inflating: d/a.txt                 \n extracting: d/csv                   \n  inflating: 中文.txt              \n  inflating: tree/bin                \n0\nd/a.txt 1699999980\ntree/bin 1699999980\nArchive:  c.zip\na comment\n extracting: o/x                     \n  inflating: o/y                     \no:\nx\ny\n\no2:\nx\ny\nsame\nArchive:  a.zip\n extracting: o3/d/csv                \nArchive:  a.zip\n  inflating: o5/d/a.txt              \n  inflating: o5/tree/bin             \nArchive:  a.zip\n  inflating: o6/a.txt                \n extracting: o6/csv                  \n  inflating: o6/中文.txt           \n  inflating: o6/bin                  \na.txt\nbin\ncsv\n中文.txt\nArchive:  a.zip\n0\nid,name,qty\n1,ann,30\n2,bob,4\n3,cy,100\n4,ann,7\n89\nid,name,qty\n",
 "err": "",
 "status": 0
 }

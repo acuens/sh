@@ -20,11 +20,11 @@ int ash_i_dir_list(ash_call *c, const char *path, ash_ent ***out, size_t *count)
     ash_ent **v = NULL, *u;
     ash_ent x;
     size_t n = 0;
-    int e = ash_i_dir_open(c->sh, path, &d);
+    int r, e = ash_i_dir_open(c->sh, path, &d);
     *out = NULL, *count = 0;
     if (e) return e;
-    while (!e && ash_i_dir_next(d, &x) > 0) {
-        u = (ash_ent *)ash_i_anew(&c->sh->mem, sizeof *u);
+    while ((r = ash_i_dir_next(d, &x)) != 0) { /* below 0: no memory for the name */
+        u = r < 0 ? NULL : (ash_ent *)ash_i_anew(&c->sh->mem, sizeof *u);
         if (!u || !(u->name = ash_i_adup(&c->sh->mem, x.name, strlen(x.name))) || (!(n & (n - 1)) && !(v = (ash_ent **)ash_i_anew(&c->sh->mem, (n ? 2 * n : 1) * sizeof *v)))) {
             e = E_NOMEM;
             break;
@@ -232,7 +232,7 @@ enum { L_a = 1, L_A = 2, L_l = 4, L_1 = 8, L_R = 16, L_S = 32, L_t = 64, L_r = 1
 typedef struct ls {
     ash_call *c;
     int64_t now;
-    int shown, columns;
+    int shown, columns, color;
 } ls;
 typedef struct item {
     const char *name;
@@ -259,6 +259,26 @@ static const char *text(ash_call *c, uint64_t v, int what) { /* 0, 1: the name o
     return s;
 }
 static size_t name_width(const char *s) { return (size_t)ash_i_widths(s, strlen(s)); }
+static void colored(ls *l, const item *x, int in) { /* its name; in: it is in c->path */
+    ash_call *const c = l->c;
+    ash_buf *const p = c->path;
+    const char *const name = x->name, *const dot = strrchr(name, '.'), *how = NULL;
+    const size_t len = p->n;
+    ash_stat st;
+    if (!l->color) {
+    } else if (x->st.type == 'd') {
+        how = "1;34";
+    } else if (x->st.type == 'l') {
+        if (in) ash_i_push_name(p, name);
+        how = ash_i_stat(c->sh, in ? ash_i_xstr(c, p) : name, 1, &st) ? "1;37;41" : "1;36";
+        if (in) p->p[p->n = len] = 0;
+    } else if (x->st.type == 'f' && x->st.mode & 0111) {
+        how = "1;32";
+    } else if (dot && ash_i_index("gz\0zst\0tar\0tgz\0zip\0xz\0bz2\0" "7z\0", dot + 1, strlen(dot + 1)) >= 0) {
+        how = "1;31";
+    }
+    ash_i_paint(c, how, name, strlen(name));
+}
 static void show_items(ls *l, item **v, size_t n, int total) { /* c->path: the directory, when total */
     ash_call *const c = l->c;
     const unsigned o = c->o;
@@ -284,7 +304,8 @@ static void show_items(ls *l, item **v, size_t n, int total) { /* c->path: the d
         for (i = 0; i < rows; i++) {
             for (k = i; k < n; k += rows) {
                 const char m = o & (L_F | L_p) && v[k]->st.type == 'd' ? '/' : ' ';
-                ash_i_outf(c, "%s%c", v[k]->name, m);
+                colored(l, v[k], total);
+                ash_i_outc(c, m);
                 ash_i_outf(c, "%*s", k + rows < n ? (int)(wide - name_width(v[k]->name)) - 1 : 0, "");
             }
             ash_i_outc(c, '\n');
@@ -302,7 +323,7 @@ static void show_items(ls *l, item **v, size_t n, int total) { /* c->path: the d
             for (k = 0; k < 4; k++) ash_i_outf(c, k == 1 || k == 2 ? " %-*s" : " %*s", w[k], x->f[k]);
             ash_i_date_ns(c, &c->out, age < 0 || age > 15778476 * NS_IN_S ? " %b %e  %Y " : " %b %e %H:%M ", x->st.mtime);
         }
-        ash_i_outs(c, x->name);
+        colored(l, x, total);
         if (o & (L_l | L_n) && t == 'l') {
             ash_buf *const p = c->path, b = *p;
             const size_t len = b.n;
@@ -345,7 +366,7 @@ static void ls_dir(ls *l, int head) {
         p[k++] = x = (item *)ash_i_xnew(c, sizeof *x);
         x->name = name;
         if (i >= 2) x->st = v[i - 2]->st, x->st.type = v[i - 2]->type;
-        if (i < 2 || !x->st.type || (!v[i - 2]->has_stat && o & (L_l | L_n | L_S | L_t | L_F))) {
+        if (i < 2 || !x->st.type || (!v[i - 2]->has_stat && (l->color || o & (L_l | L_n | L_S | L_t | L_F)))) {
             ash_i_push_name(b, name);
             e = ash_i_stat(c->sh, ash_i_xstr(c, b), 0, &x->st);
             if (e) c->bad = 1, ash_i_err(c, "cannot access '%s': %e", b->p, e), c->bad = 2;
@@ -372,7 +393,8 @@ FN(ls) {
     unsigned o;
     memset(&l, 0, sizeof l);
     c->bad = 2, l.c = c, l.now = ash_i_now();
-    o = ash_i_opts(c, "aAl1R(St)rhd(Fp)n\1?", "all=a,almost-all=A,recursive=R,reverse=r,human-readable=h,directory=d,classify=F,file-type=p,numeric-uid-gid=n,color=\1");
+    o = ash_i_opts(c, "aAl1R(St)rhd(Fp)nG\1?", "all=a,almost-all=A,recursive=R,reverse=r,human-readable=h,directory=d,classify=F,file-type=p,numeric-uid-gid=n,color=\1");
+    l.color = ash_i_color(c, c->oa[0] && !*c->oa[0] ? "always" : c->oa[0]);
     if (c->sh->fd[1] && c->sh->fd[1]->tty && !(o & (L_l | L_n | L_1))) l.columns = ash_i_columns(c->sh->fd[1]);
     if (!c->argc) c->argv[c->argc++] = ash_i_xdup(c, ".", 1);
     p = (item **)ash_i_xnew(c, (size_t)c->argc * sizeof *p);
@@ -508,6 +530,19 @@ typedef struct copy {
     char *from0, *to0;
 } copy;
 
+/* Windows: scripts written for MSYS2 say `mv dir/tool bin/tool` of a tool.exe. Only when there is no `tool`. */
+static int is_exe(const char *s) {
+    const size_t n = strlen(s);
+    return n > 4 && s[n - 4] == '.' && (s[n - 3] | 32) == 'e' && (s[n - 2] | 32) == 'x' && (s[n - 1] | 32) == 'e';
+}
+static char *as_exe(ash_call *c, char *s) { /* its name with .exe, or s itself */
+    const size_t n = strlen(s);
+    ash_stat st;
+    char *t;
+    if (!ASH_WIN || !n || strchr("/\\.", s[n - 1]) || is_exe(s) || ash_i_stat(c->sh, s, 0, &st) != E_NOENT) return s;
+    t = ash_i_xfmt(c, "%s.exe", s);
+    return !ash_i_stat(c->sh, t, 0, &st) && st.type == 'f' ? t : s;
+}
 static int is_same(const ash_stat *a, const ash_stat *b) { return a->dev == b->dev && a->ino == b->ino && (a->ino || a->dev); }
 static void copy_data(copy *k, const char *from, const char *to, const ash_stat *src) {
     ash_call *const c = k->c;
@@ -673,7 +708,7 @@ static int each(copy *k, void (*one)(void *, const ash_ent *)) {
     }
     k->to = ash_i_xbuf(c);
     for (i = 0; i < c->argc; i++) {
-        char *const a = c->argv[i];
+        char *const a = c->name[0] == 'l' ? c->argv[i] : as_exe(c, c->argv[i]);
         const char *const base = ash_i_base(a);
         size_t n = strlen(a);
         while (c->name[0] == 'm' && n > 1 && n > ash_i_root_len(a) && a[n - 1] == '/') a[--n] = 0;
@@ -681,6 +716,7 @@ static int each(copy *k, void (*one)(void *, const ash_ent *)) {
         k->to->n = 0, k->have_top = 0;
         ash_i_puts(k->to, dir);
         if (is_dir && strncmp(base, "..", 2)) ash_i_push_name(k->to, ash_i_xdup(c, base, strcspn(base, "/")));
+        if (a != c->argv[i] && !is_dir && *dir && !is_exe(dir) && dir[strlen(dir) - 1] != '/' && (ash_i_stat(c->sh, dir, 1, &st) || st.type == 'f')) ash_i_puts(k->to, ".exe");
         ash_i_xstr(c, k->to);
         one(k, &NONE);
         ash_i_more(c);
@@ -789,6 +825,7 @@ FN(chmod) {
     if (k < 2) ash_i_misuse(c, "missing operand after '%s'", c->argv[0]);
     if (ash_i_mode(c->oa[0] = c->argv[0], 0, 0, 0, &mode)) ash_i_misuse(c, "invalid mode: '%s'", c->argv[0]);
     c->argv++, c->argc--;
+    for (i = 0; i < c->argc; i++) c->argv[i] = as_exe(c, c->argv[i]);
     walk_all(c, chmod_one, c);
     return c->st;
 }

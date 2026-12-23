@@ -172,3 +172,7 @@ mkdir s; head -c 5000 bin >s/f; ln s/f s/g; du -b s | wc -l; du -ab s | wc -l; d
 sed 'r tree' a.txt; echo $?; sed '2R tree' a.txt; echo $?; sed 'r nosuch' noeol; sed 'R a.txt' noeol; echo; echo $?
 ### sed queues what comes after a line
 printf x >x; : >e; for i in 'r nosuch' 'r e' 'R nosuch' 'R e' 'R x' '$R x' '3r x' '3R a.txt' '1R a.txt;1R x;1R x;1R a.txt' '3a\' '$!N;R a.txt' 'R x;q'; do echo "== $i"; sed "$i" noeol; done; sed '3r nosuch' noeol a.txt; sed -n 'R x' noeol; sed -s '$r x' noeol noeol
+### colors
+diff --color=always a.txt noeol; diff -u --color=always --label a --label b a.txt noeol; diff -u --color=always --label a --label b noeol a.txt; diff -u --color --label a --label b dup a.txt; diff --color=auto dup a.txt; diff --color=never dup a.txt; diff -q --color=always dup a.txt; diff --color=always a.txt a.txt; echo $?; grep --color an a.txt; grep --color=auto -n an a.txt noeol; grep --colour=never -c an a.txt; grep --color=always zzz a.txt; echo $?; NO_COLOR=1 grep --color=auto an a.txt; ls --color=auto tree; ls --color=never -F tree
+### printf rounds to the even digit
+printf "%.0f %.0f %.0f %.1f %.2f %.0e %.3g\n" 0.5 1.5 2.5 0.25 1.125 25 1.125

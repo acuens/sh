@@ -1,0 +1,74 @@
+### alias: where one counts [noerr]
+shopt -s expand_aliases
+alias ll='echo LL' e=echo hi='echo hi ' there=THERE
+ll a b; e x; hi there; hi e e
+alias
+alias ll e
+alias nosuch; echo "st=$?"
+alias rec='rec x'; rec 2>/dev/null; echo "rec=$?"
+alias a1='a2 1' a2='a1 2'
+a1 2>/dev/null; echo $?
+alias f='for i in 1 2; do' t='time ' n='! ' em='' cm='echo c #'
+f echo $i; done
+em
+em e after-empty
+cm hidden
+if e in-if; then e in-then; fi | ll pipe; x=1 e assigned; >/dev/null e nothing
+echo $(e sub; ll sub2) `e tick` "$(e quoted)"; echo $(( $(e 3) + 4 ))
+fn() { ll in-fn "$@"; for i in 1; do e loop; done; }
+fn z
+alias two='echo one
+echo two'
+two
+type ll; type -t ll; command -v ll; \e escaped 2>&1 | head -1; 'e' q 2>&1 | head -1
+unalias ll; type ll 2>&1; unalias ll; echo $?
+alias q="echo 'open"; q close'
+cat <<A
+$(e in-here) `e tick-here`
+A
+e a; e b; e c;e d;e e
+(e sub; alias e='echo NEW'; eval 'e x'); e outside
+case x in x) e in-case;; esac
+{ e grp; }
+alias 'bad name=x' 'g$=1'; echo $?
+unalias -a; alias; echo end
+unalias; echo $?
+alias z='echo '"'"'it s'"'"' "q" $x'; alias z
+### alias: one line is read before any of it runs
+shopt -s expand_aliases
+alias e='echo one'; e same line 2>/dev/null
+e next line
+eval 'alias e="echo two"; e in eval'
+eval 'e in the next eval'
+f() { e fixed when it was read; }; alias e='echo three'
+f; e
+echo "$(alias k='echo k'; k 2>/dev/null; echo $?)"
+. <(echo 'alias s="echo sourced"'; echo 's yes'); s here
+### alias: names and values [noerr]
+shopt -s expand_aliases
+alias a.b='echo dot' '%x=echo percent' @='echo at'; a.b; %x; @
+alias n='echo a; echo b' p='echo p |' r='>f echo' o='{ echo o' ; n c; p cat; r into; cat f; o; }
+alias v='x=5'; v; echo $x; alias w='x=6 env'; w | grep ^x=
+alias d='cat <<E'; d
+text $x
+E
+alias s1='echo ' s2='s3 ' s3='three' s4='echo'; s1 s2 s3; s4 s3
+alias l='l'; l; echo $?; alias m='\m'; m; echo $?
+alias if2='if true; then echo yes' fi2='fi'; if2; fi2
+alias long="$(printf 'echo %0500d' 7)"; long | wc -c
+alias -p | head -n 3; alias; unalias -a; alias; unalias nosuch; echo $?
+### alias: as text of an alias ends in the middle [noerr]
+shopt -s expand_aliases
+alias q="echo 'a" b='echo "$(echo' c='echo $((1+' g='for i in a b; do echo'
+q  b'
+b in)"
+c 2))
+g $i; done
+alias arr='a=(1 2'; arr 3); echo ${a[@]}
+alias ca='case x in x)'; ca echo c;; esac
+### globstar: links and levels [linux]
+mkdir -p g/{a/b/c/d,x/a/b,.h/z,l0} && cd g && touch a/f a/b/f a/b/c/f x/f x/a/b/f .h/f .h/z/f f && ln -s ../a x/la && ln -s .. a/b/up && ln -s f lf && ln -s nowhere dead
+shopt -s globstar
+for p in '**' '**/' '**/f' '**/b/**' 'a/**' 'a/**/' '**/**' '**/**/f' '**/**/**' '**/**/' 'a**' '**f' '**/la/**' '**/la/' 'x/la/**' '**/b/**/f' './**' './**/f' '**/.h' '.h/**' '**/up/**' '*/**/' '**/*' '**/*/' 'a/**/b/**/f' '/tmp/none/**' 'l0/**' 'l0/**/' '**/lf' '**/dead' '**/[b]/' '**/../f' 'a//**' 'nosuch/**' '**/b/up' '**/b/up/'; do echo "$p => " $p; done
+shopt -s dotglob; echo dot **/f; echo dot **
+shopt -s nullglob; echo null **/zz a/**/zz

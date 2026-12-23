@@ -43,7 +43,7 @@ int main(void) {
     m.in = "3\n1\n2\n", m.in_n = 6;
     ash_opts_init(&o);
     o.env = ENV, o.arg0 = "app", o.allow = ALLOW;
-    CHECK(!strcmp(ash_version(), ASH_VERSION) && !strcmp(ash_version(), "1.0.0"));
+    CHECK(!strcmp(ash_version(), ASH_VERSION) && !strcmp(ash_version(), "1.1.0"));
     CHECK(!ash_open(&sh, &o));
     ash_io_memory(&io, &m);
     CHECK(!ash_set_io(sh, &io) && !ash_register_builtin(sh, "sum", sum, &lines) && !ash_set_args(sh, 2, ARGS));

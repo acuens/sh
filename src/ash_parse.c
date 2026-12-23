@@ -17,6 +17,8 @@ enum { R_LBRACE, R_IF, R_FOR, R_CASE, R_WHILE, R_UNTIL, R_COND, R_FUNCTION, R_TH
 static int at(const ash_parser *p, size_t k) { return k < p->n ? p->s[k] : 0; }
 
 static void next(ash_parser *p);
+static int alias(ash_parser *p);
+static const char *source(ash_parser *p, size_t from, size_t to);
 static ash_word *word(ash_parser *p, int mode, int q);
 static ash_node *list(ash_parser *p, int nl);
 static ash_node *command(ash_parser *p);
@@ -62,11 +64,13 @@ static ASH_NORETURN void at_end(ash_parser *p, int line, int close) {
 static const char *adup(ash_parser *p, const char *s, size_t n);
 static ASH_NORETURN void unexpected(ash_parser *p) {
     size_t a = p->tok_at, e = a;
+    const char *s;
     if (p->tok == K_EOF) at_end(p, p->line + !(p->n && p->s[p->n - 1] == '\n'), 0); /* as if it were on a line of its own */
-    while (a && p->s[a - 1] != '\n') a--;
     while (e < p->n && p->s[e] != '\n') e++;
     tell(p, p->tok_line, "syntax error near unexpected token `%s'", p->tok == K_NL ? "newline" : adup(p, p->s + p->tok_at, p->i - p->tok_at));
-    tell(p, p->tok_line, "`%s'", adup(p, p->s + a, e - a));
+    for (s = source(p, 0, e); a && s[a - 1] != '\n'; a--) {
+    }
+    tell(p, p->tok_line, "`%s'", s + a);
     fail(p);
 }
 /* Text read twice, or searched for what was not there: bounded, or 64 times $(( would take for ever. */
@@ -146,20 +150,25 @@ static ash_word *built(ash_parser *p, build *b) {
 
 /* ------------------------------------------------------------------ $ and ` */
 
+/* back to k in everything but where in the text it is, which may be another one by now */
+static void back_to(ash_parser *p, ash_parser *k) {
+    k->i = p->i, k->line = p->line, k->s = p->s, k->n = p->n, k->own = p->own, k->seg = p->seg, k->pieces = p->pieces, k->saw = p->saw;
+    *p = *k;
+}
+static void inner(ash_parser *k) { /* a text of its own */
+    k->i = k->seg = 0, k->own = NULL, k->pieces = NULL, k->inner = 1, k->blank = 0, k->act0 = k->sh->act_n;
+}
+static void outer(ash_parser *p, const ash_parser *k) { p->saw |= k->saw, p->sh->act_n = k->act0; } /* that text is read */
 static ash_node *subst(ash_parser *p) { /* behind $( or <( */
-    const ash_parser k = *p;
+    ash_parser k = *p;
     ash_node *n;
-    size_t i;
-    int line;
     enter(p);
     p->here = NULL, p->no_as = p->re_next = 0;
     next(p);
     n = list(p, 1);
     if (p->tok == K_EOF) at_end(p, p->line, ')');
     if (p->tok != K_RP) unexpected(p);
-    i = p->i, line = p->line;
-    *p = k;
-    p->i = i, p->line = line;
+    back_to(p, &k);
     return n;
 }
 static void backtick(ash_parser *p, build *b, int q, int dq) {
@@ -183,23 +192,32 @@ static void backtick(ash_parser *p, build *b, int q, int dq) {
     }
     p->i++, p->depth--;
     if (t->err) nomem(p);
-    k.s = adup(p, ash_i_str(t) + from, k.n = t->n - from), k.i = 0;
+    k.s = adup(p, ash_i_str(t) + from, k.n = t->n - from);
+    inner(&k);
     t->n = from;
     k.here = NULL, k.no_as = k.re_next = 0;
     next(&k);
     t2->cmd = list(&k, 1);
     if (k.tok != K_EOF) unexpected(&k);
+    outer(p, &k);
 }
 /* $((...)) and ((...)), at what is inside; NULL: it does not end in )), so it is something else */
 static ash_word *arith(ash_parser *p, size_t skip) {
     const ash_parser k = *p;
+    const size_t from = p->i + skip;
     ash_word *w = NULL;
     jmp_buf here;
-    p->out = &here, p->quiet = 1, p->i += skip;
+    p->out = &here, p->quiet = p->dry = 1, p->saw = 0, p->i = from;
     if (!ASH_CATCH(here)) {
         enter(p);
         w = word(p, W_ARITH, 1);
-        p->out = k.out, p->quiet = k.quiet, p->depth = k.depth;
+        if (p->saw && !k.dry) { /* a command inside of it begins with an alias: now for good */
+            *p = k;
+            p->prog->text.n = p->text_n, p->i = from;
+            enter(p);
+            w = word(p, W_ARITH, 1);
+        }
+        p->out = k.out, p->quiet = k.quiet, p->dry = k.dry, p->saw |= k.saw, p->depth = k.depth;
         return w;
     }
     w = NULL;
@@ -282,7 +300,7 @@ static void braces(ash_parser *p, build *b, int q) {
             if (c == '\n') p->line++;
         }
         t->op = '!', t->idx = NULL;
-        t->s = adup(p, p->s + from, p->i - from);
+        t->s = source(p, from, p->i);
     }
 out:
     p->depth--;
@@ -567,7 +585,8 @@ static void read_here(ash_parser *p) {
             tell(p, MAX(p->line - !open, 1), "warning: here-document at line %d delimited by end-of-file (wanted `%s')", MAX(line - 1, 1), h->end);
             if (b->n > from && open) b->n--;
         }
-        k.s = adup(p, ash_i_str(b) + from, k.n = b->n - from), k.i = 0;
+        k.s = adup(p, ash_i_str(b) + from, k.n = b->n - from);
+        inner(&k);
         b->n = from;
         if (h->quoted) {
             build x;
@@ -576,6 +595,7 @@ static void read_here(ash_parser *p) {
             h->w = built(p, &x);
         } else {
             h->w = word(&k, W_HERE, 1);
+            outer(p, &k);
         }
     }
     p->here = NULL;
@@ -706,7 +726,71 @@ static void expect_tok(ash_parser *p, int tok) {
 static void newlines(ash_parser *p) {
     while (p->tok == K_NL) next(p);
 }
-static const char *source(ash_parser *p, size_t from, size_t to) { return adup(p, p->s + from, to - from); }
+static const char *source(ash_parser *p, size_t from, size_t to) {
+    char *r;
+    const ash_piece *t;
+    if (from >= p->seg) return adup(p, p->s + from, to - from);
+    r = (char *)anew(p, to - from + 1);
+    if (to > p->seg) memcpy(r + (p->seg - from), p->s + p->seg, to - p->seg);
+    for (t = p->pieces; t && t->from + t->n > from; t = t->prev) {
+        const size_t a = MAX(from, t->from), e = MIN(to, t->from + t->n);
+        if (a < e) memcpy(r + (a - from), t->s + (a - t->from), e - a);
+    }
+    return r;
+}
+
+/* The word ahead is an alias: what it stands for is read in its place, and what follows is ahead then. The
+ * text is written in front of what is left, where there is room, for all that is read already is copied into
+ * a piece: a text costs its length once, however many aliases are in it. Offsets go on as if it had been
+ * there from the start. An alias is not looked at inside its own text, which reaches to where as many bytes
+ * are left as there were behind the word. */
+static int alias(ash_parser *p) {
+    ash_shell *const sh = p->sh;
+    const size_t at = p->tok_at, rest = p->n - p->i, end = p->prev_end;
+    const ash_item *a;
+    size_t m, have, i;
+    char *s;
+    int k;
+    if (!sh->aliases.n || !(sh->shopts & S_ALIASES) || p->tok != K_WORD || p->kw >= 0 || p->as || !p->word->lit) return 0;
+    if (!(a = ash_i_find(&sh->aliases, p->word->lit))) return 0;
+    while (sh->act_n > p->act0 && p->n - at <= sh->act[sh->act_n - 1].rest) sh->act_n--;
+    for (k = p->act0; k < sh->act_n; k++)
+        if (sh->act[k].id == a->id) return 0;
+    if (p->dry) return p->saw = 1, 0;
+    m = strlen(a->val);
+    waste(p, m + 16);
+    if (sh->act_n == sh->act_cap) {
+        const int cap = sh->act_cap ? sh->act_cap * 2 : 8;
+        ash_active *const v = (ash_active *)ash_i_realloc(sh->act, (size_t)cap * sizeof *v);
+        if (!v) nomem(p);
+        sh->act = v, sh->act_cap = cap;
+    }
+    sh->act[sh->act_n].id = a->id, sh->act[sh->act_n++].rest = rest;
+    if (at > p->seg) {
+        ash_piece *const t = (ash_piece *)anew(p, sizeof *t);
+        t->from = p->seg, t->n = at - p->seg, t->s = adup(p, p->s + p->seg, t->n);
+        t->prev = p->pieces, p->pieces = t, p->seg = at;
+    }
+    have = p->own ? (size_t)(p->s - p->own) + p->i : 0;
+    if (!p->own || have < at + m) {
+        have = at + m + rest + 256;
+        if (!(s = (char *)(p->inner ? ash_i_anew(&p->prog->mem, have + rest + 1) : ash_i_alloc(have + rest + 1)))) nomem(p);
+        memcpy(s + have, p->s + p->i, rest);
+        if (!p->inner) ash_i_free(p->own);
+        p->own = s;
+    }
+    memcpy(p->own + (have - m), a->val, m);
+    p->s = p->own + (have - m - at), p->i = at, p->n = at + m + rest;
+    for (i = 0; i < m; i++) p->line -= a->val[i] == '\n';
+    if (m && (a->val[m - 1] == ' ' || a->val[m - 1] == '\t')) p->blank = 1, p->next_at = rest;
+    next(p);
+    p->prev_end = end;
+    return 1;
+}
+static void aliases(ash_parser *p) {
+    while (alias(p)) {
+    }
+}
 
 /* ------------------------------------------------------------------ commands */
 
@@ -763,6 +847,12 @@ static ash_node *simple(ash_parser *p) {
     ash_redir **re = &n->re;
     const size_t from = p->tok_at;
     for (;;) {
+        if (!n->w) {
+            aliases(p); /* behind x=1 and >file, too */
+        } else if (p->blank && p->tok == K_WORD && p->n - p->tok_at <= p->next_at) {
+            p->blank = 0;
+            aliases(p);
+        }
         if (p->tok == K_REDIR) {
             *re = redir(p);
             re = &(*re)->next;
@@ -980,6 +1070,7 @@ static ash_node *compound(ash_parser *p) {
 static ash_node *command(ash_parser *p) {
     ash_node *n;
     ash_redir **end;
+    aliases(p);
     if (p->tok != K_LP && (unsigned)p->kw > R_FUNCTION) return simple(p);
     enter(p);
     n = compound(p);
@@ -992,6 +1083,7 @@ static ash_node *pipeline(ash_parser *p) {
     ash_node *n, *t = NULL, **end;
     int neg = 0, many = 0;
     for (;; next(p)) {
+        aliases(p);
         if (p->kw == R_NOT) {
             neg ^= 1, many = 1;
         } else if (!t && p->kw == R_TIME) {
@@ -1025,6 +1117,8 @@ static ash_node *list(ash_parser *p, int nl) {
     for (;;) {
         ash_node *n, **more;
         if (nl) newlines(p);
+        aliases(p);
+        if (nl) newlines(p);
         if (p->tok == K_EOF || p->tok == K_RP || p->tok == K_NL || (p->tok >= K_DSEMI && p->tok <= K_DSEMIAMP) || (p->kw >= R_THEN && p->kw <= R_RBRACE)) break;
         n = pipeline(p);
         if (p->tok == K_AND || p->tok == K_OR) {
@@ -1052,32 +1146,42 @@ static ash_node *list(ash_parser *p, int nl) {
 
 void ash_i_parse_init(ash_parser *p, ash_shell *sh, const char *s, size_t n, int line) {
     memset(p, 0, sizeof *p);
-    p->sh = sh, p->s = s, p->n = n, p->line = line;
+    p->sh = sh, p->s = s, p->n = n, p->line = line, p->act0 = sh->act_n;
     (void)ash_i_spend(sh, n);
+}
+void ash_i_parse_done(ash_parser *p) {
+    ash_i_free(p->own);
+    p->own = NULL, p->sh->act_n = p->act0;
 }
 
 int ash_i_parse(ash_parser *p, ash_prog **out) {
     ash_prog *const g = (ash_prog *)ash_i_zalloc(sizeof *g);
     jmp_buf env;
     *out = NULL;
-    p->err = p->incomplete = p->depth = p->no_as = p->re_next = 0;
+    p->err = p->incomplete = p->depth = p->no_as = p->re_next = p->blank = 0;
     p->here = NULL, p->out = &env, p->prog = g;
+    p->s += p->i, p->n -= p->i, p->i = p->seg = 0, p->pieces = NULL; /* offsets are those in this command */
     if (!g) {
         ash_i_oom(p->sh);
         return p->err = 1, -1;
     }
     g->refs = 1;
     if (!ASH_CATCH(env)) {
-        do next(p);
-        while (p->tok == K_NL);
-        if (p->tok != K_EOF) {
+        do {
+            do next(p);
+            while (p->tok == K_NL);
+            if (p->tok == K_EOF) break;
             g->root = list(p, 0);
-            if ((p->tok != K_NL && p->tok != K_EOF) || !g->root) unexpected(p);
+            if (p->tok != K_NL && p->tok != K_EOF) unexpected(p);
+        } while (!g->root); /* an alias for nothing */
+        if (g->root) {
             ash_i_bfree(&g->text);
             ash_i_bfree(&g->atoms);
             *out = g;
             return 1;
         }
+    } else {
+        p->err = 1; /* also when it was inside of `...` */
     }
     ash_i_prog_unref(g);
     p->prog = NULL;

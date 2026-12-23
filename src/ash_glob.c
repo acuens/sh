@@ -43,6 +43,28 @@ int ash_i_class(const char *name, size_t n, uint32_t c) {
     return i < 0 ? -1 : (ash_i_kind(c) & MASK[i]) != 0;
 }
 
+uint32_t ash_i_escape(const char **s, const char *e, int *plain) {
+    static const char FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
+    const int ch = (uint8_t)**s, base = ch == 'x' ? 16 : 8;
+    const char *const p = ch ? strchr(FROM, ch) : NULL, *q = *s + (ch == 'x'), *const from = q;
+    uint32_t v = 0;
+    *plain = 0;
+    if (p) {
+        ++*s;
+        return (uint8_t)TO[p - FROM];
+    }
+    for (; q < e && q - from < (base == 8 ? 3 : 2) && ash_i_class("xdigit", 6, (uint8_t)*q) > 0; q++) {
+        const uint32_t d = (uint32_t)(IS_DIGIT(*q) ? *q - '0' : (*q & 15) + 9);
+        if (d >= (uint32_t)base) break;
+        v = v * (uint32_t)base + d;
+    }
+    if (q > from) {
+        *s = q, v &= 255;
+        return v < 128 ? v : ASH_BAD_CHAR + v;
+    }
+    *plain = 1;
+    return ash_i_char(s, e);
+}
 /* p behind [: whether c is in it (0, 1), and where it ends; below 0: it is wrong */
 int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
     const char *p = *at, *q;
@@ -54,6 +76,12 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
         int n = 0;
         if (p >= e) return -1;
         if (*p == ']' && p != q) break;
+        if (how & M_RUST && *p == '\\' && p + 1 < e && IS_ALPHA(p[1])) { /* \d \s \w and their opposites; \n is in no line */
+            k = (p[1] | 32) == 'd' ? K_DIGIT : (p[1] | 32) == 's' ? K_SPACE : (p[1] | 32) == 'w' ? K_ALNUM : 0;
+            in |= !(ash_i_kind(c) & (unsigned)k || (k == K_ALNUM && c == '_')) == IS_UPPER(p[1]);
+            p += 2;
+            continue;
+        }
         do {
             const char kind = p + 1 < e && *p == '[' ? p[1] : 0;
             q = NULL;
@@ -69,7 +97,8 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
                 p += 2;
                 k = ash_i_class(p, (size_t)(q - p), c);
                 if (k < 0 && !glob) return -2;
-                if (k > 0 || ash_i_class(p, (size_t)(q - p), lo) > 0 || ash_i_class(p, (size_t)(q - p), up) > 0) in = 1;
+                if (how & M_RUST && c > 127) k = 0; /* these are of ASCII alone */
+                else if (k > 0 || ash_i_class(p, (size_t)(q - p), lo) > 0 || ash_i_class(p, (size_t)(q - p), up) > 0) in = 1;
                 p = q + 2;
                 if (n || (p + 1 < e && *p == '-' && p[1] != ']')) return -4;
                 v[0] = 1, v[1] = 0, n = 2;
@@ -81,8 +110,11 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
                 if (p != q) return -3;
                 p = q + 2;
             } else {
-                if (glob && *p == '\\' && p + 1 < e) p++;
-                v[n] = ash_i_char(&p, e);
+                const int esc = *p == '\\' && p + 1 < e;
+                if (esc && how & M_RUST && IS_ALPHA(p[1])) return -4;
+                if (esc && how & (M_GLOB | M_RUST | M_ESC)) p++;
+                if (esc && how & M_ESC) v[n] = ash_i_escape(&p, e, &k);
+                else v[n] = ash_i_char(&p, e);
             }
         } while (!n++ && p + 1 < e && *p == '-' && p[1] != ']' && p++);
         if (n == 1) v[1] = v[0];
@@ -214,8 +246,11 @@ typedef struct walk {
     char **v;
     int n, cap, err;
     size_t bytes;
-    int inner; /* below a **: the directory itself has been named */
+    int inner; /* below a **: the directory itself has been named; 1: the one the pattern begins with */
+    int globbed; /* there was a pattern in front */
     int depth;
+    uint64_t *seen; /* where which ** has been, when there are several: each goes once through a directory */
+    size_t seen_n, seen_cap;
 } walk;
 
 static void found(walk *w) {
@@ -234,6 +269,28 @@ static void found(walk *w) {
     else w->v[w->n++] = s;
 }
 
+static int again(walk *w, const char *rest) {
+    const uint64_t h = (ash_i_hash(ash_i_str(&w->path), w->path.n) + strlen(rest) * 4 + (uint64_t)w->inner) * UINT64_C(0x9e3779b97f4a7c15) | 1;
+    size_t i;
+    if (!strstr(rest, "**")) return 0; /* the last one */
+    if (w->seen_n * 2 >= w->seen_cap) {
+        const size_t cap = w->seen_cap ? w->seen_cap * 2 : 256;
+        uint64_t *const t = (uint64_t *)ash_i_zalloc(cap * sizeof *t);
+        if (!t) return w->err = 1;
+        for (i = 0; i < w->seen_cap; i++)
+            if (w->seen[i]) {
+                size_t k = (size_t)(w->seen[i] >> 32) & (cap - 1);
+                while (t[k]) k = (k + 1) & (cap - 1);
+                t[k] = w->seen[i];
+            }
+        ash_i_free(w->seen);
+        w->seen = t, w->seen_cap = cap, w->bytes += cap * 4;
+    }
+    for (i = (size_t)(h >> 32) & (w->seen_cap - 1); w->seen[i]; i = (i + 1) & (w->seen_cap - 1))
+        if (w->seen[i] == h) return 1;
+    w->seen[i] = h, w->seen_n++;
+    return 0;
+}
 static void step(walk *w, const char *pat) {
     const size_t keep = w->path.n;
     size_t n = 0;
@@ -242,7 +299,7 @@ static void step(walk *w, const char *pat) {
     if (w->depth >= ASH_MAX_TREE_DEPTH) return;
     while (*pat == '/') ash_i_putc(&w->path, *pat++);
     if (!*pat) {
-        found(w);
+        if (w->path.n) found(w);
         w->path.n = keep;
         return;
     }
@@ -254,6 +311,7 @@ static void step(walk *w, const char *pat) {
     pat += n, w->depth++;
     glob = ash_i_has_glob(comp);
     deep = w->sh->shopts & S_GLOBSTAR && !strcmp(comp, "**");
+    while (deep && !strncmp(pat, "/**", 3) && (!pat[3] || pat[3] == '/')) pat += 3; /* the same as one */
     if (!glob) {
         ash_stat st;
         ash_i_unescape(comp);
@@ -263,17 +321,21 @@ static void step(walk *w, const char *pat) {
         ash_dir *d;
         ash_buf names = {0};
         const size_t base = w->path.n;
-        const int inner = w->inner;
-        int e = ash_i_dir_open(w->sh, base ? w->path.p : ".", &d);
-        w->inner = 0;
-        if (deep && !*pat && base && !inner && !e) found(w); /* dir/ */
-        if (deep && *pat) step(w, !base || w->path.p[base - 1] == '/' ? pat + 1 : pat); /* no directory at all */
+        const int inner = w->inner, lead = inner ? inner == 1 : !base, globbed = w->globbed;
+        int e = deep && again(w, pat) ? E_LOOP : ash_i_dir_open(w->sh, base ? w->path.p : ".", &d);
+        w->inner = 0, w->globbed = 1;
+        if (deep && !*pat && base && !inner && !e) { /* dir/, or dir when that came from a pattern */
+            while (globbed && w->path.n > 1 && w->path.p[w->path.n - 1] == '/') w->path.n--;
+            found(w);
+            w->path.n = base;
+        }
+        if (e == E_LOOP) *comp = 0;
+        else if (deep && *pat) step(w, !base || w->path.p[base - 1] == '/' ? pat + 1 : pat); /* no directory at all */
         if (!e) {
             ash_ent t;
             const int fl = (w->sh->shopts & S_DOTGLOB ? 0 : M_PERIOD) | (w->sh->shopts & S_NOCASEGLOB ? M_NOCASE : 0);
             while ((e = ash_i_dir_next(d, &t)) > 0 && !ash_i_tick(w->sh, 1)) {
                 if (*pat && t.type && t.type != 'd' && t.type != 'l') continue;
-                if (deep && *pat && t.type == 'l') continue;
                 if (!ash_i_match(w->sh, comp, t.name, fl)) continue;
                 ash_i_putc(&names, t.type ? t.type : '?');
                 ash_i_put(&names, t.name, strlen(t.name) + 1);
@@ -292,10 +354,12 @@ static void step(walk *w, const char *pat) {
                     ash_i_fmt(&below, "/**%s", pat);
                     if (!*pat) found(w);
                     if (below.err || w->path.n > 8192) w->err = below.err != 0;
-                    else w->inner = 1, step(w, below.p), w->inner = 0;
+                    else w->inner = lead ? 1 : 2, step(w, below.p), w->inner = 0;
                     ash_i_bfree(&below);
                 } else if (!*pat) {
                     found(w);
+                } else if ((!lead || !pat[strspn(pat, "/")]) && !ash_i_stat(w->sh, ash_i_str(&w->path), 1, &st) && st.type == 'd') {
+                    step(w, pat); /* a link to a directory: it is one, but what is below it belongs elsewhere */
                 }
             } else if (!*pat) {
                 found(w);
@@ -304,6 +368,7 @@ static void step(walk *w, const char *pat) {
             }
             if (w->bytes > w->sh->fam->max_expand) w->err = 1;
         }
+        w->globbed = globbed;
         ash_i_bfree(&names);
     }
     ash_i_free(comp);
@@ -326,6 +391,7 @@ int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l) {
     step(&w, pat);
     if (w.path.err) w.err = 1;
     ash_i_bfree(&w.path);
+    ash_i_free(w.seen);
     if (!w.err) w.err = ash_i_sort((void **)w.v, (size_t)w.n, by_name, NULL);
     for (i = 0; i < w.n && !w.err; i++)
         if (!i || strcmp(w.v[i], w.v[i - 1])) w.err = ash_i_add(sh, l, w.v[i]);

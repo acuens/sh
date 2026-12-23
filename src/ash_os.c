@@ -36,6 +36,9 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #define NS 1000000000
@@ -244,16 +247,36 @@ static void now_running(ash_shell *sh, ash_running *r, const ash_proc *p) { /* o
     if (ash_i_token_why(sh->tok)) ash_i_proc_kill(p, 15);
     ash_i_unlock(&sh->fam->m);
 }
-static void not_running(ash_shell *sh, const ash_proc *p) {
+static ash_running *not_running(ash_shell *sh, const ash_proc *p) {
     ash_running **at, *r;
     ash_i_lock(&sh->fam->m);
-    for (at = &sh->fam->running; (r = *at) != NULL; at = &r->next)
-        if (r->p.pid == p->pid) {
-            *at = r->next;
-            ash_i_free(r);
-            break;
-        }
+    for (at = &sh->fam->running; (r = *at) != NULL && r->p.pid != p->pid; at = &r->next) {
+    }
+    if (r) *at = r->next;
     ash_i_unlock(&sh->fam->m);
+    return r;
+}
+static int survived(const ash_proc *p, int end); /* what a program that is gone has started: is there any of it? end it (2), or let go of it (1) */
+static void is_gone(ash_shell *sh, ash_running *r) {
+    if (r && A_GET(&sh->fam->keep) && survived(&r->p, 0)) {
+        ash_i_lock(&sh->fam->m);
+        r->next = sh->fam->left, sh->fam->left = r;
+        ash_i_unlock(&sh->fam->m);
+    } else if (r) {
+        survived(&r->p, 1);
+        ash_i_free(r);
+    }
+}
+void ash_i_sweep(ash_fam *fam, int end) { /* ends what is left of programs that are gone, or lets it go on */
+    ash_running *r, *next;
+    ash_i_lock(&fam->m);
+    r = fam->left, fam->left = NULL;
+    ash_i_unlock(&fam->m);
+    for (; r; r = next) {
+        next = r->next;
+        survived(&r->p, end ? 2 : 1);
+        ash_i_free(r);
+    }
 }
 static int code_of(const uint16_t (*t)[2], unsigned e) { /* what the system calls e; the table ends with a 0 */
     while ((*t)[0] && (*t)[0] != e) t++;
@@ -507,6 +530,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
         if (h == INVALID_HANDLE_VALUE) return E_NOENT;
         return (*f = ash_i_file_os(sh->fam, (ash_os)h, 1)) ? 0 : E_NOMEM;
     }
+    if (how & HOW_WRITE && *path && IS_SEP(path[strlen(path) - 1])) return E_ISDIR; /* before there is an empty file */
     if (!(w = wide_path(sh, path, NULL, &e))) return e;
     for (tries = 0;; tries++) { /* a virus scanner may hold a new file for a moment */
         h = CreateFileW(w, acc, share, NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -522,7 +546,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     if (e) return e;
     if (IS_SEP(path[strlen(path) - 1])) {
         CloseHandle(h);
-        return how & HOW_WRITE ? E_ISDIR : E_NOTDIR;
+        return E_NOTDIR;
     }
     if ((*f = ash_i_file_os(sh->fam, (ash_os)h, 1)) != NULL) return 0;
     if (how & HOW_EXCL) ash_i_unlink(sh, path); /* nobody will know of it */
@@ -561,7 +585,7 @@ static int path_op(ash_shell *sh, int op, const char *path, const char *other, u
     dir = (at & FILE_ATTRIBUTE_DIRECTORY) != 0;
     if (op == U_SYMLINK) e = new_symlink(sh, a, path, other);
     else if (op == U_UNLINK && dir && !(at & FILE_ATTRIBUTE_REPARSE_POINT)) e = E_ISDIR; /* a link to a directory goes, a directory does not */
-    else if (op == U_RMDIR && at && !dir) e = E_NOTDIR;
+    else if (at && !dir && (op == U_RMDIR || (op == U_RENAME && (IS_SEP(path[strlen(path) - 1]) || (*other && IS_SEP(other[strlen(other) - 1])))))) e = E_NOTDIR;
     else for (tries = 0;; tries++) { /* a scanner or an indexer may hold it for a moment */
         if (op <= U_RMDIR) {
             if (at & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(a, at & ~(DWORD)FILE_ATTRIBUTE_READONLY);
@@ -987,12 +1011,19 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     ash_i_release(mem, m);
     return e;
 }
+static int survived(const ash_proc *p, int end) {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION n;
+    if (!p->job) return 0;
+    if (!end) return QueryInformationJobObject((HANDLE)p->job, JobObjectBasicAccountingInformation, &n, sizeof n, NULL) && n.ActiveProcesses > 0;
+    if (end == 1) job_limit((HANDLE)p->job, 0); /* it goes on, as everywhere */
+    CloseHandle((HANDLE)p->job);
+    return 0;
+}
 int ash_i_proc_wait(ash_shell *sh, ash_proc *p, int *status) {
     DWORD code = 1;
     WaitForSingleObject((HANDLE)p->h, INFINITE);
-    not_running(sh, p);
+    is_gone(sh, not_running(sh, p));
     GetExitCodeProcess((HANDLE)p->h, &code);
-    if (p->job) job_limit((HANDLE)p->job, 0), CloseHandle((HANDLE)p->job); /* what the program left running goes on, as everywhere */
     CloseHandle((HANDLE)p->h);
     *status = code == 0xC000013A ? 130 : code == 0xC0000005 || code == 0xC00000FD ? 139 : code >= 0xC0000000 ? 134 : code > 255 && !(code & 255) ? 1 : (int)(code & 255);
     return 0;
@@ -1227,6 +1258,30 @@ int ash_i_user(uint32_t id, int group, ash_buf *b) {
 int ash_i_nproc(void) {
     const DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     return n ? (int)n : 1;
+}
+int ash_i_login_name(ash_buf *b) {
+    wchar_t w[257];
+    DWORD n = COUNT(w);
+    if (!GetUserNameW(w, &n) || !n) return werr(GetLastError());
+    narrow(b, w, -1);
+    return b->err;
+}
+int ash_i_program(ash_buf *b) {
+    DWORD n = 512, k;
+    for (;; n *= 4) {
+        wchar_t *const w = (wchar_t *)ash_i_alloc(n * sizeof *w);
+        if (!w) return E_NOMEM;
+        k = GetModuleFileNameW(NULL, w, n);
+        if (k && k < n) narrow(b, w, (int)k);
+        ash_i_free(w);
+        if (!k || k < n || n > 32768) return !k ? werr(GetLastError()) : b->err;
+    }
+}
+size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
+    const size_t n = strlen(e->name);
+    (void)sh;
+    (void)path;
+    return e->type != 'd' && (unsigned)ext_of(e->name) < 4 && n > 4 ? n - 4 : 0;
 }
 int ash_i_columns(ash_file *f) {
     CONSOLE_SCREEN_BUFFER_INFO i;
@@ -1687,17 +1742,24 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     now_running(sh, run, p);
     return 0;
 }
+static int survived(const ash_proc *p, int end) {
+    if (!p->own_group || end == 1) return 0;
+    if (end && (!kill((pid_t)p->pid, 0) || errno != ESRCH)) return 0; /* the number belongs to somebody else now */
+    return !kill((pid_t)-p->pid, end ? SIGKILL : 0);
+}
 int ash_i_proc_wait(ash_shell *sh, ash_proc *p, int *status) {
     siginfo_t si;
+    ash_running *r;
     int st = 0;
     /* first see it end, then take it off the list, then let its number go: nobody kills a stranger */
     while (waitid(P_PID, (id_t)p->pid, &si, WEXITED | WNOWAIT) && errno == EINTR) {
         const int sig = A_GET(&sh->fam->sig); /* one that ends this shell ends what it waits for */
         if (sig && !(A_GET(&sh->fam->trapped) >> sig & 1)) ash_i_proc_kill(p, ash_i_signo(sig));
     }
-    not_running(sh, p);
+    r = not_running(sh, p);
     while (waitpid((pid_t)p->pid, &st, 0) < 0 && errno == EINTR) {
     }
+    is_gone(sh, r);
     *status = WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);
     return 0;
 }
@@ -1850,6 +1912,30 @@ int ash_i_user(uint32_t id, int group, ash_buf *b) {
 int ash_i_nproc(void) {
     const long n = sysconf(_SC_NPROCESSORS_ONLN);
     return n > 0 ? (int)n : 1;
+}
+int ash_i_login_name(ash_buf *b) {
+    b->n = 0;
+    return ash_i_user((uint32_t)getuid(), 0, b);
+}
+int ash_i_program(ash_buf *b) {
+    char s[4096], *p;
+#if defined(__APPLE__)
+    uint32_t k = sizeof s;
+    ptrdiff_t n = _NSGetExecutablePath(s, &k) ? -1 : (ptrdiff_t)strlen(s);
+#else
+    ptrdiff_t n = readlink("/proc/self/exe", s, sizeof s - 1);
+#endif
+    if (n <= 0) return E_NOENT;
+    s[n] = 0;
+    if ((p = realpath(s, NULL)) != NULL) ash_i_puts(b, p);
+    else ash_i_puts(b, s);
+    free(p);
+    return b->err;
+}
+size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
+    ash_stat st;
+    if (e->type == 'd' || ash_i_stat(sh, path, 1, &st) || st.type != 'f' || !ash_i_access(sh, path, 1)) return 0;
+    return strlen(e->name);
 }
 int ash_i_columns(ash_file *f) {
     struct winsize w;
@@ -2048,19 +2134,40 @@ typedef double real;
 typedef long double real;
 #define TO_REAL strtold
 #endif
+#ifdef _UCRT /* what its vsnprintf is; and 2.5 rounds to the even digit, as elsewhere */
+#define PRINTED(s, n, fmt, a) __stdio_common_vsprintf(2 | 32, s, n, fmt, NULL, a)
+#else
+#define PRINTED vsnprintf
+#endif
+static void printed(ash_buf *b, const char *fmt, ...) {
+    va_list a;
+    int k;
+    va_start(a, fmt);
+    k = PRINTED(NULL, 0, fmt, a);
+    va_end(a);
+    if (k < 0 || ash_i_room(b, (size_t)k + 1)) return;
+    va_start(a, fmt);
+    b->n += (size_t)PRINTED(b->p + b->n, (size_t)k + 1, fmt, a);
+    va_end(a);
+}
 int ash_i_double(ash_buf *b, const char *fmt, const char *s) {
     char f[64], *end;
     const size_t n = strlen(fmt);
     uint32_t cp;
     real v;
-    int k;
     if (n + 2 > sizeof f) return E_INVAL;
     memcpy(f, fmt, n + 1);
     if (!ASH_WIN) f[n] = f[n - 1], f[n - 1] = 'L', f[n + 1] = 0;
     if (*s == '\'' || *s == '"') ash_i_utf8(s + 1, strlen(s + 1), &cp), v = (real)cp, end = strchr(s, 0);
     else v = TO_REAL(s, &end);
-    k = snprintf(NULL, 0, f, v);
-    if (k >= 0 && !ash_i_room(b, (size_t)k + 1)) b->n += (size_t)snprintf(b->p + b->n, (size_t)k + 1, f, v);
+    printed(b, f, v);
     while (IS_SPACE(*end)) end++;
     return *end || (end == s && *s) ? E_INVAL : 0;
 }
+double ash_i_strtod(const char *s, const char **end) {
+    char *e;
+    const double v = strtod(s, &e);
+    if (end) *end = e;
+    return v;
+}
+void ash_i_put_real(ash_buf *b, const char *fmt, double v) { printed(b, fmt, v); }

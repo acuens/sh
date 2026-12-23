@@ -19,6 +19,7 @@ void ash_i_fam_unref(ash_fam *fam) {
         ash_i_free(h->name);
         ash_i_free(h);
     }
+    ash_i_sweep(fam, fam->keep > 1);
     ash_i_bfree(&fam->path_key);
     ash_i_bfree(&fam->path_val);
     ash_i_mutex_free(&fam->m);
@@ -45,6 +46,7 @@ static int std_files(ash_shell *sh) {
 
 int ash_i_defaults(ash_shell *sh) {
     if (sh->fam->flags & ASH_RESTRICTED) ash_i_flag(sh, "PATH", V_READONLY, 0);
+    sh->shopts |= S_ALIASES; /* as POSIX has it, and dash; Bash in a terminal only */
     return ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
 }
 static int variables(ash_shell *sh) {

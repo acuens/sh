@@ -62,7 +62,7 @@ ash_shell *ash_i_fork(ash_shell *sh) {
         s->trap[i] = NULL;
         if (i != T_EXIT && i != T_ERR && sh->trap[i] && !*sh->trap[i] && !(s->trap[i] = ash_i_sdup(""))) ash_i_oom(s);
     }
-    if (ash_i_tab_copy(&s->vars, &sh->vars) | ash_i_tab_copy(&s->fns, &sh->fns)) ash_i_oom(s);
+    if (ash_i_tab_copy(&s->vars, &sh->vars) | ash_i_tab_copy(&s->fns, &sh->fns) | ash_i_tab_copy(&s->aliases, &sh->aliases)) ash_i_oom(s);
     for (i = 0, j = sh->jobs; j; j = j->next) i++;
     if (i && !(s->above = (ash_job **)ash_i_alloc((size_t)i * sizeof *s->above))) ash_i_oom(s);
     for (j = sh->jobs; j && s->above; j = j->next) A_INC(&j->refs), s->above[s->above_n++] = j;
@@ -98,6 +98,8 @@ void ash_i_unfork(ash_shell *s) {
     ash_i_free(s->saved);
     ash_i_tab_free(&s->vars);
     ash_i_tab_free(&s->fns);
+    ash_i_tab_free(&s->aliases);
+    ash_i_free(s->act);
     ash_i_params_unref(s->par);
     ash_i_prog_unref(s->prog);
     ash_i_free(s->pipe_status);
@@ -127,6 +129,7 @@ void ash_i_clean(ash_shell *sh) {
         if (!stays) ash_i_unset(sh, v[k]->name);
     }
     ash_i_tab_free(&sh->fns);
+    ash_i_tab_free(&sh->aliases);
     for (i = 0; i < T_COUNT; i++)
         if (sh->trap[i] && *sh->trap[i]) ash_i_free(sh->trap[i]), sh->trap[i] = NULL;
     sh->opts = sh->shopts = sh->status = sh->cond = sh->calls = sh->fn_calls = sh->sub = sh->frames_n = 0;
@@ -695,6 +698,16 @@ static int external(ash_shell *sh, int argc, char **argv) {
     const char *name = argv[0];
     ash_buf exe = {0}, interp = {0};
     int e, st;
+    if (sh->shopts & S_AUTOCD && argc == 1 && !sh->by) { /* a directory's name alone: go there */
+        ash_stat s;
+        const int no = ash_i_which(sh, name, &exe);
+        ash_i_bfree(&exe);
+        if (no && !ash_i_stat(sh, name, 1, &s) && s.type == 'd') {
+            char cd[] = "cd", dash[] = "--", *v[4];
+            v[0] = cd, v[1] = dash, v[2] = argv[0], v[3] = NULL;
+            return ash_i_command(sh, 3, v, 1);
+        }
+    }
     if (sh->fam->flags & ASH_RESTRICTED) {
         char *const *a = sh->fam->allow;
         while (a && *a && strcmp(*a, name)) a++;
@@ -1125,6 +1138,7 @@ int ash_i_run_text(ash_shell *sh, const char *s, size_t n, int line) {
     while (!sh->jump && (r = ash_i_parse(&p, &g)) != 0) {
         if (r < 0) {
             if (!sh->stop) sh->status = 2;
+            ash_i_parse_done(&p);
             return sh->status;
         }
         if (sh->opts & O_NOEXEC && !sh->interactive) {
@@ -1141,6 +1155,7 @@ int ash_i_run_text(ash_shell *sh, const char *s, size_t n, int line) {
             st = sh->status;
         }
     }
+    ash_i_parse_done(&p);
     return done(sh, st);
 }
 
@@ -1194,7 +1209,7 @@ int ash_i_run_lines(ash_shell *sh, ash_line_fn line, void *ctx) {
         int got;
         if ((r = line(sh, ctx, &b, lines)) < 0 || b.err) {
             b.n = 0, lines = 0, next = 1;
-            if (b.err) return ash_i_oom(sh);
+            if (b.err) return ash_i_bfree(&b), ash_i_oom(sh);
             continue;
         }
         lines += r;
@@ -1202,10 +1217,12 @@ int ash_i_run_lines(ash_shell *sh, ash_line_fn line, void *ctx) {
         ash_i_parse_init(&p, sh, ash_i_str(&b), b.n, no);
         p.quiet = 1;
         while ((got = ash_i_parse(&p, &g)) > 0) ash_i_prog_unref(g);
+        ash_i_parse_done(&p);
         if (r && ((got < 0 && p.incomplete) || (b.n > 1 && b.p[b.n - 2] == '\\'))) {
             next = lines < 64 || sh->interactive ? lines + 1 : lines + lines / 4; /* not over and over for a long one */
             continue;
         }
+        if (sh->interactive && b.n) (void)line(sh, ctx, NULL, lines);
         if (b.n) ash_i_run_text(sh, b.p, b.n, no);
         if (got < 0 && !sh->interactive) break;
         if (sh->jump && sh->jump != J_EXIT) sh->jump = J_NONE;
@@ -1238,15 +1255,18 @@ int ash_i_finish(ash_shell *sh, int wait) {
 
 /* sh [-eux] [-o name] [-c text | file] [args] */
 int ash_i_sh(ash_shell *sh, int argc, char **argv) {
-    int i = 1, text = 0, in = 0;
+    int i = 1, text = 0, in = 0, tty, how = sh->top ? sh->fam->start : 0;
     const char *s = NULL, *name = NULL;
     char *old = NULL;
     ash_params *p;
     for (; i < argc && (argv[i][0] == '-' || argv[i][0] == '+') && argv[i][1]; i++) {
         const char *a = argv[i] + 1;
         const int on = argv[i][0] == '-';
-        if (*a == '-') { /* --norc, --login, ... */
-            if (a[1]) continue;
+        if (*a == '-') {
+            if (a[1]) {
+                how |= !strcmp(a, "-login") ? START_LOGIN : !strcmp(a, "-noprofile") ? START_NOPROFILE : !strcmp(a, "-norc") ? START_NORC : 0;
+                continue;
+            }
             i++;
             break;
         }
@@ -1254,7 +1274,9 @@ int ash_i_sh(ash_shell *sh, int argc, char **argv) {
             if (*a == 'c') text = 1;
             else if (*a == 's') in = 1;
             else if (*a == 'o' && i + 1 < argc) ash_i_option(sh, argv[++i], 0, on);
-            else if (*a != 'l' && *a != 'i' && ash_i_option(sh, NULL, *a, on)) return ash_i_warn(sh, "-%c: invalid option", *a), sh->status = 2;
+            else if (*a == 'l') how |= START_LOGIN;
+            else if (*a == 'i') how |= START_INTERACTIVE;
+            else if (ash_i_option(sh, NULL, *a, on)) return ash_i_warn(sh, "-%c: invalid option", *a), sh->status = 2;
         }
     }
     if (text && i >= argc) return ash_i_warn(sh, "-c: option requires an argument"), sh->status = 2;
@@ -1274,7 +1296,19 @@ int ash_i_sh(ash_shell *sh, int argc, char **argv) {
     }
     ash_i_params_unref(sh->par);
     sh->par = p;
-    if (text) {
+    tty = !s && sh->top && sh->fam->reader && sh->fd[0] && sh->fd[0]->tty;
+    if (how & START_HERE) {
+        if (tty) {
+            how |= START_INTERACTIVE | (ASH_WIN && how & START_BARE ? START_LOGIN : 0);
+            sh->shopts |= S_AUTOCD;
+            (void)sh->fam->reader(sh, sh->fam->reader_ctx, NULL, -1);
+        }
+        sh->interactive = tty;
+        ash_i_start(sh, how);
+    }
+    if (sh->jump == J_EXIT) {
+        /* one of the start-up files said so */
+    } else if (text) {
         sh->what = "-c";
         ash_i_run_text(sh, s, strlen(s), 1);
     } else if (s) {
@@ -1284,8 +1318,8 @@ int ash_i_sh(ash_shell *sh, int argc, char **argv) {
             sh->status = sh->status == E_NOENT ? 127 : 126;
         }
     } else {
-        sh->interactive = sh->top && sh->fam->reader && sh->fd[0] && sh->fd[0]->tty;
-        ash_i_run_lines(sh, sh->interactive ? sh->fam->reader : NULL, sh->fam->reader_ctx);
+        sh->interactive = tty;
+        ash_i_run_lines(sh, tty ? sh->fam->reader : NULL, sh->fam->reader_ctx);
     }
     ash_i_free(old);
     return sh->status;

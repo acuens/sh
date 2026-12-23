@@ -40,6 +40,7 @@ jobs:
     timeout-minutes: 45
     env:
       PARITY: --recorded # this runner's bash and coreutils are not those of Debian 13
+      CC: gcc-14 # as Debian 13 has it: the size gates are measured with it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,11 +49,11 @@ jobs:
       - name: Toolchain and the reference tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld mingw-w64-x86-64-dev zstd python3-venv
+          sudo apt-get install -y -qq gcc-14 clang lld mingw-w64-x86-64-dev zstd python3-venv
           python3 -m venv build/venv
           build/venv/bin/pip install -q pyyaml
           echo "PYTHON=$PWD/build/venv/bin/python" >> "$GITHUB_ENV"
-          gcc --version | head -n 1
+          gcc-14 --version | head -n 1
           clang --version | head -n 1
           python3 --version
 

@@ -8,13 +8,18 @@ other programs, signals, the terminal.
     arguments  random and nasty arguments through another program and back: every byte the same
     programs   environment, exit codes, pipes between built-ins and programs, long and foreign file names
     signals    traps, cancelled children, closed pipes (POSIX)
-    terminal   the interactive shell on a pseudo terminal: editing, history, ^C, ^D (POSIX)
+    terminal   the interactive shell on a pseudo terminal: editing, history, ^C, ^D, what programs find
+    root       a portable root: its environment, the start-up files, and that scripts see nothing of it
+    exec_json  --exec-json: the JSON, what it keeps, --timeout and everything that was started
+    installers what scripts for MSYS2 say of tool.exe; the installers of uv and Bun, offline
     twins      with --cli2 (another compiler): every script of test/cases gives the same bytes from both
 
 Python standard library only, offline.
 """
 import argparse
 import concurrent.futures as cf
+import hashlib
+import io
 import json
 import os
 import random
@@ -23,8 +28,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import parity  # noqa: E402
@@ -65,7 +72,7 @@ def write(name, text, mode=0o644):
 
 
 def options():
-    want(sh("--version"), 0, "acuens-sh 1.0.0\n", "", "--version")
+    want(sh("--version"), 0, "acuens-sh 1.1.0\n", "", "--version")
     code, out, err = sh("--help")
     check(code == 0 and "acuens-sh [" in out and "--restricted" in out and not err, "--help")
     want(sh("--nosuch"), 2, "", "no such option", "an unknown option")
@@ -225,71 +232,643 @@ def signals():
 # ------------------------------------------------------------------ the terminal
 
 
-def terminal():
-    if WIN:
-        return
-    import pty
-    import select
+class Pty:
+    """A program on a pseudo terminal: what it shows with the escape sequences taken out."""
 
-    hist = os.path.join(WORK, "history")
-    pid, fd = pty.fork()
-    if not pid:
-        os.chdir(WORK)
-        os.execve(CLI, [CLI], {"PATH": os.environ["PATH"], "HOME": WORK, "TERM": "xterm", "HISTFILE": hist, "PS1": "@ "})
-    text = b""
+    def __init__(self, args, env, cwd, cols=100, rows=30):
+        self.text, self.cv, self.ended = b"", threading.Condition(), False
+        (self.start_win if WIN else self.start_posix)(args, env, cwd, cols, rows)
+        self.thread = threading.Thread(target=self.reader, daemon=True)
+        self.thread.start()
 
-    def until(what, seconds=10):
-        nonlocal text
+    def start_posix(self, args, env, cwd, cols, rows):
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        self.pid, self.fd = pty.fork()
+        if not self.pid:
+            time.sleep(0.1)
+            os.chdir(cwd)
+            os.execve(args[0], args, env)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.read = lambda: os.read(self.fd, 65536)
+        self.write = lambda s: os.write(self.fd, s)
+
+    def start_win(self, args, env, cwd, cols, rows):
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes as w
+
+        k = self.k = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class SI(ctypes.Structure):
+            _fields_ = [("cb", w.DWORD), ("a", w.LPWSTR * 3), ("n", w.DWORD * 8), ("b", w.WORD * 2), ("c", ctypes.c_void_p), ("h", w.HANDLE * 3), ("attr", ctypes.c_void_p)]
+
+        class PI(ctypes.Structure):
+            _fields_ = [("p", w.HANDLE), ("t", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
+
+        class COORD(ctypes.Structure):
+            _fields_ = [("X", w.SHORT), ("Y", w.SHORT)]
+
+        k.CreatePseudoConsole.argtypes = [COORD, w.HANDLE, w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+        k.ResizePseudoConsole.argtypes = [w.HANDLE, COORD]
+        k.ClosePseudoConsole.argtypes = [w.HANDLE]
+        k.UpdateProcThreadAttribute.argtypes = [ctypes.c_void_p, w.DWORD, ctypes.c_size_t, w.HANDLE, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+        k.InitializeProcThreadAttributeList.argtypes = [ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.POINTER(ctypes.c_size_t)]
+        k.GetExitCodeProcess.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
+        k.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+        r0, w0 = os.pipe()
+        r1, w1 = os.pipe()
+        self.pc, self.coord = w.HANDLE(), COORD
+        hr = k.CreatePseudoConsole(COORD(cols, rows), msvcrt.get_osfhandle(r0), msvcrt.get_osfhandle(w1), 0, ctypes.byref(self.pc))
+        size = ctypes.c_size_t()
+        k.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        self.attr = ctypes.create_string_buffer(size.value)
+        si, pi = SI(), PI()
+        si.cb, si.attr = ctypes.sizeof(SI), ctypes.cast(self.attr, ctypes.c_void_p)
+        si.n[7] = 0x100  # STARTF_USESTDHANDLES, with none: not those of this process
+        k.InitializeProcThreadAttributeList(self.attr, 1, 0, ctypes.byref(size))
+        k.UpdateProcThreadAttribute(self.attr, 0, 0x20016, self.pc, ctypes.sizeof(w.HANDLE), None, None)
+        block = ctypes.create_unicode_buffer("".join("%s=%s\0" % i for i in sorted(env.items())) + "\0")
+        ok = not hr and k.CreateProcessW(args[0], ctypes.create_unicode_buffer(subprocess.list2cmdline(args)), None, None, False, 0x80400, block, cwd, ctypes.byref(si), ctypes.byref(pi))
+        if not ok:
+            raise OSError("no pseudo console: %x %d" % (hr & 0xFFFFFFFF, ctypes.get_last_error()))
+        os.close(r0)
+        os.close(w1)
+        self.p, self.dword = pi.p, w.DWORD
+        self.read = lambda: os.read(r1, 65536)
+        self.write = lambda s: os.write(w0, s)
+
+    def reader(self):
+        raw = b""
+        while True:
+            try:
+                got = self.read()
+            except OSError:
+                got = b""
+            with self.cv:
+                if not got:
+                    self.ended = True
+                    self.cv.notify_all()
+                    return
+                raw += got
+                cut = raw.rfind(b"\x1b")
+                whole = re.compile(rb"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[^\[\]])")
+                done = len(raw) if cut < 0 or whole.match(raw, cut) else cut
+                now, raw = raw[:done], raw[done:]
+                if b"\x1b[6n" in now:
+                    self.write(b"\x1b[1;1R")
+                self.text += whole.sub(b" ", now)
+                self.cv.notify_all()
+
+    def until(self, what, seconds=10):
+        """waits for the regular expression, takes the text up to its end"""
+        what = re.compile(what)
         end = time.time() + seconds
-        while what not in text and time.time() < end:
-            if select.select([fd], [], [], 0.1)[0]:
-                try:
-                    text += os.read(fd, 4096)
-                except OSError:
+        with self.cv:
+            while True:
+                m = what.search(self.text)
+                if m or self.ended or time.time() > end:
                     break
-        ok = what in text
-        got, text = text, text.split(what, 1)[1] if ok else b""
-        check(ok, "the terminal: %r did not come, but %r" % (what, got[-300:]))
+                self.cv.wait(0.2)
+            got, self.text = self.text, self.text[m.end():] if m else b""
+        check(m, "the terminal: %r did not come, but %r" % (what.pattern, got[-400:]))
+        return got[: m.end()] if m else got
 
-    def key(s):
-        os.write(fd, s)
+    def type(self, s, then=None):
+        self.write(s if isinstance(s, bytes) else s.encode())
+        return self.until(then) if then else None
 
-    until(b"@ ")
-    key(b"echo one$((1+1))\r")
-    until(b"\none2\r\n")
-    until(b"@ ")
-    key(b"ehco x\x1b[H\x1b[C\x1b[C\x1b[C\x7f\x7fch\x05y\r")  # the front, three to the right, two away, the end
-    until(b"\nxy\r\n")
-    until(b"@ ")
-    key(b"\x1b[A\x1b[A\r")  # the line before the last
-    until(b"\none2\r\n")
-    until(b"@ ")
-    key(b"for i in a b\r")
-    until(b"> ")
-    key(b"do echo =$i\rdone\r")
-    until(b"\n=a\r\n=b\r\n")
-    until(b"@ ")
-    key(b"not this\x03")
-    until(b"@ ")
-    key("echo é中\x7f\x7fe\r".encode())
-    until(b"\ne\r\n")
-    until(b"@ ")
-    key(b"sleep 100\r")
-    time.sleep(0.4)
-    key(b"\x03")
-    until(b"@ ")
-    key(b"echo $?\r")
-    until(b"\n130\r\n")
-    until(b"@ ")
-    key(b"(exit 3)\r")
-    until(b"@ ")
-    key(b"\x04")
-    st = os.waitpid(pid, 0)[1]
-    check(os.WIFEXITED(st) and os.WEXITSTATUS(st) == 3, "the terminal: ^D ends with status %r" % st)
-    os.close(fd)
+    def resize(self, cols, rows):
+        if WIN:
+            self.k.ResizePseudoConsole(self.pc, self.coord(cols, rows))
+        else:
+            import fcntl
+            import struct
+            import termios
+
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def end(self):
+        if not WIN:
+            st = os.waitpid(self.pid, 0)[1]
+            self.thread.join(20)  # or it would read from whatever gets this number next
+            os.close(self.fd)
+            return os.waitstatus_to_exitcode(st) if hasattr(os, "waitstatus_to_exitcode") else os.WEXITSTATUS(st)
+        import ctypes
+
+        st = self.dword(999)
+        self.k.WaitForSingleObject(self.p, 20000)
+        self.k.GetExitCodeProcess(self.p, ctypes.byref(st))
+        self.k.ClosePseudoConsole(self.pc)
+        return st.value
+
+
+def terminal():
+    hist = os.path.join(WORK, "history")
+    env = dict(os.environ) if WIN else {"PATH": os.environ["PATH"]}
+    env.update(HOME=WORK, TERM="xterm", HISTFILE=hist, PS1="@ ", XDG_DATA_HOME=os.path.join(WORK, "data"), NO_COLOR="1")
+    t = Pty([CLI, "--norc", "--noprofile"], env, WORK)
+    p = rb"@ \s*$"  # Windows sends the rest of an empty screen as well
+    t.until(p)
+    t.type("echo one$((1+1))\r", rb"\sone2\s")
+    t.until(p)
+    t.type("ehco x\x1b[H\x1b[C\x1b[C\x1b[C\x7f\x7fch\x05y\r", rb"\sxy\s")  # the front, three to the right, two away, the end
+    t.until(p)
+    t.type("\x1b[A\x1b[A\r", rb"\sone2\s")  # the line before the last
+    t.until(p)
+    t.type("for i in a b\r", rb"> \s*$")
+    t.type("do echo =$i\rdone\r", rb"\s=a\s+=b\s")
+    t.until(p)
+    t.type("not this\x03", rb"\^C")
+    t.until(p)
+    t.type("echo é中\x7f\x7fe\r", rb"\se\s")
+    t.until(p)
+    t.type("echo go$((1)); sleep 100\r", rb"\sgo1\s")
+    t.type("\x03")
+    t.until(p)
+    t.type("echo $?\r", rb"\s130\s")
+    t.until(p)
+    # a program between two lines finds the terminal as it was, and may leave it another way
+    t.type("echo go$((2)); read x; echo =$x=\r", rb"\sgo2\s")
+    t.type("as before\r", rb"=as before=")
+    t.until(p)
+    if WIN:
+        t.type('cmd /d /c "set /p x=ask: & call echo +%^x%+"\r', rb"ask: ")
+        t.type("typed\r", rb"\+typed\+")
+    else:
+        t.type("stty -a | grep -c ' icanon'; /bin/sh -c 'stty raw -echo; kill -9 $$'\r", rb"\s1\s")
+    t.until(p)
+    t.type("echo still $((2+2))\r", rb"\sstill 4\s")
+    t.until(p)
+    t.type("echo typed ahead; sleep 0.3\recho second\r", rb"\styped ahead\s")
+    t.until(rb"\ssecond\s")
+    t.until(p)
+    t.resize(40, 20)
+    t.type("echo %s\r" % ("0123456789" * 6), rb"0123456789\s")
+    t.until(p)
+    t.type("(exit 3)\r")
+    t.until(p)
+    t.type("\x04", rb"exit")
+    check(t.end() == 3, "the terminal: ^D ends with another status")
     with open(hist, encoding="utf-8") as f:
         lines = f.read().split("\n")
-    check(lines[0] == "echo one$((1+1))" and "(exit 3)" in lines and "not this" not in lines, "the history: %r" % lines)
+    check(lines[0] == "echo one$((1+1))" and "(exit 3)" in lines and "not this" not in lines and "for i in a b\\" in lines, "the history: %r" % lines)
+
+
+# ------------------------------------------------------------------ a portable root
+
+
+def root():
+    """what an interactive or a login shell sets up, and that no other one does"""
+    top = os.path.join(WORK, "root é")
+    exe = os.path.join(top, "bin", os.path.basename(CLI) if WIN else "acuens-sh")
+    for d in ("bin", "etc", "opt/mingw64/bin", "opt/git/cmd", "work"):
+        os.makedirs(os.path.join(top, d))
+    shutil.copy(CLI, exe)
+    fwd = top.replace("\\", "/")
+    home, host = fwd + "/home/me", fwd + "/work"
+    os.makedirs(home)
+
+    def put(name, text):
+        with open(os.path.join(top, name), "w", newline="\n", encoding="utf-8") as f:
+            f.write(text)
+
+    put("etc/profile", "echo profile\nexport FROM=etc\n")
+    put("home/me/.profile", "echo home $FROM\nexport PATH=\"/d/extra:$PATH\"\n")
+    put("home/me/.ashrc", "echo rc\nfalse\nif then\necho not here\n")
+    os.makedirs(home + "/.config/acuens")
+    put("home/me/.config/acuens/shrc", "echo shrc\nalias hi='echo hi there'\nset -e\nfalse\nnosuchcommand 2>/dev/null\nset +e\necho on\n")
+    put("work/env", "echo env\n")
+    base = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP")}
+    base.update({"USER": "me", "HOME": host, "MSYSTEM": "UCRT64", "MINGW_PREFIX": "/ucrt64", "ENV": home + "/.ashrc"})
+    if WIN:
+        base["USERPROFILE"] = host.replace("/", "\\")
+    names = "ACUENS_ROOT HOME HOST_HOME USER SHELL XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME TMPDIR MSYSTEM MINGW_PREFIX PATH"
+    show = "for n in %s; do eval \"echo \\\"$n=\\${$n-none}\\\"\"; done" % names
+
+    def ask(*args, script=show, **more):
+        env = {**base, **more}
+        rc, out, err = sh(*args, "-c", script, exe=exe, env={k: v for k, v in env.items() if v is not None})
+        return rc, out, err, dict(x.split("=", 1) for x in out.split("\n") if "=" in x)
+
+    rc, out, err, v = ask()
+    check(v["HOME"] == host and v["ACUENS_ROOT"] == "none" and v["MSYSTEM"] == "UCRT64" and "rc" not in out and not err and v["HOST_HOME"] == "none", "a script changes nothing: %r %r" % (out, err))
+    rc, out, err, v = ask("-l")
+    check(out.startswith("profile\nhome etc\nACUENS") and not err, "a login shell reads its files: %r %r" % (out, err))
+    check(v["ACUENS_ROOT"] == fwd and v["HOME"] == home and v["HOST_HOME"] == host and v["USER"] == "me" and v["SHELL"] == fwd + "/bin/acuens-sh" + (".exe" if WIN else ""), "the root: %r" % v)
+    check(v["XDG_CONFIG_HOME"] == home + "/.config" and v["XDG_DATA_HOME"] == home + "/.local/share" and v["XDG_CACHE_HOME"] == home + "/.cache" and v["TMPDIR"] == fwd + "/var/tmp" and os.path.isdir(v["TMPDIR"]), "the folders: %r" % v)
+    if WIN:
+        u = "/" + fwd[0].lower() + fwd[2:]
+        check(v["PATH"].lower() == ("/d/extra:%s/bin:%s/opt/mingw64/bin:%s/opt/git/cmd:/c/windows/system32:/c/windows" % (u, u, u)).lower() and v["MSYSTEM"] == v["MINGW_PREFIX"] == "none", "PATH of a root: %r" % v)
+        v = ask("--login", ACUENS_KEEP_ENV="1")[3]
+        check(v["MSYSTEM"] == "UCRT64" and v["PATH"] != base["PATH"] and "opt/mingw64" not in v["PATH"], "ACUENS_KEEP_ENV: %r" % v)
+        rc, out, err, v = ask("-l", script="'%s' -c 'import os; print(ascii(os.environ[\"USERPROFILE\"]), ascii(os.environ[\"TMP\"]))'" % sys.executable.replace("\\", "/"))
+        check(out.rstrip().endswith("%a %a" % (host.replace("/", "\\"), fwd.replace("/", "\\") + "\\var\\tmp")), "what programs get: %r" % out)
+    else:
+        check(v["PATH"] == "/d/extra:" + base["PATH"] and v["MSYSTEM"] == "UCRT64", "PATH: %r" % v)
+    rc, out, err, v = ask("-l", "--noprofile")
+    check(v["HOME"] == host and "profile" not in out, "--noprofile: %r" % out)
+    rc, out, err, v = ask("-i", script="hi; echo $HOME")
+    check(out == "rc\nshrc\non\nhi there\n%s\n" % home and "syntax error" in err, "an interactive shell reads its files and lives on: %r %r" % (out, err))
+    rc, out, err, v = ask("-i", script=":", ENV="$HOST_HOME/env")
+    check(out == "rc\nshrc\non\nenv\n", "$ENV: %r" % out)
+    rc, out, err, v = ask("-i", "--norc")
+    check(v["HOME"] == host and "rc" not in out.replace("shrc", ""), "--norc: %r" % out)
+    v = ask("-l", ACUENS_HOME_MODE="host")[3]
+    check(v["HOME"] == host and v["ACUENS_ROOT"] == fwd and v["XDG_CONFIG_HOME"] == "none", "ACUENS_HOME_MODE=host: %r" % v)
+    v = ask("-l", ACUENS_USER="../x")[3]
+    check(v["HOME"] == fwd + "/home/.._x" and v["USER"] == "../x", "a user of a strange name: %r" % v)
+    v = ask("-l", HOME=home, HOST_HOME="/other", USERPROFILE=None)[3]
+    check(v["HOST_HOME"] == "/other" and v["HOME"] == home, "a shell in a shell: %r" % v)
+    v = ask("-l", ACUENS_ROOT=fwd + "/work", XDG_DATA_HOME="/data")[3]
+    check(v["ACUENS_ROOT"] == host and v["HOME"] == host + "/home/me" and v["XDG_DATA_HOME"] == "/data", "ACUENS_ROOT that was set: %r" % v)
+    shutil.rmtree(os.path.join(top, "home"))
+    put("home", "a file: no folder can be made below it\n")
+    rc, out, err, v = ask("-l")
+    check(v["HOME"] == host and not err, "no home can be made: %r %r" % (v, err))
+    os.remove(os.path.join(top, "home"))
+    os.makedirs(home)
+    put("home/me/.profile", "echo out; exit 5\n")
+    rc, out, err, v = ask("-l", script="echo never")
+    check(rc == 5 and out == "profile\nout\n", "exit in a file: %r %r" % (rc, out))
+    # the same on a terminal, where it needs no option
+    put("home/me/.profile", "echo home file\n")
+    put("home/me/.ashrc", "PS1='% '\necho rc file\n")
+    t = Pty([exe], {**base, "TERM": "xterm", "NO_COLOR": "1"}, os.path.join(top, "work"))
+    got = t.until(rb"% \s*$")
+    check((b"home file" in got) == WIN and b"rc file" in got, "the files of a terminal: %r" % got)
+    t.type("echo $HOME; ../bin\r", rb"home/me\s")
+    t.until(rb"% \s*$")
+    t.type("pwd\r", rb"/bin\s")
+    t.until(rb"% \s*$")
+    t.type("exit 6\r")
+    check(t.end() == 6, "exit on a terminal")
+    with open(home + "/.local/share/acuens/history", encoding="utf-8") as f:
+        check(f.read().split("\n")[:2] == ["echo $HOME; ../bin", "pwd"], "the history is below HOME")
+    check(os.path.isfile(home + "/.local/share/acuens/z.tsv"), "where z keeps its list")
+
+
+# ------------------------------------------------------------------ --exec-json
+
+
+def exec_json():
+    keys = ["schema", "exit_code", "timed_out", "step_limited", "cancelled", "duration_ms", "cwd", "stdout", "stderr", "stdout_bytes", "stderr_bytes", "stdout_truncated", "stderr_truncated"]
+
+    def ask(*args, data=b"", **more):
+        p = subprocess.run([CLI, "--exec-json"] + list(args), input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=WORK, timeout=60, **more)
+        line = p.stdout.decode("utf-8")  # it is UTF-8, whatever the script wrote
+        check(line.count("\n") == 1 and line.endswith("}\n") and not p.stderr, "one line of JSON: %r %r" % (line[-200:], p.stderr))
+        v = json.loads(line)
+        check(list(v) == keys and v["schema"] == "acuens-sh-exec/1" and v["exit_code"] == p.returncode, "the names, the status: %r %r" % (list(v), p.returncode))
+        check(v["duration_ms"] >= 0 and os.path.samefile(v["cwd"], WORK) or "cd " in " ".join(args), "cwd: %r" % v["cwd"])
+        return v
+
+    def ok(v, code, out="", err="", **more):
+        want_ = dict(exit_code=code, stdout=out, stderr=err, timed_out=False, step_limited=False, cancelled=False, stdout_truncated=False, stderr_truncated=False)
+        want_.update(more)
+        bad = {k: v[k] for k in want_ if v[k] != want_[k]}
+        check(not bad, "--exec-json: %r in place of %r" % (bad, {k: want_[k] for k in bad}))
+
+    ok(ask("-c", "echo out; echo err >&2; exit 3"), 3, "out\n", "err\n", stdout_bytes=4, stderr_bytes=4)
+    ok(ask(write("j.sh", "echo \"$1|$0\"; cat"), "a b", data="stdin é".encode()), 0, "a b|%s\nstdin é" % os.path.join(WORK, "j.sh"))
+    ok(ask(data=b"echo from stdin\nfalse\n"), 1, "from stdin\n")
+    ok(ask("-c", "printf '\\001\\037\\\"\\\\\\b\\f\\177\\t\\r\\n'"), 0, "\x01\x1f\"\\\b\f\x7f\t\r\n")
+    ok(ask("-c", "printf '\\377a\\303\\0b\\355\\240\\200\\364\\220\\200\\200'"), 0, "\ufffda\ufffd\0b" + "\ufffd" * 7, stdout_bytes=12)
+    for n, out in ((0, ""), (1, "a"), (2, "a"), (3, "a"), (4, "a中"), (5, "a中"), (7, "a中"), (8, "a中\U0001f600"), (9, "a中\U0001f600z")):
+        ok(ask("--max-output=%d" % n, "-c", "printf 'a中\U0001f600z'; echo e >&2"), 0, out, "e\n"[:n], stdout_bytes=9, stdout_truncated=n < 9, stderr_truncated=n < 2)
+    v = ask("--max-output=1k", "-c", "yes 0123456789abcde | head -c 3000000; yes é | head -c 5000 >&2")
+    ok(v, 0, "0123456789abcde\n" * 64, "é\n" * 341, stdout_bytes=3000000, stderr_bytes=5000, stdout_truncated=True, stderr_truncated=True)
+    v = ask("-c", "head -c 1100000 /dev/zero")
+    check(len(v["stdout"]) == 1 << 20 and v["stdout_truncated"] and v["stdout_bytes"] == 1100000, "1 MiB is what is kept by itself")
+    v = ask("--max-output=1G", "-c", "head -c 17000000 /dev/zero | tr '\\0' a")
+    check(len(v["stdout"]) == 16 << 20 and v["stdout_truncated"], "16 MiB is the most that is kept")
+    ok(ask("--max-steps=1000", "-c", "echo a; while :; do :; done"), 124, "a\n", step_limited=True)
+    ok(ask("--restricted", "-c", "echo a; echo x >f || echo no"), 0, "a\nno\n", ask("--restricted", "-c", "echo x >f")["stderr"])
+    ok(ask("--restricted", "--allow=nosuch", "-c", "ls >/dev/null; nosuch 2>/dev/null"), 127)
+    ok(ask("-c", "kill -TERM $$; echo never"), 143, cancelled=True)
+    ok(ask("-c", "trap 'echo bye' EXIT; echo a; exit 2"), 2, "a\nbye\n")
+    ok(ask("-l", "-c", "echo x"), 0, "x\n") if not os.path.exists(os.path.expanduser("~/.profile")) else None
+    # the time is over: nothing that was started is left, not even what does not want to end
+    py = sys.executable.replace("\\", "/")
+    child = write("child.py", """import os, signal, subprocess, sys, time
+if sys.argv[1] == "stay":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    end = time.time() + 20
+    while time.time() < end and not os.path.exists(sys.argv[2] + ".stop"):
+        open(sys.argv[2], "w").write(str(time.time()))
+        time.sleep(0.05)
+else:
+    p = subprocess.Popen([sys.executable, __file__, "stay", sys.argv[2]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if sys.argv[1] == "wait":
+        p.wait()
+""")
+
+    def alive(path, seconds=5):
+        end = time.time() + seconds  # a system under load may be late with it
+        while time.time() < end:
+            a = os.path.getmtime(path)
+            time.sleep(0.4)
+            if os.path.getmtime(path) == a:
+                return False
+        return True
+
+    for how, then in (("wait", ""), ("leave", "sleep 20; ")):
+        mark = os.path.join(WORK, "alive " + how)
+        t0 = time.time()
+        v = ask("--timeout=1500", "-c", "echo a; '%s' '%s' %s '%s'; %secho never" % (py, child, how, mark, then))
+        ok(v, 124, "a\n", v["stderr"], timed_out=True)
+        check(1400 <= v["duration_ms"] and time.time() - t0 < 15, "--timeout: %r ms" % v["duration_ms"])
+        check(os.path.exists(mark) and not alive(mark), "%s: a child of a child lives on after --timeout" % how)
+    mark = os.path.join(WORK, "alive on")
+    v = ask("--timeout=15000", "-c", "'%s' '%s' leave '%s'; while ! [ -e '%s' ]; do sleep 0.05; done" % (py, child, mark, mark))
+    ok(v, 0, "")
+    check(alive(mark, 0.1), "what a program leaves behind ends although there was time")
+    write("alive on.stop", "")
+    ok(ask("--timeout=300", "-c", "sleep 60 | cat; echo never"), 124, timed_out=True)
+    ok(ask("--timeout=300", "-c", "while :; do :; done"), 124, timed_out=True)
+    ok(ask("--timeout=20000", "-c", "echo quick"), 0, "quick\n")
+    want(sh("--exec-json", "--timeout=x", "-c", ":"), 2, "", "--timeout: not a number")
+    want(sh("--exec-json", "--max-output=x", "-c", ":"), 2, "", "--max-output: not a number")
+
+
+# ------------------------------------------------------------------ installers
+
+
+# what the installers of uv and of Bun do, in the order they do it, in our words; curl is a function that copies
+UV = r"""#!/bin/sh
+# shellcheck shell=dash
+set -u
+say() { [ "0" = "${QUIET:-0}" ] && echo "$1"; }
+err() { say "ERROR: $1" >&2; exit 1; }
+need_cmd() { if ! check_cmd "$1"; then err "need '$1' (command not found)"; fi; }
+check_cmd() { command -v "$1" > /dev/null 2>&1; return $?; }
+assert_nz() { if [ -z "$1" ]; then err "assert_nz $2"; fi; }
+ensure() { if ! "$@"; then err "command failed: $*"; fi; }
+ignore() { "$@"; }
+get_architecture() {
+    local _ostype _cputype
+    _ostype="$(uname -s)"
+    _cputype="$(uname -m)"
+    if [ "$_ostype" = Darwin ] && [ "$_cputype" = i386 ]; then _cputype=x86_64; fi
+    case "$_ostype" in
+        Linux) _ostype=unknown-linux-gnu; _ext=.tar.gz ;;
+        Darwin) _ostype=apple-darwin; _ext=.tar.gz ;;
+        MINGW* | MSYS* | CYGWIN* | Windows_NT) _ostype=pc-windows-msvc; _ext=.zip ;;
+        *) err "unrecognized OS type: $_ostype" ;;
+    esac
+    case "$_cputype" in
+        aarch64 | arm64) _cputype=aarch64 ;;
+        x86_64 | x86-64 | x64 | amd64) _cputype=x86_64 ;;
+        *) err "unknown CPU type: $_cputype" ;;
+    esac
+    RETVAL="${_cputype}-${_ostype}"
+}
+verify_checksum() {
+    local _file="$1" _style="$2" _want="$3" _is
+    case "$_style" in
+        sha256) need_cmd sha256sum; _is="$(sha256sum -b "$_file" | awk '{printf $1}')" ;;
+        *) err "unknown checksum style" ;;
+    esac
+    [ "$(sha256sum "$_file" | awk '{print $1}')" = "$_is" ] || err "awk differs"
+    if [ "$_is" != "$_want" ]; then err "checksum mismatch: want $_want, got $_is"; fi
+}
+add_install_dir_to_path() {
+    local _line=". \"\$HOME/.local/bin/env\"" _rc="$HOME/.profile"
+    cat <<EOF_ENV > "$1/env"
+#!/bin/sh
+# add binaries to PATH if they aren't added yet
+case ":\${PATH}:" in
+    *:"\$HOME/.local/bin":*)
+        ;;
+    *)
+        export PATH="\$HOME/.local/bin:\$PATH"
+        ;;
+esac
+EOF_ENV
+    if ! grep -F "$_line" "$_rc" > /dev/null 2> /dev/null; then
+        # a line that is not ended would swallow ours
+        ensure echo "$_line" >> "$_rc"
+        return 1
+    fi
+}
+main() {
+    local _arch _dir _file _url _bins _bin
+    for _bin in uname mktemp chmod mkdir rm tar grep cat sha256sum awk; do need_cmd $_bin; done
+    get_architecture || return 1
+    _arch="$RETVAL"
+    assert_nz "$_arch" "arch"
+    case "$_ext" in
+        .zip) need_cmd unzip; _bins="uv.exe uvx.exe" ;;
+        *) _bins="uv uvx" ;;
+    esac
+    _dir="$(ensure mktemp -d)" || return 1
+    _file="$_dir/input$_ext"
+    _url="$BASE/uv-$_arch$_ext"
+    say "downloading uv 9.9.9 $_arch" 1>&2
+    ensure mkdir -p "$_dir"
+    if ! curl -sSfL "$_url" -o "$_file"; then say "failed to download $_url"; exit 1; fi
+    verify_checksum "$_file" sha256 "$(cat "$BASE/sum")"
+    case "$_ext" in
+        ".zip") ensure unzip -q "$_file" -d "$_dir" ;;
+        ".tar."*) ensure tar xf "$_file" --strip-components 1 -C "$_dir" ;;
+    esac
+    ensure mkdir -p "$HOME/.local/bin"
+    say "installing to $HOME/.local/bin"
+    for _bin in $_bins; do
+        ensure cp "$_dir/$_bin" "$HOME/.local/bin"
+        ensure chmod +x "$HOME/.local/bin/$_bin"
+        say "  $_bin"
+    done
+    say "everything's installed!"
+    if ! add_install_dir_to_path "$HOME/.local/bin"; then
+        say ""
+        say "To add \$HOME/.local/bin to your PATH, either restart your shell or run:"
+        say "    source \$HOME/.local/bin/env (sh, bash, zsh)"
+    fi
+    ignore rm -rf "$_dir"
+}
+main "$@" || exit 1
+"""
+BUN = r"""#!/usr/bin/env bash
+set -euo pipefail
+platform=$(uname -ms)
+if [[ ${OS:-} = Windows_NT ]]; then
+  if [[ $platform != MINGW64* ]]; then
+    echo "this would start PowerShell" >&2
+    exit 1
+  fi
+fi
+Color_Off='' Red='' Green='' Dim='' Bold_White='' Bold_Green=''
+if [[ -t 1 ]]; then
+    Color_Off='\033[0m' Red='\033[0;31m' Green='\033[0;32m' Dim='\033[0;2m' Bold_Green='\033[1;32m' Bold_White='\033[1m'
+fi
+error() { echo -e "${Red}error${Color_Off}:" "$@" >&2; exit 1; }
+info() { echo -e "${Dim}$@ ${Color_Off}"; }
+info_bold() { echo -e "${Bold_White}$@ ${Color_Off}"; }
+success() { echo -e "${Green}$@ ${Color_Off}"; }
+command -v unzip >/dev/null || error 'unzip is required to install bun'
+if [[ $# -gt 2 ]]; then error 'Too many arguments, only 2 are allowed.'; fi
+case $platform in
+'Darwin x86_64') target=darwin-x64 ;;
+'Darwin arm64') target=darwin-aarch64 ;;
+'Linux aarch64' | 'Linux arm64') target=linux-aarch64 ;;
+'MINGW64'*) target=windows-x64 ;;
+'Linux x86_64' | *) target=linux-x64 ;;
+esac
+case "$target" in
+'linux'*) if [ -f /etc/alpine-release ]; then target="$target-musl"; fi ;;
+esac
+if [[ $target = darwin-x64 ]]; then
+    if [[ $(sysctl -n sysctl.proc_translated 2>/dev/null) = 1 ]]; then target=darwin-aarch64; fi
+fi
+exe_name=bun
+install_env=BUN_INSTALL
+bin_env=\$$install_env/bin
+install_dir=${!install_env:-$HOME/.bun}
+bin_dir=$install_dir/bin
+exe=$bin_dir/bun
+if [[ ! -d $bin_dir ]]; then mkdir -p "$bin_dir" || error "Failed to create install directory \"$bin_dir\""; fi
+curl --fail --location --progress-bar --output "$exe.zip" "$BASE/bun-$target.zip" || error "Failed to download bun"
+unzip -oqd "$bin_dir" "$exe.zip" || error 'Failed to extract bun'
+mv "$bin_dir/bun-$target/$exe_name" "$exe" || error 'Failed to move extracted bun to destination'
+chmod +x "$exe" || error 'Failed to set permissions on bun executable'
+rm -r "$bin_dir/bun-$target" "$exe.zip"
+tildify() {
+    if [[ $1 = $HOME/* ]]; then
+        local replacement=\~/
+        echo "${1/$HOME\//$replacement}"
+    else
+        echo "$1"
+    fi
+}
+success "bun was installed successfully to $Bold_Green$(tildify "$exe")"
+refresh_command=''
+tilde_bin_dir=$(tildify "$bin_dir")
+quoted_install_dir=\"${install_dir//\"/\\\"}\"
+if [[ $quoted_install_dir = \"$HOME/* ]]; then quoted_install_dir=${quoted_install_dir/$HOME\//\$HOME/}; fi
+echo
+case $(basename "$SHELL") in
+bash | acuens-sh | acuens-sh.exe | sh)
+    commands=("export $install_env=$quoted_install_dir" "export PATH=\"$bin_env:\$PATH\"")
+    bash_configs=("$HOME/.bash_profile" "$HOME/.bashrc")
+    if [[ ${XDG_CONFIG_HOME:-} ]]; then bash_configs+=("$XDG_CONFIG_HOME/bash_profile" "$XDG_CONFIG_HOME/bashrc"); fi
+    set_manually=true
+    for bash_config in "${bash_configs[@]}"; do
+        if [[ -w $bash_config ]]; then
+            { echo -e '\n# bun'; for command in "${commands[@]}"; do echo "$command"; done } >>"$bash_config"
+            info "Added \"$tilde_bin_dir\" to \$PATH in \"$(tildify "$bash_config")\""
+            refresh_command="source $bash_config"
+            set_manually=false
+            break
+        fi
+    done
+    if [[ $set_manually = true ]]; then
+        echo "Manually add the directory to $(tildify "$HOME/.bashrc") (or similar):"
+        for command in "${commands[@]}"; do info_bold "  $command"; done
+    fi
+    ;;
+*) error "what shell is this: $SHELL" ;;
+esac
+echo
+info "To get started, run:"
+echo
+if [[ $refresh_command ]]; then info_bold "  $refresh_command"; fi
+info_bold "  bun --help"
+"""
+FETCH = r"""curl() {
+    local to= from=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -o | --output) to=$2; shift ;;
+            -*) ;;
+            *) from=$1 ;;
+        esac
+        shift
+    done
+    cp "$from" "$to"
+}
+"""
+
+
+def installers():
+    """mv, cp and chmod find tool.exe where a script says tool (Windows only); the installers of uv and Bun run through"""
+    d = os.path.join(WORK, "exe")
+    os.makedirs(d)
+
+    def do(script, code, out="", err=""):
+        want(sh("-c", script, cwd=d), code, out, err, script)
+
+    E = "No such file or directory"
+    do("mkdir a b; echo 1 >a/bun.exe; mv a/bun b/bun" + ("; ls a b" if WIN else ""), 0 if WIN else 1, "a:\n\nb:\nbun.exe\n" if WIN else "", "" if WIN else "^mv: cannot stat 'a/bun': %s\n$" % E)
+    if WIN:
+        do("cp b/bun a/tool; cp b/bun a; cp b/bun a/x.exe; cp b/bun a/y.EXE; cp -v b/bun a/z; cd a; ls", 0, "'b/bun.exe' -> 'a/z.exe'\nbun.exe\ntool.exe\nx.exe\ny.EXE\nz.exe\n", "")
+        do("rm a/*; cp -T b/bun a/one; cp -t a b/bun; mv a/one a/two; chmod +x a/two; chmod 755 a/two; echo $?; ls a", 0, "0\nbun.exe\ntwo.exe\n", "")
+        do("echo old >a/two; cp a/two a/three; cat a/three; mv a/two a/four; ls a; cat a/two.exe", 0, "old\nbun.exe\nfour\nthree\ntwo.exe\n1\n", "")
+        do("mv a/none b; echo $?; mv a/two. b; echo $?; mv a/two/ b; echo $?; ln a/two a/five; echo $?; rm a/two; echo $?", 0, "1\n1\n1\n1\n1\n", E)
+        do("mkdir c.exe; mv c d; echo $?; chmod +x c; echo $?; cp -r c d; echo $?; ls -d c.exe", 0, "1\n1\n1\nc.exe\n", E)
+        do("mv b/bun . && mv bun b/ && mv b/bun new/ ; echo $?; ls b", 0, "1\nbun.exe\n", "new/")
+        do("cp a/two.exe a/bun b; ls b; cp a/two a/bun c.exe; ls c.exe", 0, "bun.exe\ntwo.exe\nbun.exe\ntwo.exe\n", "")
+    else:
+        do("cp a/bun b; echo $?; chmod +x a/bun; echo $?; ls a b", 0, "1\n1\na:\nbun.exe\n\nb:\n", E)
+
+    base, home = os.path.join(WORK, "served").replace("\\", "/"), os.path.join(WORK, "home of me").replace("\\", "/")
+    os.makedirs(base)
+    os.makedirs(home)
+    x = ".exe" if WIN else ""
+    uname = sh("-c", "uname -ms")[1].split()
+    check(not WIN or uname[0].startswith("MINGW64"), "uname: %r" % uname)
+    cpu = "aarch64" if uname[1] in ("arm64", "aarch64") else "x86_64"
+    system = "windows" if WIN else uname[0].lower()
+    tool = b"MZ or ELF\0" * 5000
+    with zipfile.ZipFile(base + "/bun-%s-%s.zip" % (system, {"x86_64": "x64"}.get(cpu, cpu)), "w", zipfile.ZIP_DEFLATED) as z:
+        top = "bun-%s-%s/" % (system, {"x86_64": "x64"}.get(cpu, cpu))
+        z.writestr(top, b"")
+        z.writestr(top + "bun" + x, tool)
+    name = base + "/uv-%s-%s" % (cpu, {"windows": "pc-windows-msvc.zip", "linux": "unknown-linux-gnu.tar.gz", "darwin": "apple-darwin.tar.gz"}[system])
+    if WIN:
+        with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in ("uv.exe", "uvx.exe"):
+                z.writestr(n, tool + n.encode())
+    else:
+        with tarfile.open(name, "w:gz") as z:
+            for n in ("uv", "uvx"):
+                i = tarfile.TarInfo("uv-dir/" + n)
+                i.size, i.mode = len(tool) + len(n), 0o755
+                z.addfile(i, io.BytesIO(tool + n.encode()))
+    with open(name, "rb") as f:
+        write("served/sum", hashlib.sha256(f.read()).hexdigest() + "\n")
+    write("uv.sh", FETCH + UV)
+    write("bun.sh", FETCH + BUN)
+    write("home of me/.profile", "# mine\n")
+    env = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "OS")}
+    env.update({"HOME": home, "BASE": base, "SHELL": "/bin/acuens-sh", "TMPDIR": WORK.replace("\\", "/")})
+
+    def text(n):
+        with open(home + "/" + n, "rb") as f:
+            return f.read()
+
+    told = "installing to %s/.local/bin\n  uv%s\n  uvx%s\neverything's installed!\n" % (home, x, x)
+    more = "\nTo add $HOME/.local/bin to your PATH, either restart your shell or run:\n    source $HOME/.local/bin/env (sh, bash, zsh)\n"
+    want(sh("uv.sh", env=env), 0, told + more, "^downloading uv 9.9.9 %s-[a-z-]*\r?\n$" % cpu, "uv, for the first time")
+    want(sh("uv.sh", env=env), 0, told, "^downloading [^\n]*\n$", "uv, once more")
+    check(text(".profile") == b"# mine\n. \"$HOME/.local/bin/env\"\n", "uv: .profile: %r" % text(".profile"))
+    check(text(".local/bin/uvx" + x) == tool + b"uvx" + x.encode(), "uv: uvx is not what was in the archive")
+    check(not [n for n in os.listdir(WORK) if n.startswith("tmp.")], "uv: something is left in TMPDIR")
+    want(sh("-c", ". ~/.profile; . ~/.profile; case $PATH in \"$HOME/.local/bin:$HOME\"*) echo twice;; \"$HOME/.local/bin:\"*) echo once;; esac; command -v uv", env=env), 0, "once\n%s/.local/bin/uv%s\n" % (home, x), "", "uv: the new PATH")
+    write("served/sum", "0" * 64 + "\n")
+    want(sh("uv.sh", env=env), 1, "", "ERROR: checksum mismatch: want 0{64}, got [0-9a-f]{64}\n$", "uv: a wrong checksum")
+
+    out = "bun was installed successfully to ~/.bun/bin/bun \n\n%s\nTo get started, run: \n\n%s  bun --help \n"
+    by_hand = "Manually add the directory to ~/.bashrc (or similar):\n  export BUN_INSTALL=\"$HOME/.bun\" \n  export PATH=\"$BUN_INSTALL/bin:$PATH\" \n"
+    want(sh("bun.sh", env=env), 0, out % (by_hand, ""), "", "bun, for the first time")
+    write("home of me/.bashrc", "# mine\n")
+    want(sh("bun.sh", env=env), 0, out % ("Added \"~/.bun/bin\" to $PATH in \"~/.bashrc\" \n", "  source %s/.bashrc \n" % home), "", "bun, once more")
+    check(os.listdir(home + "/.bun/bin") == ["bun" + x] and text(".bun/bin/bun" + x) == tool, "bun: %r" % os.listdir(home + "/.bun/bin"))
+    check(text(".bashrc") == b"# mine\n\n# bun\nexport BUN_INSTALL=\"$HOME/.bun\"\nexport PATH=\"$BUN_INSTALL/bin:$PATH\"\n", "bun: .bashrc: %r" % text(".bashrc"))
+    want(sh("bun.sh", "1", "2", "3", env=env), 1, "", "^error: Too many arguments", "bun: three arguments")
 
 
 # ------------------------------------------------------------------ twins
@@ -306,7 +885,7 @@ def twins():
         i, c = job
         d = os.path.join(WORK, "twin%03d" % i)
         a, b = (parity.run([x], c, d, os.environ["PATH"]) for x in (CLI, CLI2))
-        shutil.rmtree(d, ignore_errors=True)
+        parity.remove(d)
         same = [re.sub(rb"acuens-sh-alt", b"acuens-sh", x) if isinstance(x, bytes) else x for x in b] == list(a)
         check(same or vary.search(c["text"]), "%s: the two programs disagree: %r %r" % (c["name"], a, b))
 
@@ -317,7 +896,7 @@ def twins():
 def main():
     global CLI, CLI2, WORK
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "twins": twins}
+    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "root": root, "exec_json": exec_json, "installers": installers, "twins": twins}
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", required=True)
     ap.add_argument("--cli2")
@@ -325,7 +904,7 @@ def main():
     ap.add_argument("--only", choices=sorted(parts))
     a = ap.parse_args()
     CLI, CLI2, WORK = os.path.abspath(a.cli), a.cli2 and os.path.abspath(a.cli2), os.path.abspath(a.work)
-    shutil.rmtree(WORK, ignore_errors=True)
+    parity.remove(WORK)
     os.makedirs(WORK)
     write("echo args.py", ECHO)
     for name, part in parts.items():
@@ -336,7 +915,7 @@ def main():
         print("%s %s: %.1f s" % ("ok  " if len(FAILS) == bad else "FAIL", name, time.time() - t))
     print("cli_test: %d checks, %d failed" % (COUNT[0], len(FAILS)))
     if not FAILS:
-        shutil.rmtree(WORK, ignore_errors=True)
+        parity.remove(WORK)
     return bool(FAILS)
 
 

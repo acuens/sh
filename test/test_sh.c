@@ -656,6 +656,9 @@ static void edges(void) {
     /* directories inside each other: 256 and no more; what is deeper is said to be, and can be reached from inside */
     IS(run(0, "d=$(printf 'd/%.0s' {1..150}); mkdir -p t/$d$d && echo made; for c in 'find t' 'ls -R t' 'grep -r x t' 'cp -r t u' 'du t' 'rm -r t' 'chmod -R 755 t' 'diff -r t t/'; do [[ $($c 2>&1 >/dev/null) = *'File name too long'* ]] || echo $c; done; cd t/$d; rm -r d; cd ../../../../..; cd - >/dev/null; pwd | wc -c", NULL), 0, NULL);
     IS(run(0, "rm -r t u && ls", NULL), 0, "");
+    /* a directory's name as a command: only when a script asks for it, with nothing behind it, and never in front of a command */
+    IS(run(0, "mkdir -p at/echo at/-x; cd at; w=$PWD; echo; echo/; echo $?; shopt autocd; shopt -s autocd; echo; echo/; echo \"$? ${PWD##*/}\"; ..; echo/ x; echo \"$? ${PWD##*/}\"; ./-x; echo ${PWD##*/}; \"$w\"; (-x; echo \"$? ${PWD##*/}\"); echo ${PWD##*/}; nosuch; echo $?; cd ..; rm -r at", NULL), 0,
+       "\n126\nautocd         \toff\n\n0 echo\n126 at\n-x\n0 -x\nat\n127\n");
 }
 
 /* ------------------------------------------------------------------ restricted */
@@ -722,7 +725,743 @@ static void restricted(void) {
     IS(run(0, "rm keep; rmdir empty; ls", NULL), 0, "");
 }
 
+/* ------------------------------------------------------------------ rg */
+
+/* scripts for the part `memory`: every allocation in them fails once */
+#define RG_MEMORY \
+    "mkdir -p d/.git d/e; printf '*.o\\n!k.o\\n[ab]{1,2}/\\n' >d/.gitignore; echo foo >d/a.o; echo 'foo bar' >d/k.o; printf 'x\\nfoo\\ny\\n' >d/e/t.c; rg --files -L d; rg -n -C1 -g '*.[oc]' --color=always 'f(o|x)+' d; rg --json -e bar -e y -tc d; echo Foo | rg -S 'f\\w+?'; rm -rf d", \
+    "echo 'a foo b' >s1; printf 'x\\n' >s2; rg -Fio -e A -e b s1 s2; rg -c -f s2 s1 s2; grep --color=always -n o s1; diff -u --color=always s1 s2 | tail -n 2; mkdir d; echo z >d/z.gz; ls --color=always d s1; ls -l --color=always d | wc -l; rg --type-list | head -n 1; rm -rf d s1 s2",
+
+/* what a script prints to a terminal of ours: standard output says it is one */
+static void on_terminal(int line, const char *vars, const char *script, const char *out) {
+    const ash_opts o = opts_of(0);
+    ash_shell *sh;
+    ash_mem m;
+    ash_io io;
+    memset(&m, 0, sizeof m);
+    ash_io_memory(&io, &m);
+    if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_eval(sh, vars, ASH_NTS))) return;
+    sh->fd[1]->tty = 1;
+    ash_eval(sh, script, ASH_NTS);
+    if (!check_(!strcmp(m.out_n ? m.out : "", out), line, script)) printf("printed: %s%s\n", m.out_n ? m.out : "", m.err_n ? m.err : "");
+    ash_close(sh);
+    ash_mem_free(&m);
+}
+#define TTY(vars, script, out) on_terminal(__LINE__, vars, script, out)
+#define PINK "\033[35m"
+#define GREEN "\033[32m"
+#define CYAN "\033[36m"
+#define RED "\033[1;31m"
+#define END "\033[0m"
+
+static void rg_tool(void) {
+    static const char *const SLOW_RE[] = {"(a*)*b", "(a|aa)+$c", "(a?){30}a{30}b", "(x+x+)+y|(a+)+c", "a*a*a*a*a*b", "(.*)*z", "^(([a-z])+.)+[A-Z]([a-z])+$", "a.*b.*c.*d", "(?i)(A|a)*?b"};
+    static const char *const SLOW_GLOB[] = {"*a*a*a*a*a*a*a*a*b", "**/**/**/**/**/**/**/a*b", "a**/*/**/*/**/b", "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "[[[[[[[[[[[[[[[", "{{{{{{{{{{{{{{{{{{{{", "\\"};
+    char *big;
+    size_t i;
+    int64_t t;
+    run_t r;
+    /* which files: levels, negation, anchors, directories, hidden ones, those of the user */
+    IS(run(0, "mkdir -p d/.git d/build d/src/build d/src/x d/.h; cd d; touch top a.o build/1 src/top src/a.o src/k.o src/x/k.o src/x/n.txt .h/1 src/build/2; printf '*.o\\n/top\\nbuild/\\n' >.gitignore; printf '!k.o\\n' >src/.gitignore; printf 'k.o\\n!n.txt' >src/x/.ignore; rg --files; echo; rg --files --no-ignore; echo; rg --files --hidden -g '!.git'; echo; rg --files a.o src/x; echo; cd src; rg --files", NULL),
+       0, "src/k.o\nsrc/top\nsrc/x/n.txt\n\na.o\nbuild/1\nsrc/a.o\nsrc/build/2\nsrc/k.o\nsrc/top\nsrc/x/k.o\nsrc/x/n.txt\ntop\n\n.gitignore\n.h/1\nsrc/.gitignore\nsrc/k.o\nsrc/top\nsrc/x/.ignore\nsrc/x/n.txt\n\na.o\nsrc/x/n.txt\n\nk.o\ntop\nx/n.txt\n");
+    IS(run(0, "cd d; printf 'foo\\nx\\0y\\n' >bin; echo foo >src/top; rg foo; rg -a foo bin; rg foo bin; rg foo ./src; rg -u foo; rg -N foo; rg -I foo; rg -H foo src/top; rg foo src/top bin; rm -rf ../d", NULL), 0,
+       "src/top:1:foo\nfoo\nbinary file matches (found \"\\0\" byte around offset 5)\n./src/top:1:foo\nsrc/top:1:foo\nsrc/top:foo\nfoo\nsrc/top:foo\nsrc/top:1:foo\nbin: binary file matches (found \"\\0\" byte around offset 5)\n");
+    /* the status, what stands for nothing found, nothing there */
+    IS(run(0, "echo a | rg a; echo $?; echo a | rg b; echo $?; echo a | rg '('; echo $?; rg a nosuch; echo $?; rg; echo $?; rg -q a - nosuch <<<a; echo $?; rg -P a; echo $?", NULL), 0, "a\n0\n1\n2\n2\n2\n0\n2\n");
+    /* links: not followed, or once */
+    r = run(0, "ln -s nosuch sl && rm sl", NULL);
+    ash_mem_free(&r.m);
+    if (r.st == 0) {
+        IS(run(0, "mkdir -p d/e; echo foo >d/f; ln -s .. d/e/up; ln -s f d/g; ln -s nosuch d/no; ln -s ../d d/self; rg -l foo d; rg -L -l foo d; echo $?; rg -l foo d/g; ls --color=always d; ls -l --color=always d | grep -c 'nosuch'; rm -r d", NULL), 0,
+           "d/f\nd/f\nd/g\n2\nd/g\n\033[1;34me" END "\nf\n\033[1;36mg" END "\n\033[1;37;41mno" END "\n\033[1;36mself" END "\n1\n");
+    }
+    /* limits of ignore files: told, and the search goes on */
+    r = run(0, "mkdir -p d/.git; cd d; touch a b c; seq 5000 >.gitignore; echo a >>.gitignore; rg --files; echo $?; { yes x | head -n 200000; echo b; } >.gitignore; rg --files; { head -c 5000 /dev/zero | tr '\\0' x; printf '\\nb\\n'; } >.gitignore; rg --files; cd ..; rm -r d", NULL);
+    CHECK(strstr(err_of(&r), "4096") && strstr(err_of(&r), "256 KiB") && strstr(err_of(&r), "too long"));
+    IS(r, 0, "a\nb\nc\n0\na\nb\nc\na\nc\n");
+    r = run(0, "p=d; for ((i = 0; i < 70; i++)); do p=$p/d; done; mkdir -p $p; touch $p/a $p/b; q=$p; while [ $q != . ]; do echo a >$q/.ignore; q=$(dirname $q); done; rg --files d | tail -c 4; rm -r d", NULL);
+    CHECK(strstr(err_of(&r), "64") != NULL);
+    IS(r, 0, "d/b\n");
+    /* nothing takes exponential time */
+    big = (char *)malloc(200002);
+    if (!CHECK(big != NULL)) return;
+    memset(big, 'a', 200001), big[200000] = '\n', big[200001] = 0;
+    for (i = 0; i < COUNT(SLOW_RE); i++) {
+        char script[200];
+        snprintf(script, sizeof script, "rg -c '%s'; rg -on '%s' <<<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; :", SLOW_RE[i], SLOW_RE[i]);
+        t = ash_i_mono();
+        r = run(0, script, big);
+        if (!CHECK(r.st == 0 && ms_since(t) < 5000 * SLOW)) printf("%s: %d, %d ms\n", SLOW_RE[i], r.st, (int)ms_since(t));
+        ash_mem_free(&r.m);
+    }
+    free(big);
+    for (i = 0; i < COUNT(SLOW_GLOB); i++) {
+        char script[400];
+        snprintf(script, sizeof script, "mkdir -p d/a/a/a/a/a/a/a/a/a/a/a/a/a/a; touch d/a/a/a/a/a/a/a/a/a/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; echo '%s' >d/.ignore; rg --files d >/dev/null; rg --files -g '%s' d; rm -r d", SLOW_GLOB[i], SLOW_GLOB[i]);
+        t = ash_i_mono();
+        r = run(0, script, NULL);
+        if (!CHECK(r.st == 0 && ms_since(t) < 2000 * SLOW)) printf("%s: %d, %d ms\n", SLOW_GLOB[i], r.st, (int)ms_since(t));
+        ash_mem_free(&r.m);
+    }
+    { /* bytes and rules are steps */
+        ash_opts o = opts_of(0);
+        o.max_steps = 20000;
+        IS(run_with(&o, "yes aaaaaaaaaaaaaaaaaaaa | rg -c b", NULL), ASH_ERR_LIMIT, NULL);
+        IS(run_with(&o, "yes aaaaaaaaaaaaaaaaaaaa | rg -c '(a|b)c'", NULL), ASH_ERR_LIMIT, NULL);
+    }
+    /* what a shell with fewer rights may do */
+    IS(run(0, "mkdir -p d/.git; echo foo >d/a; echo a >d/.gitignore; echo foo >d/b", NULL), 0, "");
+    IS(run(ASH_RESTRICTED, "rg -n foo d; rg --files -uu -g '!.git' d", NULL), 0, "d/b:1:foo\nd/.gitignore\nd/a\nd/b\n");
+    IS(run(ASH_SANDBOX, "echo a foo | rg -o foo; rg foo d; echo $?; rg foo; echo $?; rg --files; echo $?", "x\nfoo 2\n"), 0, "foo\n2\nfoo 2\n0\n2\n");
+    /* colors: with always, and on a terminal unless NO_COLOR or TERM=dumb say no */
+    IS(run(0, "rg --color=always -n foo d d/b; rg foo d; rg --color=auto foo d; grep --color=always -rn o d/b; grep --color -r foo d/b; grep --color=always -o o d/b; ls --color=auto d; ls -G d", NULL), 0,
+       PINK "d/b" END CYAN ":" END GREEN "1" END CYAN ":" END RED "foo" END "\n" PINK "d/b" END CYAN ":" END GREEN "1" END CYAN ":" END RED "foo" END "\nd/b:1:foo\nd/b:1:foo\n"
+       PINK "d/b" END CYAN ":" END GREEN "1" END CYAN ":" END "f" RED "o" END RED "o" END "\nd/b:foo\n" RED "o" END "\n" RED "o" END "\na\nb\na\nb\n");
+    TTY("", "rg fo d", PINK "d/b" END "\n" GREEN "1" END CYAN ":" END RED "fo" END "o\n");
+    TTY("", "rg fo d/b; rg -N fo d/b; rg --no-heading fo d; echo foo | rg fo; rg -c fo d", GREEN "1" END CYAN ":" END RED "fo" END "o\n" RED "fo" END "o\n" PINK "d/b" END CYAN ":" END GREEN "1" END CYAN ":" END RED "fo" END "o\n" RED "fo" END "o\n" PINK "d/b" END CYAN ":" END "1\n");
+    TTY("export NO_COLOR=1", "rg fo d; grep fo d/b; ls -d d; diff d/b d/.gitignore", "d/b\n1:foo\nfoo\nd\n1c1\n< foo\n---\n> a\n");
+    TTY("export TERM=dumb", "rg fo d; rg --color=always -N fo d/b", "d/b\n1:foo\n" RED "fo" END "o\n");
+    TTY("export NO_COLOR=", "grep fo d/b; grep --color=never fo d/b; grep fo d/b | cat; x=$(grep fo d/b); echo $x; diff d/b d/.gitignore", RED "fo" END "o\nfoo\nfoo\nfoo\n" CYAN "1c1" END "\n\033[31m< foo" END "\n---\n" GREEN "> a" END "\n");
+    IS(run(0, "cd d; touch x.gz x.sh; chmod +x x.sh; mkdir s; ls --color -1; diff -u --color=always --label a --label b b .gitignore; cd ..; rm -r d", NULL), 0,
+       "a\nb\n\033[1;34ms" END "\n" RED "x.gz" END "\n\033[1;32mx.sh" END "\n\033[1m--- a" END "\n\033[1m+++ b" END "\n" CYAN "@@ -1 +1 @@" END "\n\033[31m-foo" END "\n" GREEN "+a" END "\n");
+}
+
+/* ------------------------------------------------------------------ jq */
+
+/* scripts for the part `memory`: every allocation in them fails once */
+#define JQ_MEMORY \
+    "echo '{\"a\":[3,1,{\"b\":\"x\\u00e9\\ud83d\\ude00\"}],\"n\":12345678901234567890}' >s1; jq -S --tab --arg v 1 --argjson w '{\"k\":[1.50]}' '.a[0]+=2|.new={$v,w:$w.k,(\"q\\(1+1)\"):(.a|length)}|del(.a[1])|.n' s1; jq -C . s1; rm s1", \
+    "echo '[{\"k\":\"b\",\"v\":2},{\"k\":\"a\",\"v\":1},{\"k\":\"b\",\"v\":3}] 7' | jq -c 'try (group_by(.k)|map({(.[0].k):(map(.v)|add)})|add|to_entries,with_entries(.value|=tostring)) catch \"no\"'; printf 'a,b\\nc' | jq -Rr 'split(\",\")|@csv,@sh,@base64,(join(\"-\")|test(\"^[a-c]-?\";\"i\"))'", \
+    "jq -nc 'def f($n): if $n>0 then $n,f($n-1) else empty end; [f(5)]|sort,unique,(reduce .[] as $x (0;.+$x)),[foreach .[] as $x (0;.+$x)],[paths],[limit(2;.[])],(tojson|fromjson),index(3),flatten,min,any'; echo '{\"a\":[1,' | jq .; jq -n '1+\"a\"'; jq -n '1+'; seq 9 | jq -s 'map(select(.%2==0))|{a:.}*{b:.}'",
+
+static void jq_tool(void) {
+    static const char *const BAD[] = {"[1,]", "{\"a\":1,}", "{\"a\"}", "{a:1}", "[1 2]", "[1", "{", "]", "\"a", "'a'", "tru", "nulll", "01", "1.", ".5", "+1", "1e", "-", "0x1", "NaN", "nan", "Infinity", "-Infinity", "[1}", "{\"a\":1]", "\"\\x\"", "\"\\u12\"", "\"\\u12g4\"", "\"\t\"", "\"\001\"", "\"a\nb\"",
+                                      "\"\\ud83d\"", "\"\\ude00\"", "\"\\ud83dx\"", "\"\\ud83d\\u0041\"", "\"\\ud83d\\ud83d\"", "\"\\ude00\\ud83d\"", "{\"\\ud83d\":1}", "1,2", "{1:2}", "[,1]", "/**/1", "[1]]"};
+    static const char *const ENDLESS[] = {"jq -n 'def f: f; f'", "jq -n 'last(range(1e18))'", "jq -n '[range(1e18)]'", "jq -n 'reduce range(1e18) as $x (0;.+$x)'", "yes 1 | jq -n 'last(inputs)'", "yes '[' | jq .", "yes 'a b' | jq -R 'select(.==1)'", "yes 12 | tr -d '\\n' | jq -s ."};
+    size_t i;
+    int64_t t;
+    run_t r;
+    ash_opts o;
+    for (i = 0; i < COUNT(BAD); i++) { /* nothing is guessed, and the status is 5 */
+        r = run(0, "jq -c .", BAD[i]);
+        if (!CHECK(r.st == 5 && strstr(err_of(&r), "parse error"))) printf("%s: %d, %s", BAD[i], r.st, err_of(&r));
+        ash_mem_free(&r.m);
+        r = run(0, "jq -R 'try fromjson catch \"bad\"' | sort -u", BAD[i]);
+        if (!strchr(BAD[i], '\n') && !CHECK(r.st == 0 && !strcmp(out_of(&r), "\"bad\"\n"))) printf("fromjson %s: %d, %s", BAD[i], r.st, out_of(&r));
+        ash_mem_free(&r.m);
+    }
+    IS(run(0, "jq -c '.,length,utf8bytelength'", "\"\\ud83d\\ude00\\u0000\\u00e9\\uffff\""), 0, "\"\360\237\230\200\\u0000\303\251\357\277\277\"\n4\n10\n");
+    IS(run(0, "jq -c .; echo $?", "1 {\"a\":[]}\n2 [3 4]\n5\n"), 0, "1\n{\"a\":[]}\n2\n5\n"); /* up to what is wrong, and no further */
+    IS(run(0, "jq -nc '[inputs]'; echo $?; jq -n 'try input catch 7'; echo $?; jq -s .; echo $?", "[1 2]"), 0, "5\n7\n0\n[]\n0\n");
+    /* numbers keep what was written */
+    IS(run(0, "jq -c '.,(.[0]==.[1]),(.[0]<.[1]),map(.+0),(.[2]|tostring)'", "[12345678901234567890,12345678901234567891,1.000,-0,9007199254740993]"), 0,
+       "[12345678901234567890,12345678901234567891,1.000,-0,9007199254740993]\nfalse\ntrue\n[12345678901234567000,12345678901234567000,1,0,9007199254740992]\n\"1.000\"\n");
+    /* 64 levels and no more: of the data, of what is made, of the filter */
+    IS(run(0, "n() { printf \"%0$1d\" 0 | tr 0 \"$2\"; }; { n 64 '['; n 64 ']'; } >s1; { n 65 '['; n 65 ']'; } >s2; jq -c . s1 | cmp - s1 2>/dev/null; jq -c . s1 | wc -c; jq . s2; echo $?; jq -c '[.]' s1; echo $?; jq -R fromjson s2; echo $?; rm s1 s2", NULL), 0, "129\n5\n5\n5\n");
+    IS(run(0, "jq -n 'reduce range(63) as $i ([];[.])|tojson|length'; jq -n 'reduce range(64) as $i ([];[.])'; echo $?", NULL), 0, "128\n5\n");
+    IS(run(0, "n() { printf \"%0$1d\" 0 | tr 0 \"$2\"; }; jq -n \"$(n 50 '(')1$(n 50 ')')\"; for k in 66 5000; do jq -n \"$(n $k '(')1$(n $k ')')\"; echo $?; jq -n \"$(n $k '[')1$(n $k ']')\"; echo $?; jq -n \"0$(n $k -)1\"; echo $?; done", NULL), 0, "1\n3\n3\n3\n3\n3\n3\n");
+    /* whatever has no end is stopped by steps; what grows by memory */
+    for (i = 0; i < COUNT(ENDLESS); i++) {
+        o = opts_of(0), o.max_steps = 200000;
+        r = run_with(&o, ENDLESS[i], NULL);
+        if (!CHECK(r.st == ASH_ERR_LIMIT || (r.st == 5 && r.m.err_n))) printf("%s: %d\n", ENDLESS[i], r.st);
+        ash_mem_free(&r.m);
+    }
+    o = opts_of(0), o.max_expand_bytes = 65536;
+    r = run_with(&o, "jq -n '[range(1e9)]'; echo $?; jq -n 'reduce range(64) as $i (\"a\";.+.)'; echo $?; jq -n 'def f: 1+f; f'; echo $?; jq -n 'def f: [f]; f'; echo $?; echo on", NULL);
+    CHECK(r.m.err_n && !strstr(out_of(&r), "0\n"));
+    ash_mem_free(&r.m);
+    /* close to that limit it does not go through its memory for every little thing, and what it does there counts */
+    t = ash_i_mono();
+    IS(run_with(&o, "jq -n '[range(1e9)]' 2>/dev/null; echo $?; jq -n 'reduce range(1e9) as $i (\"\";.+\"a\")' 2>/dev/null; echo $?", NULL), 0, "5\n5\n");
+    CHECK(ms_since(t) < 3000 * SLOW);
+    o.max_steps = 300;
+    IS(run_with(&o, "jq -n '[range(1e9)]'", NULL), ASH_ERR_LIMIT, "");
+    o.max_steps = 0;
+    IS(run_with(&o, "seq 60000 | sed 's/.*/{\"id\":&,\"text\":\"some text that takes its place &\",\"list\":[1,2,3]}/' | jq -c 'select(.id%20000==0)|{id,n:(.list|add)}'", NULL), 0, "{\"id\":20000,\"n\":6}\n{\"id\":40000,\"n\":6}\n{\"id\":60000,\"n\":6}\n"); /* 4 MB pass where 2 fit */
+    t = ash_i_mono();
+    IS(run(0, "jq -n 'reduce range(60) as $i (\"\";.+\"a\")|test(\"(a*)*b\"),test(\"(a|aa)+$\"),test(\"(a?){30}a{30}$\")'; jq -n 'reduce range(20000) as $i ({};.[\"k\\($i)\"]=$i)|length'", NULL), 0, "false\ntrue\ntrue\n20000\n");
+    CHECK(ms_since(t) < 5000 * SLOW);
+    /* a text that grew into another one is still what it was */
+    IS(run(0, "jq -nr '(\"a\"+\"b\") as $x|($x+\"c\") as $y|(\"ab\"|test($x)),(\"AB\"|test($x;\"i\"+\"\")),$x,$y,($x|error)' 2>&1; jq -n '(\"i\"+\"g\") as $f|($f+\"z\") as $y|\"AB\"|test(\"ab\";$f)'; jq -n '\"a\\u0000b\"|test(\"a\\u0000b\"),test(\"a\\u0000c\")'", NULL), 0,
+       "true\ntrue\nab\nabc\njq: error (at <unknown>): ab\ntrue\ntrue\nfalse\n");
+    /* what a shell with fewer rights may do */
+    IS(run(0, "echo '{\"a\":1}' >s1; echo .a >s2", NULL), 0, "");
+    IS(run(ASH_RESTRICTED, "jq .a s1; jq -f s2 s1; jq .a <s1", NULL), 0, "1\n1\n1\n");
+    IS(run(ASH_SANDBOX, "jq .a; jq .a s1; echo $?; jq -n -f s2; echo $?", "{\"a\":2}"), 0, "2\n2\n2\n");
+    IS(run(0, "rm s1 s2; jq . s1; echo $?; jq -n --arg a; echo $?; jq --nosuch .; echo $?; jq -n '-1'; jq -.a", "{\"a\":3}"), 0, "2\n2\n2\n-1\n-3\n");
+    /* a mark that says UTF-8 is none of the data; lines may end as on Windows */
+    IS(run(0, "jq -c .", "\357\273\277{\"a\":1}\r\n[2]\r\n"), 0, "{\"a\":1}\n[2]\n");
+}
+
+/* ------------------------------------------------------------------ awk */
+
+/* scripts for the part `memory`: every allocation in them fails once */
+#define AWK_MEMORY                                                                                                                                                              \
+    "printf 'b 2\\na 1\\nb 3\\n' | awk -v 'p=x\\ty' '{ s[$1] += $2; $3 = p; n = split($0, w); t = t w[n] } function f(m, k) { m[k, 1]; return k k } END { for (k in s) print k, s[k] | \"sort\"; close(\"sort\"); print t f(fresh, 7), length(fresh) }'", \
+        "awk 'BEGIN { print \"b\" > \"s1\"; print \"a c\" > \"s1\"; close(\"s1\"); while ((getline l < \"s1\") > 0) x = x l; \"echo q r\" | getline; $4 = x; gsub(/[a-c]/, \"<&>\"); sub(\"r\", \"\\\\&&\"); print; print toupper(substr($0, 2, 5)) sprintf(\"%5.1f|%s\", 2.25, x); system(\"echo z\") }'; rm s1", \
+        "echo 'BEGIN { RS = \"\"; FS = \"[:;]\" } /x/, /y/ { print NR, $2; delete a; a[NR] = $2; if (match($0, \"b+\")) print RSTART }' >s1; printf 'x:b\\n\\ny;bb\\n' | awk -f s1 -; rm s1",
+static void awk_tool(void) {
+    /* each starts a program, or writes a file */
+    static const char *const W[] = {"print \"x\" > \"f\"", "print \"x\" >> \"f\"", "printf \"x\" > (\"f\" 1)", "print \"x\" | \"cat\"", "print | \"cat >f\"", "\"echo x\" | getline", "\"echo x\" | getline y", "system(\"echo x\")",
+                                    "x = system(\"\")", "\"cat keep\" | getline a[1]", "print \"x\" > \"/dev/tty\"", "print \"x\" > ARGV[0]", "f = \"./f\"; print > f"};
+    /* no end by themselves */
+    static const char *const FOREVER[] = {"BEGIN { while (1); }", "BEGIN { for (;;) x++ }", "BEGIN { do x = 1; while (x) }", "function f() { while (1) g() } function g() { } BEGIN { f() }", "BEGIN { while (1) { a[++n % 50] = n; delete a } }",
+                                          "BEGIN { while (1) { x = \"a\"; gsub(/a/, \"b\", x) } }", "BEGIN { while (1) \"x\" ~ (\"y\" ++i) }", "BEGIN { while (1) split(\"a b\", a) }", "BEGIN { while (1) $(i++ % 100) = i }",
+                                          "BEGIN { while (1) x = sprintf(\"%1000d\", 1) }", "BEGIN { while (1) getline x < \"/dev/null\" }", "BEGIN { while (1) x = substr(\"abc\", 2) x == 1 }", "BEGIN { while (1) for (k in a) ; }"};
+    /* little programs that ask for much: an error, or the limit, and soon */
+    static const char *const HUGE_[] = {"BEGIN { x = \"abcdefgh\"; while (1) x = x x }", "BEGIN { while (1) a[++i] = i }", "BEGIN { while (1) a[++i, \"abcdefghijklmnopqrstuvwxyz\"]; }", "BEGIN { $1000000000 = 1 }", "BEGIN { NF = 1e18 }", "BEGIN { NF = -1 }",
+                                        "BEGIN { $-1 = 1 }", "BEGIN { printf \"%1000001d\", 1 }", "BEGIN { printf \"%*d\", 1e300, 1 }", "BEGIN { printf \"%.99999999999999999999f\", 1 }", "BEGIN { x = \"a\"; for (;;) gsub(/a/, \"&&&&\", x) }",
+                                        "function f(n) { return f(n + 1) } BEGIN { f(1) }", "function f(n) { return g(n) } function g(n) { return f(n) } BEGIN { f() }", "BEGIN { x = \"a\" ~ /((a{1,200}){1,200}){1,200}/ }", "BEGIN { while (1) print \"x\" > (\"/dev/null/\" i++) }"};
+    static const char *const FORMATS[] = {"%n", "%s%s%s%s%s%s%s%s", "%", "%5", "%*", "%-", "%.*", "%hhn%lln", "%1$s", "%99999999999999999999d", "%.2147483648s", "%*.*d", "%c%c%c", "%#+- 0", "%ls%S%C%p%m%v", "%'d"};
+    char s[400], out[40];
+    size_t i, k;
+    ash_opts o;
+    int64_t t;
+    IS(run(0, "echo keep >keep", NULL), 0, "");
+    for (i = 0; i < 2 * COUNT(W); i++) {
+        run_t r;
+        snprintf(s, sizeof s, "awk 'BEGIN { print \"before\"; %s; print \"after\" }'; echo $?%s", W[i / 2], i % 2 ? "" : "; ls");
+        r = run(i % 2 ? ASH_SANDBOX : ASH_RESTRICTED, s, NULL);
+        if (!CHECK(!r.st && !strcmp(out_of(&r), i % 2 ? "before\n126\n" : "before\n126\nkeep\n") && r.m.err_n)) printf("%s: \"%s\", \"%s\"\n", s, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    IS(run(ASH_RESTRICTED, "awk 'BEGIN { print 1 > \"/dev/stdout\"; print 2 > \"/dev/stderr\"; getline x < \"keep\"; print x } END { print NR }' keep; echo $?", NULL), 0, "1\nkeep\n1\n0\n");
+    IS(run(ASH_SANDBOX, "echo a b | awk '{ print $2; print (getline x < \"keep\") }'; awk -f keep; awk 1 keep; echo $?", NULL), 0, "b\n-1\n2\n");
+    IS(run(0, "rm keep", NULL), 0, "");
+    for (i = 0; i < COUNT(FOREVER) + COUNT(HUGE_); i++) {
+        const int huge = i >= COUNT(FOREVER);
+        run_t r;
+        o = opts_of(0), o.max_steps = huge ? 200000 : 5000;
+        snprintf(s, sizeof s, "awk '%s'", huge ? HUGE_[i - COUNT(FOREVER)] : FOREVER[i]);
+        t = ash_i_mono();
+        r = run_with(&o, s, NULL);
+        if (!CHECK((r.st == ASH_ERR_LIMIT || (huge && r.st == 2 && r.m.err_n)) && ms_since(t) < 5000 * SLOW)) printf("%s: %d, %d ms, \"%s\"\n", s, r.st, (int)ms_since(t), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    /* nothing piles up: ten million bytes go through a variable, where 320,000 may be there at a time */
+    o = opts_of(0), o.max_expand_bytes = 10000;
+    IS(run_with(&o, "awk 'function f(x) { return x \"y\" } BEGIN { for (i = 0; i < 20000; i++) { x = sprintf(\"%500d\", i); y = f(x) x; gsub(/ /, \"\", y); a[i % 10] = y; $3 = x; x ~ (\"z\" i) } print length(y), length(a) }'; echo $?", NULL), 0, "11 10\n0\n");
+    IS(run_with(&o, "awk 'BEGIN { x = \"0123456789\"; while (1) x = x x }'; echo $?", NULL), 0, "2\n");
+    IS(run_with(&o, "yes 0123456789 | head -c 400000 | tr -d '\\n' | awk '{ print length }'; echo $?", NULL), 0, "2\n");
+    /* an error right behind a pattern, a text, a name: what was made of them is given back (the count at the end says so) */
+    IS(run(0, "for p in '/a|b/ @' '/a/ \"x' 'BEGIN { x ~ /a/ /(/ }' 'function f(a, b) { a } /b/ `' '{ \"a\" @ }' '/a/, /b/ }'; do awk \"$p\" 2>/dev/null; echo $?; done", NULL), 0, "2\n2\n2\n2\n2\n2\n");
+    for (i = 0; i < COUNT(FORMATS); i++) {
+        run_t r;
+        snprintf(s, sizeof s, "awk 'BEGIN { x = sprintf(\"%s\", 1, 2, 3); printf \"%s\"; print length(x) < 100 }'; echo $?", FORMATS[i], FORMATS[i]);
+        r = run(0, s, NULL);
+        if (!CHECK(!r.st && r.m.out_n < 60 && (r.m.err_n ? strstr(out_of(&r), "2\n") : strstr(out_of(&r), "1\n0\n")))) printf("%s: \"%s\", \"%s\"\n", FORMATS[i], out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    IS(run(0, "for e in '1 / 0' '1 % 0' 'x / y' 'x /= 0' 'x %= y' '1 / \"a\"' '1 / 1e-400'; do awk \"BEGIN { print 1; $e; print 2 }\"; echo $?; done", NULL), 0, "1\n2\n1\n2\n1\n2\n1\n2\n1\n2\n1\n2\n1\n2\n");
+    IS(run(0, "awk 'function f(n) { return n ? f(n - 1) + 1 : 0 } BEGIN { print f(60); print f(64) }'; echo $?", NULL), 0, "60\n2\n");
+    /* rounding as in C, not as in the library of this system; whole results come out whole */
+    IS(run(0, "awk 'BEGIN { printf \"%.0f %.0f %.1f %.2f %.0e %.3g\\n\", 0.5, 2.5, 0.25, 1.125, 25, 1.125; print 3 ^ 30, 10 ^ 15, 2 ^ 0.5, 5 ^ -1 == .2, exp(1), log(exp(2)), sin(1), cos(1), atan2(0, -1), sqrt(2), 2 ^ 1024, log(0) }'", NULL), 0,
+       "0 2 0.2 1.12 2e+01 1.12\n205891132094649 1000000000000000 1.41421 1 2.71828 2 0.841471 0.540302 3.14159 1.41421 +inf -inf\n");
+    /* the order of what comes from here and from there */
+    IS(run(0, "awk 'BEGIN { printf \"a\"; system(\"printf b\"); printf \"c\"; print \"d\" | \"cat\"; close(\"cat\"); \"printf e\" | getline x; print x; system(\"exit 7\"); print system(\"exit 7\"), close(\"nothing\") }'", NULL), 0, "abcd\ne\n7 -1\n");
+    IS(run(0, "awk 'BEGIN { print \"x\" > \"f\"; system(\"cat f\"); print \"y\" > \"f\"; close(\"f\"); while ((getline l < \"f\") > 0) print \"got \" l }'; v=1; awk 'BEGIN { system(\"v=2; cd /; exit\") }'; echo $v; rm f", NULL), 0, "x\ngot x\ngot y\n1\n");
+    /* a line without end, one of zeros, one that is no UTF-8 */
+    IS(run(0, "printf 'a\\0b\\n\\377\\342\\202' | awk '{ print length($0), NF; n += length($0) } END { print n }'; head -c 100000 /dev/zero | awk '{ print length }'", NULL), 0, "3 1\n3 1\n6\n100000\n");
+    IS(run(0, "for r in ab '' '[a-c]+'; do awk -v \"RS=$r\" '{ print } END { print NR }' </dev/null; printf 'xaby\\n\\nz' | awk -v \"RS=$r\" '{ printf \"%s,\", $0 } END { print NR }'; done", NULL), 0, "0\nx,y\n\nz,2\n0\nxaby,z,2\n0\nx,y\n\nz,2\n");
+    /* many fields, many elements, many patterns: not in a time that grows as their square */
+    t = ash_i_mono();
+    IS(run(0, "seq 100000 | tr '\\n' ' ' | awk '{ for (i = 1; i <= NF; i++) s += $i; $1 = \"x\"; print NF, s, length($0) }'; seq 100000 | awk '{ a[$1] = $1 } END { for (k in a) { n++; delete a[k] } print n, length(a) }'; awk 'BEGIN { for (i = 0; i < 3000; i++) n += \"b\" i ~ (\"^b\" i \"$\"); print n }'", NULL), 0,
+       "100000 5000050000 588894\n100000 0\n3000\n");
+    CHECK(ms_since(t) < 5000 * SLOW);
+    /* it ends when the reader has gone, and when the host says so */
+    IS(run(0, "awk 'BEGIN { while (1) print \"y\" }' | head -n 2", NULL), 0, "y\ny\n");
+    for (k = 0; k < 2; k++) {
+        snprintf(out, sizeof out, "%d\n", k ? 3 : 0);
+        snprintf(s, sizeof s, "awk 'BEGIN { exit %d } END { %s }'; echo $?", k ? 3 : 1, k ? "" : "exit 0");
+        IS(run(0, s, NULL), 0, out);
+    }
+}
+
+/* ------------------------------------------------------------------ tar */
+
+/* scripts for the part `memory`: every allocation in them fails once */
+#define TAR_MEMORY \
+    "mkdir -p d/e; echo 1 >d/a; ln d/a d/b; echo 22 >d/e/c; tar cf s1 d; tar tvf s1 --exclude=b; mkdir d2; tar xf s1 -C d2; tar xOf s1 d/e/c; ls d2/d; tar -xvf s1 -C d2 --strip-components=1 d/e", \
+    "mkdir d; echo 1 >d/a; tar czf s1.tgz --mtime=@0 d; tar xzf s1.tgz -C d --strip-components=1; tar --zstd -cf s2 -C d a; tar tf s2; tar tf s1.tgz none", \
+    "n=$(printf 'n%.0s' {1..70}); mkdir -p d/$n/$n; echo 1 >d/$n/$n/$n; tar cf - d | tar xvf - --strip-components=2 -C d; tar xf d s2; ls d", UNZIP_MEMORY
+/* d/, d/a with Deflate, d/e/z with Zstandard */
+#ifdef ASH_NO_PACK
+#define UNZIP_MEMORY "unzip s1",
+#else
+#define UNZIP_MEMORY \
+    "printf '" \
+    "PK\\003\\004\\024\\000\\000\\000\\000\\000\\000\\220nW\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\002\\000\\000\\000d/PK\\003\\004" \
+    "\\024\\000\\000\\000\\010\\000\\000\\220nWS\\374Qg\\007\\000\\000\\000\\002\\000\\000\\000\\003\\000\\000\\000d/a\\001\\002\\000\\375\\377\\061\\012PK\\003\\004" \
+    "\\024\\000\\000\\000\\135\\000\\000\\220nW\\203U\\013\\325\\014\\000\\000\\000\\003\\000\\000\\000\\005\\000\\000\\000d/e/z\\050\\265/\\375\\040\\003\\031\\000" \
+    "\\000\\062\\062\\012PK\\001\\002\\024\\003\\024\\000\\000\\000\\000\\000\\000\\220nW\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\002" \
+    "\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\355A\\000\\000\\000\\000d/PK\\001\\002\\024\\003\\024\\000\\000\\000\\010\\000\\000\\220nWS\\374Qg" \
+    "\\007\\000\\000\\000\\002\\000\\000\\000\\003\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\244\\201\\040\\000\\000\\000d/aPK\\001\\002\\024" \
+    "\\003\\024\\000\\000\\000\\135\\000\\000\\220nW\\203U\\013\\325\\014\\000\\000\\000\\003\\000\\000\\000\\005\\000\\000\\000\\000\\000\\000\\000\\000\\000" \
+    "\\000\\000\\244\\201H\\000\\000\\000d/e/zPK\\005\\006\\000\\000\\000\\000\\003\\000\\003\\000\\224\\000\\000\\000w\\000\\000\\000\\000\\000" \
+    "' >s1; unzip -l s1; unzip s1; cat d/a d/e/z; echo old >d/a; unzip -n s1; echo A | unzip s1 'd/*'; cat s1 | unzip -p - d/a; unzip -qoj s1 none d/a -d d2; ls d2",
+#endif
+
+static uint8_t g_ar[1 << 21];
+static size_t g_ar_n;
+static void ar_put(const void *p, size_t n) {
+    if (!CHECK(g_ar_n + n <= sizeof g_ar)) return;
+    if (p) memcpy(g_ar + g_ar_n, p, n);
+    else memset(g_ar + g_ar_n, 0, n);
+    g_ar_n += n;
+}
+static void ar_sum(uint8_t *h, int is_signed) {
+    char s[8];
+    int i, n = 0;
+    memset(h + 148, ' ', 8);
+    for (i = 0; i < 512; i++) n += is_signed ? (int8_t)h[i] : h[i];
+    snprintf(s, sizeof s, "%06o", (unsigned)n);
+    memcpy(h + 148, s, 7);
+}
+static uint8_t *ar_head(const char *name, int type, const char *link, size_t size) { /* the header, for changes: then ar_sum */
+    uint8_t *const h = g_ar + g_ar_n;
+    char s[16];
+    ar_put(NULL, 512);
+    memcpy(h, name, MIN(strlen(name), 100));
+    memcpy(h + 100, "0000644\0" "0000001\0" "0000002", 23);
+    snprintf(s, sizeof s, "%011o", (unsigned)size);
+    memcpy(h + 124, s, 11);
+    memcpy(h + 136, "14524770400", 11);
+    h[156] = (uint8_t)type;
+    memcpy(h + 157, link, MIN(strlen(link), 100));
+    memcpy(h + 257, "ustar\0" "00", 8);
+    ar_sum(h, 0);
+    return h;
+}
+static void ar_data(const void *p, size_t n) {
+    ar_put(p, n);
+    ar_put(NULL, -n & 511);
+}
+static void ar_add(const char *name, int type, const char *link, const char *text) {
+    ar_head(name, type, link, strlen(text));
+    ar_data(text, strlen(text));
+}
+static run_t ar_run(const ash_opts *o, const char *script, size_t n) { /* with n bytes of the archive as standard input */
+    run_t r;
+    ash_io io;
+    ash_shell *sh;
+    memset(&r, 0, sizeof r);
+    r.m.in = (const char *)g_ar, r.m.in_n = n;
+    ash_io_memory(&io, &r.m);
+    r.st = ash_open(&sh, o);
+    if (r.st) return r;
+    r.st = ash_set_io(sh, &io);
+    if (!r.st) r.st = ash_eval(sh, script, ASH_NTS);
+    if (r.st >= 0) r.st = ash_finish(sh);
+    ash_close(sh);
+    return r;
+}
+static run_t ar(const char *script) {
+    const ash_opts o = opts_of(0);
+    return ar_run(&o, script, g_ar_n);
+}
+/* NAME|TYPE|LINK|DATA, one a line */
+static void ar_list(const char *s) {
+    char f[4][300];
+    g_ar_n = 0;
+    while (*s) {
+        int i;
+        for (i = 0; i < 4; i++) {
+            const size_t n = strcspn(s, "|\n");
+            memcpy(f[i], s, n), f[i][n] = 0;
+            s += n;
+            if (*s == '|') s++;
+        }
+        if (*s) s++;
+        ar_add(f[0], f[1][0], f[2], f[3]);
+    }
+    ar_put(NULL, 1024);
+}
+#define NOTHING_ELSE "find . -path ./in -prune -o -print | sort | tr '\\n' ' '; cat out/secret; stat -c %Y out out/secret; rm -rf in"
+#define AS_BEFORE ". ./out ./out/secret secret\n1000000000\n1000000000\n"
+#ifdef ASH_NO_PACK
+static void zip_tool(int links) {
+    run_t r = run(0, "unzip a.zip", NULL);
+    (void)links;
+    CHECK(r.st == 81 && strstr(err_of(&r), "acuens/pack"));
+    ash_mem_free(&r.m);
+    IS(run(0, "ls; rm -r out", NULL), 0, "out\n");
+}
+#else
+/* a ZIP archive in g_ar, byte for byte: headers and data, then the central directory, which waits in g_dir */
+static uint8_t g_dir[1 << 17];
+static size_t g_dir_n, g_zips, g_dir_at, g_end_at;
+static void set_le(uint8_t *p, uint64_t v, int n) {
+    for (; n--; v >>= 8) *p++ = (uint8_t)v;
+}
+static uint32_t crc_of(const void *p, size_t n) {
+    uint32_t c = 0xffffffff;
+    size_t i;
+    for (i = 0; i < 8 * n; i++) c = c >> 1 ^ (((c ^ (uint32_t)(((const uint8_t *)p)[i / 8] >> i % 8)) & 1) ? 0xedb88320 : 0);
+    return ~c;
+}
+static void zip_new(void) { g_ar_n = g_dir_n = g_zips = 0; }
+static void zip_put(const char *name, int method, unsigned mode, const void *data, size_t packed, size_t size, uint32_t crc) {
+    uint8_t h[46] = "PK\1\2\x14\3\x14";
+    const size_t n = strlen(name);
+    set_le(h + 10, (uint64_t)method, 2), set_le(h + 12, 0x576e9000, 4), set_le(h + 16, crc, 4), set_le(h + 20, packed, 4), set_le(h + 24, size, 4);
+    set_le(h + 28, n, 2), set_le(h + 40, mode, 2), set_le(h + 42, g_ar_n, 4);
+    if (!CHECK(g_dir_n + 46 + n <= sizeof g_dir)) return;
+    memcpy(g_dir + g_dir_n, h, 46), memcpy(g_dir + g_dir_n + 46, name, n), g_dir_n += 46 + n, g_zips++;
+    ar_put("PK\3\4", 4), ar_put(h + 6, 26), ar_put(name, n), ar_put(data, packed);
+}
+static void zip_text(const char *name, unsigned mode, const char *s) { zip_put(name, 0, mode, s, strlen(s), strlen(s), crc_of(s, strlen(s))); }
+static void zip_end(void) {
+    uint8_t e[22] = "PK\5\6";
+    g_dir_at = g_ar_n;
+    set_le(e + 8, g_zips, 2), set_le(e + 10, g_zips, 2), set_le(e + 12, g_dir_n, 4), set_le(e + 16, g_ar_n, 4);
+    ar_put(g_dir, g_dir_n);
+    g_end_at = g_ar_n;
+    ar_put(e, 22);
+}
+static void zip_list(const char *s) { /* NAME|TYPE|DATA, one a line; TYPE: 0, 2 or 5, as in a tar archive */
+    char f[3][300];
+    zip_new();
+    while (*s) {
+        int i;
+        for (i = 0; i < 3; i++) {
+            const size_t n = strcspn(s, "|\n");
+            memcpy(f[i], s, n), f[i][n] = 0;
+            s += n;
+            if (*s == '|') s++;
+        }
+        if (*s) s++;
+        zip_text(f[0], *f[1] == '5' ? 040755 : *f[1] == '2' ? 0120777 : 0100644, f[2]);
+    }
+    zip_end();
+}
+/* status and errors, with the archive as standard input; and nothing came of it */
+static void zip_bad(int line, const char *how, int st, const char *err) {
+    char s[200];
+    run_t r;
+    snprintf(s, sizeof s, "mkdir in; unzip %s -d in -", how);
+    r = ar(s);
+    if (!check_(r.st == st && strstr(err_of(&r), err), line, "how a bad archive is refused")) printf("status %d (%d wanted), errors \"%.200s\"\n", r.st, st, err_of(&r));
+    ash_mem_free(&r.m);
+    is_(line, run(0, "ls in; rm -rf in", NULL), 0, "");
+}
+#define BAD(how, st, err) zip_bad(__LINE__, how, st, err)
+static void zip_tool(int links) {
+    static const struct {
+        int st; /* 3: 2 where there are links */
+        const char *members, *in, *how;
+    } EVIL[] = {
+        {2, "../evil|0|x\nok|0|1", "ok", ""}, {2, "a/../../evil|0|x", "", ""}, {2, "..|5|\n../|5|\n../evil/|5|", "", ""}, {2, "a/..|0|x", "", ""}, {2, "../../out/secret|0|x", "", "-j"}, {2, "..|0|x", "", "-j"},
+        {2, "C:\\evil|0|x\nC:evil|0|x\nc:/evil|0|x\n..\\evil|0|x\n\\evil|0|x\na\\..\\..\\evil|0|x\na/..\\..\\evil|0|x\n\\\\?\\C:\\evil|0|x\n//./C:\\evil|0|x", "", ""},
+        {2, "a/C:\\evil|0|x\na/C:evil|0|x\na/..\\evil|0|x\na/\\evil|0|x", "", "-j"}, {1, "/abs|0|x\n///deep/abs|0|x", "abs deep deep/abs", ""}, {2, "/../evil|0|x\n/./../evil|0|x\n/|0|x\n//|5|", "", ""},
+        {2, "s|2|/\ns/evil|0|x", NULL, ""}, {2, "s|2|../out\ns/evil|0|x", NULL, ""}, {2, "a/|5|\na/s|2|../../out\na/s/evil|0|x", NULL, ""}, {2, "a|2|.\nb|2|a/..\nb/out/evil|0|x", NULL, ""},
+        {2, "d/|5|\nd/e/|5|\nl|2|d/e/../../../out\nl/evil|0|x", NULL, ""}, {50, "d/|5|\nl|2|d/..\nd|2|.\nl/out/evil|0|x", NULL, ""}, {2, "a|2|b\nb|2|c\nc|2|../out\na/evil|0|x\nb/evil|0|x", NULL, ""},
+        {2, "s|2|C:\\out\nt|2|..\\out\nu|2|", ASH_WIN ? "" : NULL, ""}, {3, "l|2|t\nl/x|0|x", NULL, ""}, {3, "l|2|././././pre/", NULL, ""}, {3, "l|2|pre", NULL, ""}, {3, "pre/evil|0|x", NULL, ""}, {0, "pre|0|x", "pre", ""}, {0, "hard|0|x", "hard", ""}, {2, "d/l|2|../../out/secret\nd/l|0|x", "d d/l", ""},
+        {0, "x/pre|0|x\ny/hard|0|x", "hard pre", "-j"}, {2, "f|0|x\nf/g|0|x\nf/|5|", "f", ""}, {50, "d/e|0|x\nd|0|x", "d d/e", ""}, {0, ".//a/./b|0|x\na/|5|", "a a/b", ""},
+        {ASH_WIN ? 2 : 0, "CON|0|x\nnul.txt|0|x\na/aux|0|x\nCOM1|0|x\nx.|0|x\nfile:s|0|x\nq?|0|x\nd./e|0|x\nPRN/|5|", ASH_WIN ? "" : NULL, ""}
+    };
+    static const struct { /* one number that is a lie; where: 'l' the first header, 'c' the first of the directory, 'n' the next one there, 'e' the end */
+        char where;
+        int at, n;
+        int64_t v;
+        int st;
+        const char *err;
+    } LIES[] = {
+        {'l', 0, 4, 0, 2, "headers do not agree"}, {'l', 6, 1, 1, 2, "headers do not agree"}, {'l', 8, 2, 8, 2, "headers do not agree"}, {'l', 14, 4, 1, 2, "headers do not agree"}, {'l', 18, 4, 4, 2, "headers do not agree"}, {'l', 22, 4, 6, 2, "headers do not agree"},
+        {'l', 22, 4, 0, 2, "headers do not agree"}, {'l', 26, 2, 2, 2, "headers do not agree"}, {'l', 28, 2, 6, 12, "overlapped"}, {'l', 28, 2, 65535, 12, "overlapped"}, {'l', 30, 1, 'z', 2, "headers do not agree"},
+        {'c', 0, 4, 0, 3, "directory is damaged"}, {'c', 8, 2, 1, 82, "encryption"}, {'c', 10, 2, 12, 81, "compression method 12"}, {'c', 10, 2, 8, 2, "headers do not agree"}, {'c', 16, 4, 7, 2, "headers do not agree"}, {'c', 20, 4, 4, 2, "headers do not agree"},
+        {'c', 20, 4, 6, 12, "overlapped"}, {'c', 20, 4, 0xffffffff, 12, "overlapped"}, {'c', 24, 4, 4, 2, "headers do not agree"}, {'c', 24, 4, 0xffffffff, 2, "headers do not agree"}, {'c', 28, 2, 65535, 3, "directory is damaged"}, {'c', 30, 2, 1, 3, "directory is damaged"},
+        {'c', 32, 2, 65535, 3, "directory is damaged"}, {'c', 42, 4, 0xffffffff, 3, "directory is damaged"}, {'c', 42, 4, 0x7fffffff, 3, "directory is damaged"}, {'c', 42, 4, 36, 12, "overlapped"}, {'n', 42, 4, 0, 12, "overlapped"}, {'n', 42, 4, 1, 12, "overlapped"}, {'n', 42, 4, 30, 12, "overlapped"},
+        {'c', 46, 1, 0, 2, "not safe"}, {'c', 40, 2, 0020644, 2, "not a file"}, {'c', 40, 2, 0010644, 2, "not a file"},
+        {'e', 0, 4, 0, 9, "not a zipfile"}, {'e', 4, 2, 1, 3, "one of several"}, {'e', 6, 2, 1, 3, "one of several"}, {'e', 8, 2, 1, 3, "one of several"}, {'e', 8, 4, 0x10001, 3, "directory is damaged"}, {'e', 8, 4, 0x30003, 3, "directory is damaged"}, {'e', 8, 4, 0xffffffff, 3, "directory is damaged"},
+        {'e', 12, 4, 0xffffffff, 3, "directory is damaged"}, {'e', 12, 4, 0x7fffffff, 3, "directory is damaged"}, {'e', 12, 4, 93, 3, "directory is damaged"}, {'e', 16, 4, 0xffffffff, 3, "directory is damaged"}, {'e', 16, 4, 74, 3, "directory is damaged"}, {'e', 20, 2, 1, 9, "not a zipfile"}
+    };
+    static const char TWO[] = "a|0|hello\nb|0|world!";
+    static const char *const SCRIPTS[] = {UNZIP_MEMORY};
+    static const uint8_t DEFLATED[] = "\1\5\0\372\377hello", FRAME[] = "\x28\xb5\x2f\xfd\x20\5\x29\0\0hello"; /* a stored block, a raw one */
+    char s[600];
+    ash_opts o = opts_of(0);
+    run_t r;
+    size_t i, k, n;
+    int64_t t;
+    for (i = 0; i < COUNT(EVIL); i++) {
+        zip_list(EVIL[i].members);
+        snprintf(s, sizeof s, "mkdir in; ln out/secret in/hard; ln -s ../out in/pre 2>/dev/null; unzip -qo %s -d in -; st=$?; [ -L in/pre ] && rm in/pre; [ in/hard -ef out/secret ] && rm in/hard; cd in; %s find . | sed 's,^./,,;/^\\.$/d' | sort | tr '\\n' ' '; exit $st",
+                 EVIL[i].how, EVIL[i].in ? "" : ":;");
+        IS(run(0, "rm -rf in", NULL), 0, "");
+        r = ar(s);
+        snprintf(s, sizeof s, "%s%s", EVIL[i].in ? EVIL[i].in : "", EVIL[i].in && *EVIL[i].in ? " " : "");
+        if (!CHECK(EVIL[i].st == 3 ? r.st == 2 || !links : r.st == EVIL[i].st) || (EVIL[i].in && !CHECK(!strcmp(out_of(&r), s)))) printf("ZIP archive %d: status %d, \"%s\", errors: %s\n", (int)i, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+        if (!is_(__LINE__, run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE)) printf("ZIP archive %d\n", (int)i);
+    }
+    for (i = 0; i < COUNT(LIES); i++) {
+        const char at = LIES[i].where;
+        zip_list(TWO);
+        set_le(g_ar + (at == 'l' ? 0 : at == 'e' ? g_end_at : g_dir_at + (at == 'n' ? 47 : 0)) + LIES[i].at, (uint64_t)LIES[i].v, LIES[i].n);
+        r = ar("mkdir in; unzip -q -d in -; st=$?; rm -f in/b; ls in; rm -r in; exit $st"); /* the other one may be fine */
+        if (!CHECK(r.st == LIES[i].st && strstr(err_of(&r), LIES[i].err) && !*out_of(&r))) printf("lie %d: status %d, \"%s\", errors: %s\n", (int)i, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    /* every byte changed, every length: when all is well, all of it is right */
+    zip_new(), zip_put("a", 8, 0100644, DEFLATED, 10, 5, crc_of("hello", 5)), zip_put("b", 93, 0100600, FRAME, 14, 5, crc_of("hello", 5)), zip_text("c", 0100644, "world!"), zip_end();
+    IS(ar("unzip -p -"), 0, "hellohelloworld!");
+    IS(ar("unzip -v 2>/dev/null; echo $?; unzip -lqq -"), 0, "10\n        5  2023-11-14 18:00   a\n        5  2023-11-14 18:00   b\n        6  2023-11-14 18:00   c\n");
+    for (i = 0; i < g_ar_n; i++)
+        for (k = 1; k < 256; k = k * 5 + 1) {
+            g_ar[i] ^= (uint8_t)k;
+            r = ar("unzip -p -");
+            if (!CHECK(r.st > 0 ? r.m.err_n > 0 : !strcmp(out_of(&r), "hellohelloworld!"))) printf("byte %d ^ %d: status %d, \"%s\", %s\n", (int)i, (int)k, r.st, out_of(&r), err_of(&r));
+            ash_mem_free(&r.m);
+            g_ar[i] ^= (uint8_t)k;
+        }
+    for (n = 0; n < g_ar_n; n++) {
+        r = ar_run(&o, "unzip -p -", n);
+        if (!CHECK(r.st == 9 && !*out_of(&r))) printf("%d bytes: status %d, \"%s\", %s\n", (int)n, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    /* contents that are not what the directory says, and it goes: CRC-32, more, less, nothing */
+    zip_new(), zip_put("a", 0, 0100644, "hello", 5, 5, 1), zip_end();
+    BAD("", 2, "bad CRC 3610a686  (should be 00000001)");
+    zip_new(), zip_put("a", 0, 0100644, "hello", 5, 4, crc_of("hell", 4)), zip_end();
+    BAD("-q", 2, "its size is wrong");
+    zip_new(), zip_put("a", 8, 0100644, DEFLATED, 10, 6, crc_of("hello", 5)), zip_end();
+    BAD("-q", 2, "its size is wrong");
+    zip_new(), zip_put("a", 8, 0100644, DEFLATED, 10, 4, crc_of("hell", 4)), zip_end();
+    BAD("-q", 2, "its size is wrong");
+    zip_new(), zip_put("a", 8, 0100644, DEFLATED, 9, 5, crc_of("hello", 5)), zip_end();
+    BAD("-q", 2, "invalid compressed data");
+    zip_new(), zip_put("a", 8, 0100644, "\1\5\0\372\377hello?", 11, 5, crc_of("hello", 5)), zip_end();
+    BAD("-q", 2, "invalid compressed data");
+    zip_new(), zip_put("a", 8, 0100644, "", 0, 0, 0), zip_end();
+    BAD("-q", 2, "invalid compressed data");
+    zip_new(), zip_put("a", 93, 0100644, FRAME, 13, 5, crc_of("hello", 5)), zip_end();
+    BAD("-q", 2, "invalid compressed data");
+    /* one member in the data of another, and many that share theirs */
+    zip_new(), zip_text("in", 0100644, "x"), n = g_ar_n, memcpy(s, g_ar, n), zip_new();
+    zip_put("a", 0, 0100644, s, n, n, crc_of(s, n)), memcpy(g_dir + g_dir_n, g_dir, 47), set_le(g_dir + g_dir_n + 42, 31, 4), g_dir_n += 47, g_zips++, zip_end();
+    BAD("-q", 12, "overlapped");
+    zip_new(), zip_text("a", 0100644, "x");
+    for (i = 0; i < 1000; i++) memcpy(g_dir + g_dir_n, g_dir, 47), g_dir_n += 47, g_zips++;
+    zip_end();
+    BAD("-q", 12, "overlapped");
+    /* ZIP64: a good one, then numbers of it that are lies or overflow */
+    for (i = 0; i < 40; i++) {
+        static const struct {
+            int at;
+            uint64_t v;
+        } BIG[] = {{4, 0}, {4, UINT64_MAX}, {4, 45}, {16, 1}, {20, 1}, {24, 0}, {24, 2}, {24, UINT64_MAX}, {32, 0}, {32, 2}, {32, UINT64_MAX}, {32, UINT64_C(1) << 63}, {32, 0x590b21642c8590b3}, {40, 0}, {40, UINT64_MAX}, {40, UINT64_C(1) << 63}, {48, 1}, {48, UINT64_MAX}, {48, (uint64_t)-1 << 32}, /* the end */
+                   {60, 1}, {64, UINT64_MAX}, {64, UINT64_C(1) << 63}, {72, 2}, {-24, 0}, {-24, UINT64_MAX}, {-24, UINT64_C(1) << 63}, {-16, 4}, {-16, UINT64_MAX}, {-8, 1}, {-8, UINT64_MAX}, {-8, INT64_MAX}, {-26, 23}, {-26, 65535}, {-28, 2}};
+        uint8_t x[28] = "\1\0\x18", e[98] = "PK\6\6";
+        zip_new(), zip_text("a", 0100644, "hello");
+        set_le(x + 4, 5, 8), set_le(x + 12, 5, 8), set_le(x + 20, 0, 8);
+        memset(g_dir + 20, 255, 8), memset(g_dir + 42, 255, 4), set_le(g_dir + 30, 28, 2), memcpy(g_dir + 47, x, 28);
+        set_le(e + 4, 44, 8), e[12] = 45, e[14] = 45, set_le(e + 24, 1, 8), set_le(e + 32, 1, 8), set_le(e + 40, 75, 8), set_le(e + 48, g_ar_n, 8);
+        memcpy(e + 56, "PK\6\7", 4), set_le(e + 64, g_ar_n + 75, 8), set_le(e + 72, 1, 4);
+        memcpy(e + 76, "PK\5\6\0\0\0\0\377\377\377\377\377\377\377\377\377\377\377\377\0\0", 22);
+        ar_put(g_dir, 75), n = g_ar_n;
+        if (i && i <= COUNT(BIG)) {
+            const int at = BIG[i - 1].at;
+            if (at == 60 || at == 72 || at == 16 || at == 20 || at < -24) set_le(at < 0 ? g_ar + n + at : e + at, BIG[i - 1].v, at < 0 ? 2 : 4);
+            else set_le(at < 0 ? g_ar + n + at : e + at, BIG[i - 1].v, 8);
+        }
+        ar_put(e, 98);
+        r = ar("unzip -p -");
+        if (!CHECK(!i || i > COUNT(BIG) ? r.st == 0 && !strcmp(out_of(&r), "hello") : r.st > 1 && r.m.err_n && !*out_of(&r))) printf("ZIP64 %d: status %d, \"%s\", %s\n", (int)i, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    /* a bomb: the size it says ends it, or the steps do; and what was written of it goes */
+    r = run(0, "head -c 64M /dev/zero | gzip -1 | tail -c +11 | head -c -8", NULL);
+    for (i = 0; i < 2; i++) {
+        zip_new(), zip_put("big", 8, 0100644, r.m.out, r.m.out_n, i ? 64 << 20 : 5, 0), zip_end();
+        o.max_steps = 20000;
+        t = ash_i_mono();
+        IS(ar_run(&o, "mkdir in; unzip -q -d in -; echo $?", g_ar_n), i ? ASH_ERR_LIMIT : 0, i ? "" : "2\n");
+        CHECK(ms_since(t) < 2000 * SLOW);
+        o.max_steps = 0;
+        IS(run(0, "ls in; rm -r in", NULL), 0, "");
+    }
+    ash_mem_free(&r.m);
+    /* what the part memory goes through is a good archive */
+    r = run(0, SCRIPTS[0], NULL);
+    if (!CHECK(r.st == 0 && strstr(out_of(&r), "1\n22\n") && strstr(out_of(&r), "PK") == NULL && !strcmp(err_of(&r), "replace d/a? [y]es, [n]o, [A]ll, [N]one, [r]ename: caution: filename not matched:  none\n"))) printf("%s%s", out_of(&r), err_of(&r));
+    ash_mem_free(&r.m);
+    IS(run(0, "rm -r d d2 s1", NULL), 0, "");
+    /* a file that is there stays, when nobody says what to do with it */
+    zip_list("a|0|1\n/d/b|0|2\na|0|3");
+    IS(ar("mkdir in; echo old >in/a; unzip -d in - 2>&1; echo $?; cat in/a; rm -r in"), 0, "Archive:  -\nreplace in/a? [y]es, [n]o, [A]ll, [N]one, [r]ename:  NULL\n(EOF or read error, treating as \"[N]one\" ...)\nwarning:  stripped absolute path spec from /d/b\n extracting: in/d/b                  \n1\nold\n");
+    /* names that are no UTF-8; what is no word for a terminal */
+    zip_new(), zip_text("caf\351/\033[2J\303\251", 0100644, "x"), zip_text("\303\251", 0100644, "y"), zip_end();
+    IS(ar("unzip -lqq - | cut -c 31-"), 0, "caf%E9/\\033[2J%C3%A9\n\303\251\n");
+    IS(ar("mkdir in; unzip -qo -d in - '\303\251' && ls in; rm -r in"), 0, "\303\251\n");
+    /* who may write what */
+    zip_list("a|0|hi");
+    IS(ar("mkdir in; cat >in/a.zip"), 0, "");
+    IS(run(ASH_RESTRICTED, "cd in; unzip -p a.zip; unzip -lqq a | cut -c 31-; unzip a.zip; echo $?; unzip -oqd d a.zip; echo $?; ls", NULL), 0, "hia\n126\n126\na.zip\n");
+    o.flags = ASH_SANDBOX;
+    IS(ar_run(&o, "unzip -p -; unzip -p in/a.zip; echo $?; unzip in/a.zip; echo $?", g_ar_n), 0, "hi9\n126\n");
+    IS(run(0, "ls . in; rm -r in out", NULL), 0, ".:\nin\nout\n\nin:\na.zip\n");
+}
+#endif
+static void tar_tool(void) {
+    static const struct {
+        int st; /* 3: 2 where there are links */
+        const char *members, *in, *how; /* in: what is there in the end; NULL: it depends on whether there are links */
+    } EVIL[] = {
+        {2, "../evil|0||x\nok|0||1", "ok", ""}, {2, "a/../../evil|0||x", "", ""}, {2, "..|5||\n../evil|5||", "", ""}, {2, "a/..|5||", "", ""}, {2, "..|0||x", "", ""},
+        {2, "C:\\evil|0||x\nC:evil|0||x\nc:/evil|0||x\n..\\evil|0||x\n\\evil|0||x\na\\..\\..\\evil|0||x\na/..\\..\\evil|0||x\n\\\\?\\C:\\evil|0||x\n//./C:/evil|0||x", ASH_WIN ? "" : NULL, ""},
+        {0, "/abs|0||x\n///deep/abs|0||x", "abs deep deep/abs", ""}, {2, "/../evil|0||x\n/./../evil|0||x", "", ""},
+        {2, "s|2|/|\ns/evil|0||x", NULL, ""}, {2, "s|2|../out|\ns/evil|0||x", NULL, ""}, {2, "a|5||\na/s|2|../../out|\na/s/evil|0||x", NULL, ""},
+        {2, "a|2|.|\nb|2|a/..|\nb/out/evil|0||x", NULL, ""}, {2, "d|5||\nd/e|5||\nl|2|d/e/../../../out|\nl/evil|0||x", NULL, ""}, {2, "d|5||\nl|2|d/..|\nd|2|.|\nl/out/evil|0||x", NULL, ""},
+        {2, "a|2|b|\nb|2|c|\nc|2|../out|\na/evil|0||x\nb/evil|0||x", NULL, ""}, {2, "d|5||\nd/l|2|../../out/secret|\nd/l|0||x", "d d/l", ""}, {2, "l|2|../out/secret|\nl|0||x", "l", ""},
+        {2, "s|2|./.././out|\ns/evil|0||x", NULL, ""}, {2, "s|2|//out|", "", ""}, {2, "s|2||", "", ""}, {2, "s|2|s/s|\ns|2|s|\ns/evil|5||\nt|2|..|", NULL, ""},
+        {3, "l|2|././././pre/|", NULL, ""}, {3, "l|2|././././pre/|\nl/evil|0||x", NULL, ""}, {3, "l|2|pre|", NULL, ""}, {3, "l|2|./././././././pre/x/y/z|", NULL, ""},
+        {3, "pre/evil|0||x", NULL, ""}, {0, "pre|0||x", "pre", ""}, {0, "pre|5||\npre/evil|0||x", "pre pre/evil", ""}, {2, "n|2|pre/secret|\nn2|2|pre|\nn/evil|0||x", NULL, ""}, {2, "h|1|pre/secret|\nh|0||x", NULL, ""},
+        {0, "hard|0||x", "hard", ""}, {2, "h|1|../out/secret|\nh|0||x", "h", ""}, {2, "h|1|/out/secret|\nh2|1|nowhere|", "", ""}, {2, "h|1|a/../../out/secret|", "", ""}, {2, "h|1|h|", "", ""},
+        {2, "s|2|../out/secret|\nh|1|s|\nh|0||x", NULL, ""}, {2, "ok|0||1\nd|5||\nh|1|d|\nh2|1|ok/x|\nh3|1|ok|", "d h3 ok", ""}, {2, "a|0||1\na|1|a|\na/b|0||x", "a", ""},
+        {2, "a/../../evil|0||x\nb/../evil|0||x", "", "--strip-components=1"}, {2, "a/b/../../evil|0||x\n../a/b/evil|0||x", "", "--strip-components=3"}, {2, "a/C:\\evil|0||x\na/C:evil|0||x\na/\\evil|0||x", "", "--strip-components=1"},
+        {0, "a//evil|0||x\n/a/b|0||x\na|5||\na/|5||", "b evil", "--strip-components=1"}, {2, "a/ok|0||1\nb/h|1|../../out/secret|\nb/h2|1|a/ok|\nb/s|2|../out|", "h2 ok", "--strip-components=1"},
+        {0, "a|0||x\nb/c|0||x", "", "--strip-components=2147483648"}, {2, "dev|3||\nblk|4||\npipe|6||\nok|0||1", "ok", ""}, {2, "holes|S||x\nparts|M||x\nok|0||1", "ok", ""}, {2, "|0||x\nok|0||1", "ok", ""},
+        {0, ".|5||\n./|5||\n././a/./b|0||x", "a a/b", ""}, {2, ".|0||x\n./.|2|x|", "", ""}, {2, "f|0||x\nf/g|0||x", "f", ""}, {2, "d/e|0||x\nd|0||x", "d d/e", ""},
+        {ASH_WIN ? 2 : 0, "CON|0||x\nnul.txt|0||x\na/aux|0||x\nCOM1|0||x\nlpt9.log|0||x\nConOut$|5||\nx.|0||x\nx |0||x\nfile:s|0||x\nq?|0||x\nd./e|0||x\nPRN .c|0||x\nCOM\302\271|0||x", ASH_WIN ? "" : NULL, ""},
+        {0, "CONSOLE|0||x\ncom|0||x\ncom10|0||x\n.x|0||x\nnull|0||x\n...x|0||x", "...x .x CONSOLE com com10 null", ""}
+    };
+    static const char *const PAX[] = {
+        "9999999 path=x\n", "5 path=x\n", "0 a=b\n", "-9 path=x\n", "9 pathxx\n", " 9 path=x\n", "9 path=xy", "99999999999999999999999 path=x\n", "x\n", "11 path=x\n", "4 =\n", "5 =x\n", "9 path=x\n1", "9 path=x\n9 path=x",
+        "11 size=-1\n", "9 size=x\n", "28 size=99999999999999999999\n", "28 size=09223372036854775807\n", "12 mtime=1e\n", "10 mtime=\t\n", "12 uid=1.5\n", "9path=x\n\n", "\n", "11 size=0x\n"
+    };
+    static const struct {
+        int st;
+        const char *size;
+    } SIZES[] = {{2, "\377\377\377\377\377\377\377\377\377\377\377\376"}, {2, "\200\0\0\0\200\0\0\0\0\0\0\0"}, {2, "\277\377\377\377\377\377\377\377\377\377\377\377"}, {2, "\300\0\0\0\0\0\0\0\0\0\0\0"}, {2, "00000000009\0"}, {2, "0x000000001\0"},
+        {2, "-0000000001\0"}, {2, "\200\0\0\0\177\377\377\377\377\377\377\377"}, {0, "\200\0\0\0\0\0\0\0\0\0\0\1"}, {0, "          1 "}, {0, "000000000001"}, {0, "1\0zzzzzzzzzz"}};
+    char s[2000];
+    ash_opts o = opts_of(0);
+    run_t r;
+    size_t i, n;
+    int links;
+    IS(run(0, "mkdir out in; echo secret >out/secret; touch -d @1000000000 out/secret out", NULL), 0, "");
+    r = run(0, "ln -s x out/l 2>/dev/null; echo $?; rm -f out/l; touch -d @1000000000 out", NULL);
+    links = r.st == 0 && !strcmp(out_of(&r), "0\n");
+    ash_mem_free(&r.m);
+    for (i = 0; i < COUNT(EVIL); i++) {
+        ar_list(EVIL[i].members);
+        snprintf(s, sizeof s, "mkdir -p in; ln out/secret in/hard; ln -s ../out in/pre 2>/dev/null; tar xf - -C in %s; st=$?; [ -L in/pre ] && rm in/pre; [ in/hard -ef out/secret ] && rm in/hard; cd in; %s find . | sed 's,^./,,;/^\\.$/d' | sort | tr '\\n' ' '; exit $st",
+                 EVIL[i].how, EVIL[i].in ? "" : ":;");
+        r = ar(s);
+        snprintf(s, sizeof s, "%s%s", EVIL[i].in ? EVIL[i].in : "", EVIL[i].in && *EVIL[i].in ? " " : "");
+        if (!CHECK(EVIL[i].st == 3 ? r.st == 2 || !links : r.st == EVIL[i].st) || (EVIL[i].in && !CHECK(!strcmp(out_of(&r), s)))) printf("archive %d: status %d, \"%s\", errors: %s\n", (int)i, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+        if (!is_(__LINE__, run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE)) printf("archive %d\n", (int)i);
+    }
+    /* a header is what its checksum says, unsigned or signed */
+    ar_list("some/name|0||hello");
+    for (i = 0; i < 512; i++) {
+        if (i == 154 || i == 155) continue; /* what ends the checksum may be anything */
+        g_ar[i] ^= 1;
+        r = ar("tar xf -");
+        if (!CHECK(r.st == 2 && strstr(err_of(&r), "does not look like a tar archive"))) printf("byte %d\n", (int)i);
+        ash_mem_free(&r.m);
+        g_ar[i] ^= 1;
+    }
+    g_ar_n = 0, ar_sum(ar_head("\303\251", '0', "", 0), 1), ar_put(NULL, 1024);
+    IS(ar("tar tf -"), 0, "\303\251\n");
+    ar_list("a|0||1\nb|0||2"), g_ar[1024] ^= 1;
+    IS(ar("mkdir in; tar xf - -C in; echo $?; ls in; rm -r in"), 0, "2\na\n");
+    /* numbers that are none, that are negative, that overflow */
+    for (i = 0; i < COUNT(SIZES); i++) {
+        uint8_t *h;
+        g_ar_n = 0, h = ar_head("a", '0', "", 1), memcpy(h + 124, SIZES[i].size, 12), ar_sum(h, 0), ar_data("x", 1), ar_put(NULL, 1024);
+        r = ar("tar xOf -");
+        if (!CHECK(r.st == SIZES[i].st && !strcmp(out_of(&r), r.st ? "" : "x"))) printf("size %d: %d %s %s\n", (int)i, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    { /* 9 GiB, in binary and in a PAX record */
+        uint8_t *h;
+        g_ar_n = 0, h = ar_head("a", '0', "", 0), memcpy(h + 124, "\200\0\0\0\0\0\0\2\100\0\0\0", 12), ar_sum(h, 0);
+        IS(ar("TZ=UTC tar tvf -"), 2, "-rw-r--r-- 1/2      9663676416 2023-11-14 22:13 a\n");
+        g_ar_n = 0, ar_add("x", 'x', "", "19 size=9663676416\n"), ar_head("a", '0', "", 0);
+        IS(ar("TZ=UTC tar tvf -"), 2, "-rw-r--r-- 1/2      9663676416 2023-11-14 22:13 a\n");
+    }
+    /* PAX records that are forged */
+    for (i = 0; i < COUNT(PAX); i++) {
+        g_ar_n = 0, ar_add("x", 'x', "", PAX[i]), ar_add("a", '0', "", "1"), ar_put(NULL, 1024);
+        r = ar("mkdir in; tar xf - -C in; st=$?; ls in; rm -r in; exit $st");
+        if (!CHECK(r.st == 2 && !*out_of(&r))) printf("record %d: %d %s\n", (int)i, r.st, out_of(&r));
+        ash_mem_free(&r.m);
+    }
+    for (i = 0; i < 6; i++) {
+        static const char *const HIDDEN[] = {"16 path=../evil\n", "17 path=in/a/..\n", "15 path=C:\\e\\f\n", "26 linkpath=../out/secret\n", "../evil", "a/../../evil"};
+        n = strlen(HIDDEN[i]);
+        g_ar_n = 0, ar_add("x", i < 4 ? 'x' : 'L', "", HIDDEN[i]), ar_add("a", i == 3 ? '1' : '0', "a", i == 3 ? "" : "x"), ar_put(NULL, 1024);
+        IS(ar("mkdir in; tar xf - -C in; st=$?; ls in; exit $st"), 2, "");
+        IS(run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE);
+    }
+    g_ar_n = 0, ar_head("x", 'x', "", 10), ar_data("10 path=a\0\n", 10), ar_add("a", '0', "", "1"), ar_put(NULL, 1024);
+    IS(ar("tar tf -"), 2, "");
+    g_ar_n = 0, ar_head("x", 'x', "", 12), ar_data("12 path=a\0b\n", 12), ar_add("a", '0', "", "1"), ar_put(NULL, 1024);
+    IS(ar("tar tf -"), 2, "");
+    g_ar_n = 0, ar_add("x", 'x', "", "9 path=x\n"), ar_put(NULL, 1024);
+    IS(ar("tar tf -"), 2, "");
+    g_ar_n = 0, ar_head("x", 'x', "", (1 << 20) + 1), ar_data(NULL, (1 << 20) + 1), ar_put(NULL, 1024);
+    IS(ar("tar tf - 2>&1"), 2, "tar: Extended header is too large\ntar: Error is not recoverable: exiting now\n");
+    g_ar_n = 0, ar_add("g", 'g', "", "9 path=g\n9 uid=77\n"), ar_add("x", 'x', "", "8 path=\n8 uid=5\n"), ar_add("a", '0', "", "1"), ar_add("b", '0', "", "1"), ar_put(NULL, 1024);
+    IS(ar("TZ=UTC tar tvf -"), 0, "-rw-r--r-- 5/2               1 2023-11-14 22:13 a\n-rw-r--r-- 77/2              1 2023-11-14 22:13 g\n");
+    /* a name that is too long for a file, directories that are too deep: refused, and on */
+    for (i = 0; i < 2; i++) {
+        static char name[5100];
+        n = i ? 1200 : 5000;
+        snprintf(name, sizeof name, "%d path=", (int)n + 11);
+        memset(name + 10, 'd', n);
+        for (n = i ? 10 : n + 11; i && n < 1210; n += 2) name[n + 1] = '/';
+        name[1210 + 3800 * !i] = '\n';
+        n = i ? 1211 : 5011;
+        if (i) memcpy(name, "1211 path=", 10);
+        g_ar_n = 0, ar_head("x", 'x', "", n), ar_data(name, n), ar_add("a", '0', "", "x"), ar_add("ok", '0', "", "1"), ar_put(NULL, 1024);
+        IS(ar("mkdir in; tar xf - -C in; st=$?; [ -f in/ok ] && echo ok; rm -rf in; exit $st"), 2, "ok\n");
+    }
+    /* what ends early leaves no half file, and says so */
+    memset(s, 'x', 1500), s[1500] = 0;
+    g_ar_n = 0, ar_add("d/a", '0', "", s), ar_add("b", '0', "", s), ar_put(NULL, 1024);
+    for (n = 1; n < g_ar_n; n += 73) {
+        r = ar_run(&o, "mkdir in; tar xf - -C in; st=$?; cd in; cat d/a b 2>/dev/null | wc -c; exit $st", n);
+        i = n < 512 + 1536 ? 0 : n < 2 * (512 + 1536) ? 1500 : 3000;
+        snprintf(s, sizeof s, "%d\n", (int)i);
+        if (!CHECK((r.st == 2) == (n < 2 * (512 + 1536) || n % 512 != 0)) || !CHECK(!strcmp(out_of(&r), s))) printf("%d bytes: status %d, %s", (int)n, r.st, out_of(&r));
+        ash_mem_free(&r.m);
+        IS(run(0, "rm -r in", NULL), 0, "");
+    }
+#ifndef ASH_NO_PACK
+    /* a bomb: the steps count what comes out, and what was written of it goes */
+    g_ar_n = 0, ar_head("big", '0', "", 64 << 20);
+    IS(ar("{ cat; head -c 64M /dev/zero; } | gzip -1 >s1"), 0, "");
+    IS(ar("{ cat; head -c 64M /dev/zero; } | zstd -c >s2"), 0, "");
+    for (i = 1; i < 3; i++) {
+        int64_t t;
+        o.max_steps = 20000;
+        snprintf(s, sizeof s, "mkdir in; tar xf s%d -C in; echo never", (int)i);
+        t = ash_i_mono();
+        IS(ar_run(&o, s, 0), ASH_ERR_LIMIT, "");
+        CHECK(ms_since(t) < 2000 * SLOW);
+        o.max_steps = 0;
+        IS(run(0, "ls in; rm -r in", NULL), 0, "");
+    }
+    IS(run(0, "tar xOf s1 | head -c 3 | wc -c; rm s1 s2", NULL), 0, "3\n");
+#endif
+    /* who may write what */
+    ar_list("a|0||hi");
+    IS(run(0, "mkdir in; echo hi >in/a; tar cf in/a.tar -C in a", NULL), 0, "");
+    IS(run(ASH_RESTRICTED, "cd in; tar tf a.tar; tar xOf a.tar; tar c a | tar t; tar xf a.tar; echo $?; tar cf b.tar a; echo $?; tar cf a; echo $?; ls", NULL), 0, "a\nhi\na\n126\n126\n126\na\na.tar\n");
+    o.flags = ASH_SANDBOX;
+    IS(ar_run(&o, "tar tf -; tar cf - in | tr -d '\\0'; echo ${PIPESTATUS[0]}; tar xf -; echo $?; tar tf in/a.tar; echo $?; tar cf x in; echo $?; tar xf in/a.tar -O; echo $?", g_ar_n), 0, "a\n2\n126\n2\n126\n2\n");
+    IS(ar_run(&o, "tar xOf - a", g_ar_n), 0, "hi");
+    IS(run(0, "ls . in; rm -r in", NULL), 0, ".:\nin\nout\n\nin:\na\na.tar\n");
+    zip_tool(links);
+}
+
 /* ------------------------------------------------------------------ arguments of other programs */
+
+#include "test_term.h"
 
 static uint32_t g_seed = 12345;
 static uint32_t rnd(uint32_t n) {
@@ -860,6 +1599,9 @@ static const char *const M[] = {
     "echo b >s2; echo a >s1; v='hello World'; pre_x=1; pre_y=2; echo ${v^^} ${v^} ${!pre_*}; echo s[12]; x=$(<s1); echo $x; a=(1); [ -v 'a[0]' ] && echo set; ls s2 s1; ls -l s1 s2 | wc -l; while read x; do echo $x; done <<<$'p\\nq'; rm s1 s2",
     "echo 'a&b' >s1; sed -e 's/&/<&>/;s/a/x/' -e 'r s1' s1; stat -c '%s %F' s1; printf '%q %05d %b|' 'x y' 7 'a\\tb'; seq -w 8 10; [ $(readlink -f s1) ] && echo y; find s1 -regex '.*1'; trap 'echo E' ERR; false; echo z | tee nosuch/a; echo z | uniq; rm s1",
     "PS4='$LINENO${n:+$(f() { echo $n; }; f & wait)}> '; set -x; echo a; n=1; b=(x 'y z'); for i in 1 2; do [[ $i = 1 ]]; done; case x in y) ;; esac; ((n++)); x=$(false); echo $?",
+    "shopt -s expand_aliases globstar; alias e='echo ' w='a b' s='e \"x' l='l -a'\nmkdir -p d/a/b; e >d/a/b/f; e w w; s y\"; l() { :; }; eval 'e $(e w)'; echo d/** d/**/f **/**/b/; alias e l; unalias s; s; alias -p | wc -l; unalias -a; e; rm -r d",
+    "echo 1 >s1.exe; chmod +x s1.exe s1 2>/dev/null; cp s1.exe s2; cp s1 s3 2>/dev/null || cp s1.exe s3.exe; mkdir d; mv s1 s3 d 2>/dev/null || mv s1.exe s3.exe d; ls d; z d; cd d; pwd | wc -l; history | wc -l; cd ..; rm -r d s2",
+    RG_MEMORY JQ_MEMORY AWK_MEMORY TAR_MEMORY
 };
 #define CLEAN "rm -rf d d2 l s*; ls -A; rm -f .[!.]*" /* a script may stop halfway, a tool leaves nothing half done */
 static void memory(void) {
@@ -948,7 +1690,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];
@@ -1007,7 +1749,9 @@ int main(int argc, char **argv) {
     for (i = 0; i < COUNT(PARTS); i++) {
         const int64_t t = ash_i_mono();
         const int bad = g_bad, checks = g_checks;
-        if (argc > 1 && strcmp(argv[1], PARTS[i].name)) continue;
+        int k = argc - 1;
+        while (k > 0 && strcmp(argv[k], PARTS[i].name)) k--;
+        if (argc > 1 && !k == !!strcmp(argv[1], "not")) continue; /* PART..., or not PART...: all others */
         g_part = PARTS[i].name;
         PARTS[i].fn();
         printf("%s %s: %d checks, %.0f ms\n", g_bad == bad ? "ok  " : "FAIL", g_part, g_checks - checks, ms_since(t));

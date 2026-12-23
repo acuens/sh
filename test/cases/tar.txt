@@ -1,0 +1,58 @@
+### tar lists what it packed
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; tar -cf a.tar tree a.txt; tar tf a.tar; tv a.tar; tar --numeric-owner --list --verbose --file=a.tar tree/sub | grep -c 2023-11-14; tar -t -f a.tar a.txt tree/void/; tar tf - <a.tar | head -n 2; cat a.tar | tar -tf- | tail -n 1; wc -c <a.tar
+### tar times and dates
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; tar --mtime=@0 -cf a.tar csv; tv a.tar; tar --mtime=@1234567890 -cf a.tar csv; tv a.tar; tar --numeric-owner --mtime='2001-02-03 04:05:06' -c csv | tv -
+### tar unpacks
+export TAR_OPTIONS=--sort=name; tar -cf a.tar tree csv; mkdir o p q; tar xf a.tar -C o; diff -r tree o/tree; cmp csv o/csv; tar -xvf a.tar -C p tree/sub csv; ls p p/tree; tar xvf a.tar --strip-components=2 -C q; ls -R q; tar xOf a.tar csv tree/sub/deep; tar xvOf a.tar csv 2>/dev/null; stat -c '%n %Y %a' o/csv o/tree o/tree/sub/deep; tar xmf a.tar csv -C q; [ $(stat -c %Y csv) -gt 1700000000 ] && echo touched
+### tar takes letters without a dash
+export TAR_OPTIONS=--sort=name; tar cf a.tar a.txt csv; tar tf a.tar; tar cfC b.tar tree main.c util.c; tar tf b.tar; tar cCf tree c.tar sub/deep/x.c; tar tf c.tar; mkdir o; tar xvfC c.tar o; ls o/sub/deep; tar czf a.tgz csv; tar tzf a.tgz; tar xzOf a.tgz; tar cf 2>/dev/null; echo $?
+### tar -C counts from where it stands
+export TAR_OPTIONS=--sort=name; tar -cvf a.tar a.txt -C tree main.c -C sub deep -C ../.. csv; tar tf a.tar; mkdir o p; tar xvf a.tar -C o main.c deep -C ../p csv; ls -R o p; tar cf b.tar -C tree .; tar tf b.tar | head -n 3; tar cf b.tar -C nosuch x; echo $?; tar xf a.tar -C nosuch; echo $?
+### tar leaves out what --exclude names
+export TAR_OPTIONS=--sort=name; tar --exclude='*.c' -cf a.tar tree; tar tf a.tar; tar --exclude=sub --exclude=void -cf a.tar tree; tar tf a.tar; tar --exclude=tree/sub/deep -cf a.tar ./tree tree; tar tf a.tar; tar -cf a.tar tree; tar tf a.tar --exclude=deep --exclude='*.h'; mkdir o; tar xf a.tar -C o --exclude='t*/sub' --exclude='[mu]*.c'; ls -R o; tar --exclude='sub/*' -cf - tree | tar tf -; tar --exclude=ree -cf - tree/none | tar tf -; tar --exclude=csv -cf - csv | tar tf -
+### tar keeps what is there with -k
+export TAR_OPTIONS=--sort=name; echo new >csv; tar cf a.tar csv tree/util.h; echo old >csv; tar xkf a.tar; echo $?; cat csv; tar xkvf a.tar --keep-old-files csv; echo $?; tar xf a.tar; cat csv; rm csv; tar xkf a.tar csv; echo $?; cat csv
+### tar replaces files, links and empty directories
+export TAR_OPTIONS=--sort=name; echo f >x; tar cf f.tar x; rm x; mkdir x; tar xf f.tar; cat x; rm x; mkdir -p x/y; tar xf f.tar; echo $?; ls x; rm -r x; mkdir x; echo i >x/i; tar cf d.tar x; rm -r x; echo f >x; tar xvf d.tar; cat x/i; echo changed >x/i; tar xf d.tar; cat x/i
+### tar and gzip
+export TAR_OPTIONS=--sort=name; tar czf a.tar.gz tree csv; gzip -dc a.tar.gz | tar tf - csv; tar tf a.tar.gz csv; tar -tzf a.tar.gz tree/sub/deep/x.c; tar --mtime=@0 -caf b.tgz a.txt; gzip -t b.tgz; echo $?; tar xzOf b.tgz; tar -cf c.gz a.txt; head -c 5 c.gz; echo; tar -acf d.xyz csv; tar tf d.xyz; tar c csv | gzip | tar xzO; tar --gzip --create csv | tar --gunzip --list
+### tar and gzip, damaged [noerr]
+export TAR_OPTIONS=--sort=name; tar cf a.tar csv; tar tzf a.tar; echo $?; tar czf a.tgz csv; head -c 60 a.tgz >b.tgz; tar tf b.tgz; echo $?; { head -c $(($(stat -c %s a.tgz) - 8)) a.tgz; printf 12345678; } >b.tgz; tar xzf b.tgz -O >/dev/null; echo $?; { head -c 40 a.tgz; printf 'xxxxxx'; tail -c +47 a.tgz; } >b.tgz; tar tf b.tgz >/dev/null; echo $?
+### tar and what is not there
+export TAR_OPTIONS=--sort=name; tar cf a.tar nosuch csv; echo $?; tar tf a.tar; tar tf nosuch.tar; echo $?; tar xf a.tar nosuch csv; echo $?; tar tf a.tar csv csv; echo $?; tar cf nosuch/a.tar csv; echo $?; tar cf a.tar tree/nosuch/x tree/nosuch; echo $?
+### tar without sense [noerr]
+export TAR_OPTIONS=--sort=name; tar; echo $?; tar -cx; echo $?; tar -f; echo $?; tar cf a.tar; echo $?; ls a.tar; tar --nosuch; echo $?; tar -tf a.txt -y; echo $?; tar xf a.tar --strip-components=x; echo $?; tar xf a.tar --strip-components=-1; echo $?; tar -c --file; echo $?
+### tar and what is no archive
+export TAR_OPTIONS=--sort=name; tar tf empty; echo $?; tar tf a.txt; echo $?; tar xf - <empty; echo $?; tar tf - </dev/null; echo $?; head -c 10240 /dev/zero >z; tar tf z; echo $?; head -c 512 z >y; tar tf y; echo $?
+### tar and archives that end early
+export TAR_OPTIONS=--sort=name; echo hello >x; tar cf a.tar x csv; for n in 512 600 1000 1024 1536 1700 2047 2048 2560 3072; do head -c $n a.tar >b; echo "$n"; tar tf b; echo $?; done; rm x; head -c 517 a.tar | tar xOf - >/dev/null 2>&1; echo $?; head -c 517 a.tar | tar xf - 2>/dev/null; echo $?
+### tar and damage in the middle [noerr]
+export TAR_OPTIONS=--sort=name; tar cf a.tar csv a.txt; { head -c 1100 a.tar; printf X; tail -c +1102 a.tar; } >b; tar tf b | head -n 1; echo ${PIPESTATUS[0]}; { printf X; tail -c +2 a.tar; } >b; tar tf b >/dev/null; echo $?; head -c 2000 bin bin bin | tar tf -; echo $?
+### tar shows a name in escapes
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; touch 'a b' "q'" 中文; tar cf a.tar 'a b' "q'" 中文; tar tf a.tar; tar --mtime=@0 --numeric-owner -cf - 中文 | tv -; printf 1 >é; tar cf - é | tar xO
+### tar shows a name in escapes, elsewhere [posix]
+export TAR_OPTIONS=--sort=name; touch $'n\nl' $'t\tb' $'e\e[1m' $'\x7f' 'b\s' $'x\xff'; tar -cf a.tar n* t?b e* $'\x7f' b* x*; tar tf a.tar; tar tvf a.tar --numeric-owner >/dev/null; echo $?; mkdir o; tar xf a.tar -C o n* t?b e* $'\x7f'; for f in o/*; do printf '%q\n' "$f"; done
+### tar and names in front of the top [posix noerr]
+export TAR_OPTIONS=--sort=name; mkdir -p e/f; echo 1 >e/f/g; tar -cf a.tar "$PWD/e/f/g" 2>&1 | sed "s,'.*,',"; tar tf a.tar | grep -c '^/'; cd e; tar -cf ../a.tar ../e/f/g ../csv; tar tf ../a.tar; ln f/g h; tar -cf ../a.tar ../e/h ../e/f/g; tar tf ../a.tar; tar -cf ../a.tar ./f/../f/g; tar tf ../a.tar; rm h; cd f; tar cf ../../a.tar .. 2>/dev/null; tar tf ../../a.tar
+### tar and long names
+export TAR_OPTIONS=--sort=name; n=$(printf 'n%.0s' {1..120}); m=$(printf '中%.0s' {1..60}); mkdir -p $n/$m; echo 1 >$n/$m/$m; echo 2 >$n/$n; tar -cf a.tar $n; tar tf a.tar; mkdir o; tar xf a.tar -C o; diff -r $n o/$n && echo same; tar xOf a.tar $n/$m
+### tar and hard links
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; echo 1 >x; ln x y; ln x z; tar --numeric-owner --mtime=@0 -cf a.tar x y z csv; tv a.tar; mkdir o p q; tar xf a.tar -C o; [ o/x -ef o/y ] && [ o/x -ef o/z ] && echo linked; tar xf a.tar -C o; [ o/x -ef o/y ] && echo again; tar xf a.tar -C p y; echo $?; ls p; mkdir r; ln x r/w; tar -cf b.tar r x; tar xvf b.tar --strip-components=1 -C q; ls q
+### tar and symbolic links [links]
+export TAR_OPTIONS=--sort=name; mkdir d; ln -s ../csv d/l; ln -s nowhere d/dangling; ln -s d e; tar --numeric-owner -cf a.tar d e; tar tf a.tar; mkdir o; tar xf a.tar -C o; readlink o/d/l o/d/dangling o/e; tar xf a.tar -C o; readlink o/e; echo keep >t; ln -s t x; echo new >y; tar cf b.tar y; rm y; ln -s t y; tar xf b.tar; cat t y; [ -L y ] || echo a file; ln -s tree s; mkdir s2; tar cf c.tar --exclude=nothing s2; rmdir s2; ln -s tree s2; tar xf c.tar; ls -F s2; ls tree | head -n 1
+### tar and modes [linux]
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; umask 022; echo 1 >x; chmod 640 x; echo 2 >y; chmod 4755 y; mkdir d; echo 3 >d/z; chmod 444 d/z; chmod 555 d; tar --numeric-owner --mtime=@0 -cf a.tar x y d; tv a.tar; mkdir o p; tar xpf a.tar -C o; stat -c '%n %a %Y' o/x o/y o/d o/d/z; umask 077; tar --preserve-permissions -xf a.tar -C p; stat -c '%n %a' p/x p/y p/d p/d/z; chmod 755 d o/d p/d
+### tar and FIFOs, and itself [linux]
+export TAR_OPTIONS=--sort=name; tv() { tar --numeric-owner -tvf "$@" | sed -E 's,[0-9]+/[0-9]+ +,,'; }; mkfifo p; touch -d @0 p; tar --numeric-owner -cf a.tar p csv; tv a.tar; mkdir d; echo 1 >d/x; tar cf d/a.tar d; echo $?; tar tf d/a.tar; tar c d >d/b.tar; echo $?; tar tf d/b.tar | sort
+### tar reads headers of other kinds
+h() { { printf %s "$1"; head -c $((100 - ${#1})) /dev/zero; printf '0000644\0000000001\0000000002\000%011o\00014524770400\000        %s%s' "$3" "$2" "$4"; head -c $((100 - ${#4})) /dev/zero; printf 'ustar\00000'; head -c 247 /dev/zero; } >h.tmp; s=0; for b in $(od -An -v -tu1 h.tmp); do s=$((s + b)); done; head -c 148 h.tmp; printf '%06o\0 ' $s; tail -c +157 h.tmp; }
+b() { printf "$1"; head -c $((512 - $2)) /dev/zero; }
+end() { head -c 1024 /dev/zero; }
+{ h ././@LongLink L 131; b "$(printf 'L%.0s' {1..130})" 130; h short 0 3; b abc 3; h ././@LongLink K 6; b target 6; h link 2 0 short; end; } >a.tar; tar tvf a.tar; tar xOf a.tar
+{ h x x 23; b '10 path=a\n13 mtime=1.5\n' 23; h wrong 0 1; b 1 1; h g g 13; b '13 mtime=100\n' 13; h c 0 0; h x x 35; b '21 comment=no matter\n14 path=e/f/g\n' 35; h wrong 5 0; end; } >a.tar; tar tvf a.tar
+{ h x x 9; b '9 size=3\n' 9; h a 0 0; b xyz 3; h dir/ 0 0; h odd 7 2; b hi 2; h new Q 3; b new 3; h VOLUME V 0; h fifo 6 0; h c 3 0; end; } >a.tar; tar tvf a.tar; tar xOf a.tar 2>/dev/null
+### tar does not climb
+h() { { printf %s "$1"; head -c $((100 - ${#1})) /dev/zero; printf '0000644\0000000001\0000000002\000%011o\00014524770400\000        %s%s' "$3" "$2" "$4"; head -c $((100 - ${#4})) /dev/zero; printf 'ustar\00000'; head -c 247 /dev/zero; } >h.tmp; s=0; for b in $(od -An -v -tu1 h.tmp); do s=$((s + b)); done; head -c 148 h.tmp; printf '%06o\0 ' $s; tail -c +157 h.tmp; }
+b() { printf "$1"; head -c $((512 - $2)) /dev/zero; }
+mkdir o; { h ../up 0 1; b 1 1; h a/../../up 0 1; b 2 1; h /abs 0 1; b 3 1; h ok 0 1; b 4 1; h .. 5 0; head -c 1024 /dev/zero; } >a.tar; tar xvf a.tar -C o; echo $?; ls . o; cat o/ok; tar xOf a.tar 2>/dev/null; echo $?; tar tf a.tar; echo $?
+{ h h1 1 0 none; h h2 1 0 /ok; h ok 0 1; b 4 1; head -c 1024 /dev/zero; } >a.tar; mkdir p; tar xvf a.tar -C p; echo $?; ls p

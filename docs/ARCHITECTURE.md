@@ -1,6 +1,6 @@
 # Architecture
 
-About 16,000 lines of C99 in 22 files, one public header, one dependency: acuens/pack.
+About 25,000 lines of C99 in 28 files, one public header, one dependency: acuens/pack.
 
 | File | What it holds |
 | --- | --- |
@@ -16,6 +16,10 @@ About 16,000 lines of C99 in 22 files, one public header, one dependency: acuens
 | `src/ash_builtins_sh.c`, `src/ash_builtins_sys.c` | the shell's own commands; `env`, `xargs`, `date`, `timeout`, ... |
 | `src/ash_builtins_fs.c`, `src/ash_find.c` | files and names; `find` and `du` |
 | `src/ash_builtins_text.c`, `src/ash_sed.c`, `src/ash_diff.c` | text |
+| `src/ash_rg.c`, `src/ash_jq.c`, `src/ash_awk.c` | the larger languages: each a parser, a tree or a program, a machine |
+| `src/ash_tar.c` | `tar` and `unzip` |
+| `src/ash_edit.c` | the line editor, history, completion, the prompt; it knows a terminal as four functions |
+| `src/ash_start.c` | the portable root, the start-up files, `--exec-json`: what a program does and a library must not |
 | `src/ash_builtins_pack.c`, `src/ash_dep.h` | SHA-256, and what acuens/pack does |
 | `src/ash_os.c` | files, programs, threads, clocks: the only one with system calls |
 | `src/ash_util.c` | memory, buffers, sorting, UTF-8, SHA-256, formats |
@@ -74,10 +78,46 @@ is an arena that goes as a whole. No tool has a path for errors of its own to fo
 A walk through directories (`ash_i_each`) keeps those it is in on a list, `ash_above`, on its stack: how many there are, for the
 limit of 256, and which they are where links are followed. One that comes again is a loop; it is reported and left out.
 
-`test/test_sh.c` runs eleven scripts that use every part and lets the first, second, third ... allocation fail, more
-than 2,500 in turn: each time the script must end with an error or a message, the shell must work afterwards, nothing may be
+`test/test_sh.c` runs some thirty scripts that use every part and lets the first, second, third ... allocation fail, more
+than 9,000 in turn: each time the script must end with an error or a message, the shell must work afterwards, nothing may be
 left in memory or on disk. The same scripts run with 1, 2, 3 ... steps until there are enough, so that each tool is
 interrupted at every point where it can be.
+
+## A terminal is four functions
+
+`ash_edit.c` asks for a key, shows bytes, asks for the size and switches to raw keys: `ash_term`. The program gives it the real one
+(console events and VT input on Windows, `poll` and `SIGWINCH` elsewhere), `test/test_term.h` one that is a grid in memory, which
+is compared with what a screen should look like after every few keys; the fuzzer one that sends anything. So the
+library holds the editor and still touches no terminal.
+
+Each key changes the line, then the whole block of rows is laid out anew in memory (columns of East Asian characters and emoji
+counted) and sent in one write. No control character from outside, the name of a file, an old line, a branch, gets to
+the terminal; what a prompt shows of them is not expanded. Between two lines the terminal is as it was before, since a program that is
+started expects that, and only the bytes of the one line are taken from it.
+
+Aliases are put into the text while it is read, as POSIX describes it: the lexer goes on in the text of the alias, remembers which are open, and
+the line numbers stay those of the file.
+
+## awk, jq, rg
+
+`awk` is translated in one pass into instructions for a machine with a stack of values; a jump knows how far it goes,
+a loop its `break`s through a list in the instructions themselves. Texts are counted; everything is on one list and
+given back at the end, whichever way it ends. A record is split when a field is asked for. `exp`, `log`, `sin` and the
+like are series written here, so there is no libm and every system prints the same digits.
+
+`jq` has results that come one by one from anywhere in an expression. What is still to be done with one is a chain of
+cells that never change, so going back for the next is taking up an older chain: neither the program nor the data make
+C recurse beyond 64 levels. Values never change either, except where nobody else can see it (appending, `|=`). When
+twice as much is there as was in use, a collector copies what can still be reached.
+
+`rg` first looks for texts one of which every match must have, and runs the regular expression only on lines with one;
+an ignore file is a list of patterns, the last one that matches decides.
+
+## Archives nobody checked
+
+`tar` and `unzip` look at each directory on the way to a member and refuse one that is a link; what has the last name is removed
+before something new is made there. A symbolic link may go up only at its front and not above the top. So nothing is written, linked or
+removed outside, whatever order the members come in. Members of a ZIP that share data (a bomb) are refused.
 
 ## Words
 
@@ -121,10 +161,11 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 259 scripts; on Linux run by Bash (56 of them by dash as well) and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/cases/*.txt` | 377 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
 | `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
-| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, the terminal; two compilers, the same bytes |
-| `test/interop_parity.py` | gzip, zstd, hashes, text tools and `diff` against other implementations |
-| `test/fuzz_entry.c` | scripts, patterns, sed, arithmetic and compressed data for a coverage-guided fuzzer, in a sandbox |
+| `test/test_term.h` | part of it: the line editor on a terminal in memory, start-up files, `--exec-json` |
+| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |
+| `test/interop_parity.py` | gzip, zstd, tar, zip, hashes, text tools and `diff` against other implementations |
+| `test/fuzz_entry.c` | scripts, aliases, patterns, sed, awk, jq, archives, keys for the editor and `--exec-json` for a coverage-guided fuzzer, in a sandbox |
 | `test/audit.py` | size, imports, symbols, sources, the lock, workflows, privacy |

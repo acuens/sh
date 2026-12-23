@@ -1,0 +1,77 @@
+### jq paths [need=jq]
+j='{"a":{"b":[1,2,{"c":"d"}]},"x y":3,"é":null}'; for f in . .a .a.b '.a.b[0]' '.a.b[-1]' '.a.b[-1].c' '.a.b[9]' '."x y"' '.["x y"]' '.a["b"][1]' '."a"."b"' '.["é"]' .nosuch.deeper '.a|.b|.[1]' '.a.b[]' '.[]' '.a[]' '.a.b[1:]' '.a.b[:-1]' '.a.b[1:2]' '.a.b[-2:]' '.a.b[5:]' '[..]' '.a.b.[0]' '.a.b[0,1]' '[.a.b[]?]' '[.["x y"][]?]' '.a.b[1.7]'; do jq -c "$f" <<<"$j"; done
+### jq path errors [need=jq]
+j='{"a":[1,"s"],"n":null}'; for f in '.a.b' '.[0]' '.a["x"]' '.a[0].b' '.a[1][0]' '.a[]|.x' '.a[0][]' '.n.x.y' '.n[]' '.[1:2]' '.a.b?' '.[0]?' '(.a.b)?' '.a[0][]?' '.a|.["x"]?' '[.a[]|.x?]'; do echo "== $f"; jq -c "$f" <<<"$j"; echo $?; done
+### jq slices of text [need=jq]
+echo '"añb😀cd"' | jq -c '.[1:],.[:2],.[2:4],.[-2:],.[:-1],.[3:4],.[9:],length,utf8bytelength'
+### jq constructions [need=jq]
+echo '{"a":1,"b":[2,3],"k":"key"}' | jq -c '{a},{"a"},{a:.b},{(.k):.a},{"x y":1},{a,b:.b[]},{(.k,"z"):.b[]},[.a,.b[]],[],{},[.b[]|.*2],{"v\(.a)":2},{a:1|2},{$__x}?' 2>/dev/null; echo '{"a":1,"b":[2,3],"k":"key"}' | jq -c '{a},{"a"},{a:.b},{(.k):.a},{"x y":1},{a,b:.b[]},{(.k,"z"):.b[]},[.a,.b[]],[],{},[.b[]|.*2],{"v\(.a)":2},(.a as $v|{$v}),{if:1,and:2}'; echo '[["a",1],["b",2]]' | jq -c '[.[]|{(.[0]):.[1]}]|add'
+### jq arithmetic [need=jq]
+jq -nc '1+2,5-7,3*4,10/4,1/3,7%3,-7%3,7%-3,5.9%2.1,1e3*2,.5+.25,-(3),-1,1-1,2-1-1,2*3+4,2+3*4,(2+3)*4,100/10/2,"a"+"b",[1]+[2,1],[1,2,1,3]-[1],{a:1}+{b:2},{a:1,b:1}+{b:2},null+1,1+null,null+null,{a:{b:1}}*{a:{c:2}},"a,b,c"/",",0.1+0.2,1e17+1,3.0+0,1e-5+0,123456789012+0'
+### jq arithmetic errors [need=jq]
+for f in '1+"a"' '"a"-"b"' '{}-1' '[]*2' '1/0' '1%0' '{}+[]' '"a"%2' '0-"a"' '-1' '-(2)' 'null-1' 'true+true' '"a"/1' '[1]/[1]'; do jq -nc "$f"; echo $?; done
+### jq comparisons [need=jq]
+jq -nc '[1==1,1==1.0,1!=2,"a"<"b","a"<"B","ab">"a",[1]<[1,2],[2]>[1,9],{a:1}=={a:1},{a:1}<{a:2},{b:1}>{a:2},{a:1}<{a:1,b:0},null<false,false<true,true<0,0<"",""<[],[]<{},"é">"z",1<=1,2>=3,"a"=="a"]'; echo '[{"b":1},{"a":2},[2],[1,1],"b","a",3,1.5,true,false,null,{"a":1},{},[],""]' | jq -c 'sort,min,max,unique'
+### jq truth [need=jq]
+jq -nc '[(true,false,null,0)|not],[(true,false)and(true,false)],[(true,false)or(true,false)],(null and error),(1 or error),(null//1),(false//null),(1//2),((null,1,false,2)//3),(empty//4),([]|.[0]//"d"),(null|not|not)'; jq -nc '1 as $x|[$x,$x+1]|.[0]//9,(first(empty)//8)'
+### jq conditionals [need=jq]
+echo '1 2 3 null' | jq -c 'if .==1 then "one" elif .==2 then "two" else "many" end,if . then . end,(if .==2 then "two" elif . then . end),[if (true,false) then 1 else 2 end]'
+### jq try [need=jq]
+echo '[1,"a",{"b":2}]' | jq -c '[.[]|try .b catch "no"],[.[]|.b?],(try error("x") catch .),(try error({a:1}) catch .a),[.[]|try tonumber catch "bad"],(try error catch .),[try (1,error("y"),3) catch .],(try (try error("in") catch error("out")) catch .),[(1,2,3)|try (if .==2 then error("two") else . end)]'; jq -n 'error("boom")'; echo $?; jq -n 'error({a:1})'; echo $?; jq -n '"a"|error'; echo $?; jq -n 'error(null)'; echo $?; jq -n 'try error(null) catch .'
+### jq variables [need=jq]
+jq -nc '1 as $x|2 as $y|[$x,$y,$x+$y],([1,2]|.[] as $v|$v*10),(5 as $x|(6 as $x|$x),$x),("a" as $k|{($k):1,$k})'; jq -nc --arg a 1 --arg b 'x "y"' --argjson c '{"d":[1,2]}' --argjson n 5 '$a,$b,$c.d,$n+1,[$a,$n]'; jq -nc --arg a 1 '$b' 2>/dev/null; echo $?; jq -n --argjson a '{' 1 2>/dev/null; echo $?; X=5 jq -n 'env.X,$ENV.X'
+### jq interpolation [need=jq]
+echo '{"name":"Bob","n":[1,"a"],"o":{"k":null}}' | jq -r '"hello \(.name)!","\(.n) \(.o) \(1+1)","a\("b\("c")")","\(1,2)-\(3,4)","tab\there é \u00e9 \ud83d\ude00 \"q\" \\ \/","@\(.name)@"'
+### jq keys and lengths [need=jq]
+echo '{"b":1,"a":[1,2,3],"c":"añ","d":null,"e":-5}' | jq -c 'keys,keys_unsorted,length,[.[]|length],(.a|keys),(.c|utf8bytelength),[.[]|type],has("a"),has("z"),(.a|has(0),has(3),has(-1)),("a"|in({"a":1})),(1|in([5])),map_values(.),map(length)'; for f in 'keys' 'length' 'has(0)'; do echo '"a" true 5' | jq -c "$f"; echo $?; done
+### jq entries [need=jq]
+echo '{"b":1,"a":null}' | jq -c 'to_entries,(to_entries|from_entries),with_entries(.value|=tostring),with_entries(select(.value)),with_entries(.key|="k"+.)'; echo '[{"name":"a","value":1},{"k":"b","v":2},{"key":null,"value":3},{"key":false},{"key":1},{"Name":"n","Value":5},{"K":"kk","V":false}]' | jq -c from_entries
+### jq sorting [need=jq]
+echo '[{"a":3,"b":"x"},{"a":1,"b":"y"},{"a":3,"b":"a"},{"b":"n"},{"a":1,"b":"b"}]' | jq -c 'sort_by(.a),sort_by(.a,.b),sort_by(-(.a//0)),group_by(.a),unique_by(.a),min_by(.a),max_by(.a),[.[].b]|.' ; echo '[3,1,2,3,1]' | jq -c 'sort,unique,min,max,add,reverse,group_by(.),([]|min,max,add,sort,unique,reverse,group_by(.)),("abc"|reverse),(null|reverse)'
+### jq any all [need=jq]
+echo '[true,false,null] [] [1,2] [null]' | jq -c 'any,all,any(.>1),all(.>0)'; jq -nc '[1,2]|any(.==2),all(.==2),first,last,(first(.[]),last(.[])),[first(empty)],[last(empty)],([]|first,last)'
+### jq generators [need=jq]
+jq -nc '[range(5)],[range(2;5)],[range(0)],[range(-1)],[range(0,1;3)],[range(2.5)],[range(0.5;3)],[limit(3;range(10))],[limit(0;1,2)],[limit(1;1,error)],first(range(3;9)),[empty],[1,empty,2],[recurse(if .==null then 1 elif .<3 then .+1 else empty end)]'
+### jq flatten and add [need=jq]
+echo '[1,[2,[3,[4]]],[],{"a":[5]}]' | jq -c 'flatten,flatten(1),flatten(0),flatten(2)'; echo '[["a","b"],["c"]] [{"a":1},{"b":2,"a":3}] ["x","y"] [] {"p":1,"q":2} [null,1]' | jq -c 'add'; jq -nc 'add(1,2,3),add(empty),([[1,2],[3]]|add(.[][]))'
+### jq join and split [need=jq]
+echo '["a",1,null,true,"b"]' | jq -r 'join(", "),join("")'; jq -nc '[]|join(",")'; jq -nc '["a"]|join(",")'; jq -nc '"a, b,c"|split(","),split(", "),split(""),split("zz")'; jq -nc '""|split(","),split("")'; jq -nc '"a,b"/","'; echo '[[1]]' | jq -c 'join(",")'; echo $?
+### jq tests of text [need=jq]
+echo '"foobar"' | jq -c 'startswith("foo"),startswith("bar"),endswith("bar"),endswith(""),startswith("foobarbaz"),ltrimstr("foo"),ltrimstr("x"),rtrimstr("bar"),rtrimstr("foobar"),rtrimstr(""),contains("oba"),contains("z"),index("o"),index("z"),index("bar"),ascii_upcase,("ÀbC"|ascii_downcase,ascii_upcase)'; jq -nc '1|ltrimstr("a"),("a"|ltrimstr(1))'; for f in 'startswith("a")' 'endswith(1)' 'ascii_downcase'; do jq -nc "1|$f"; echo $?; done 2>/dev/null
+### jq contains [need=jq]
+jq -nc '("foobar"|contains("bar")),(["foobar","baz"]|contains(["bar"])),([1,[2,3]]|contains([[3]])),({a:[1,2],b:"xyz"}|contains({a:[1]}),contains({b:"y"}),contains({c:1})),(1|contains(1)),([1,2,1]|index(1),index([2,1]),index(3)),("a,b, c"|index(", ")),(null|index("a")),("añb"|index("b"))'; jq -nc '1|contains("a")'; echo $?
+### jq conversions [need=jq]
+jq -nc '["1","1.5","-2","0x1","","a"," 1","1 "][]|try tonumber catch "bad"'; jq -nc '5|tonumber,tostring'; jq -nc '[1,"a",null,true,[1,"b"],{"a":1.5}]|map(tostring),map(tojson)'; jq -nc '"[1,{\"a\":2}]"|fromjson'; jq -nc '[1.5,-1.5,2,0.4,-1.6,2.5,3.7]|map(floor),map(ceil),map(round)'; jq -nc '[]|tonumber' ; echo $?; jq -nc '"a"|floor'; echo $?
+### jq numbers [need=jq]
+echo '100000000000000000000 12345678901234567890 1.000 0.10 -0 3.0 1.5 9007199254740993 -123456789012345678901' | jq -c '.,[.],{a:.}'; echo '[12345678901234567890,12345678901234567891]' | jq -c 'sort,.[0]==.[1],.[0]<.[1],unique,tostring'; echo '3.0 1.10 12345678901234567890' | jq -c '.+1'; jq -nc '3.14159,1e2+0,1e-3+0,0.1,1/3,2/3,1e15+0.5,-1/7'
+### jq reduce foreach def [need=jq]
+echo '[1,2,3,4]' | jq -c 'reduce .[] as $x (0;.+$x),reduce .[] as $x (.;.),[foreach .[] as $x (0;.+$x)],[foreach .[] as $x (0;.+$x;[$x,.])],(def f: .+1; map(f)),(def f(g): map(g); f(.*2)),(def f($a;$b): $a+$b; f(1;2)),(def fac: if .<2 then 1 else .*(.-1|fac) end; map(fac)),(def f(x): x|x; 2|f(.*.)),reduce empty as $x (5;.+1)'
+### jq assignment [need=jq]
+j='{"a":1,"b":[1,2,3],"c":{"d":null}}'; for f in '.a=5' '.a|=.+1' '.a+=2' '.a-=2' '.a*=3' '.a/=2' '.a%=1' '.c.d//=7' '.a//=7' '.b[]+=1' '.b[1]=9' '.b[5]=1' '.x.y.z=1' '.b|=map(.+1)' '.b[]|=empty' '(.b[]|select(.>1))|=.*10' '.b=.a' '.["n","m"]=0' 'del(.a)' 'del(.b[0])' 'del(.b[0,2])' 'del(.a,.c.d)' 'del(.nosuch)' 'del(.b[]|select(.>=2))' '.c.d|=5|.a' '.b[-1]=7' 'del(.b[-1])' '.a=(1,2)' '(.a,.c.d)=3' '.b|=(first|[.])' 'del(.[])' '.b[0]|=empty' 'map_values(empty)' 'to_entries|map(.key)'; do jq -c "$f" <<<"$j"; done; echo '{"a":[1]}' | jq -c '.a.b=1'; echo $?; jq -nc '.[2]=1,.a[1]=1'
+### jq path functions [need=jq]
+echo '{"a":[{"b":1}],"c":2}' | jq -c 'path(.a[0].b),[paths],[paths(type=="number")],[path(..)],getpath(["a",0,"b"]),getpath(["x","y"]),[path(.a[]?)],path(.a|first),[path(.a[0:1])],(path(.a[].b?,.c)),[recurse|scalars]'; jq -nc 'path(1)' 2>/dev/null; echo $?
+### jq formats [need=jq]
+echo '[1,"a\"b,c",null,true,1.5]' | jq -r '@csv,@tsv,@json,@text,@sh'; echo '"<a href=\"x\">&'"'"'é</a> ?=+/%"' | jq -r '@html,@uri,@base64,@sh,@json,@text'; jq -nr '["a\tb","c\\d","e\nf","g\rh"]|@tsv'; jq -nr '"","a","ab","abc","abcd"|@base64'; jq -nr '[1,[2]]|@csv' 2>/dev/null; echo $?; jq -nr '@nosuch' 2>/dev/null; echo $?
+### jq test [need=jq]
+jq -nc '"foo bar"|test("o+"),test("^bar"),test("bar$"),test("FOO";"i"),test("FOO"),test("\\bbar\\b"),test("[a-f]o{2}"),test("a|z"),test("(?:oo) b"),test("\\d"),test("\\s\\w+"),test(""),test("f.*?r")'; echo '"a.c" "abc"' | jq -c 'test("a\\.c"),test("a.c"),select(test("b"))'
+### jq output flags [need=jq]
+j='{"b":[1,{"c":"x\ty"}],"a":[],"o":{}}'; jq . <<<"$j"; jq -c . <<<"$j"; jq -S . <<<"$j"; jq -cS . <<<"$j"; jq --tab . <<<"$j"; jq -r '.b[1].c,.b' <<<"$j"; jq -j '.b[1].c,1,"z"' <<<"$j"; echo; jq --raw-output --compact-output .b <<<"$j"; jq --sort-keys --join-output . <<<"$j"; echo; echo '"é😀\u007f\u001f"' | jq .
+### jq color [need=jq]
+j='{"b":[1,null,true,false,"s",{}],"a":{"x":[]}}'; jq -C . <<<"$j"; jq -Cc . <<<"$j"; jq -C -S --tab . <<<"$j"; jq -M . <<<"$j"; jq --color-output -r '.b[4],[]' <<<"$j"; jq -c . <<<"$j" | cat
+### jq input flags [need=jq]
+seq 3 | jq -s -c .; seq 3 | jq -n -c '[inputs]'; seq 3 | jq -n input; seq 3 | jq -c '[.,input]'; echo $?; printf 'a\nb "c"\n\nd' | jq -R .; printf 'a\nb\n' | jq -Rs .; printf 'a\nb\n' | jq -Rn '[inputs]' -c; printf 'a\nb\n' | jq -R -n input; seq 3 | jq -ns -c '.,input'; printf '' | jq .; echo $?; printf '' | jq -s -c .; printf '' | jq -Rs .; printf '1 2\n3[4]{"a":5}"x"null' | jq -c .; printf '{"a":1}\r\n{"a":2}\r\n' | jq .a; printf '1' | jq -R 'length'
+### jq status [need=jq]
+for f in 1 null false '1,null' 'null,1' empty 'true' '"a"'; do jq -ne "$f" >/dev/null; echo $?; done; echo '{"a":1}' | jq -e .b; echo $?; echo '{' | jq . 2>/dev/null; echo $?; jq . nosuch 2>/dev/null; echo $?; jq -n '1+' 2>/dev/null; echo $?; jq -n 'nosuch' 2>/dev/null; echo $?; echo '1 "a" 3' | jq '.+1'; echo $?; echo '[1' | jq -e . 2>/dev/null; echo $?
+### jq files [need=jq]
+echo '{"a":1}' >f1; printf '{"a":2} {"a":3}\n' >f2; printf '# a comment\n.a # more\n| .+1\n' >p.jq; jq .a f1 f2; jq -s -c . f1 f2; jq -n '[inputs.a]' -c f1 f2; jq -f p.jq f1 f2; jq --from-file p.jq f1; jq -c . f1 nosuch f1 2>/dev/null; echo $?; jq .a <f1; jq -c '{f:.a}' f2; jq .a - <f1 2>/dev/null; :
+### jq object merges and duplicates [need=jq]
+echo '{"a":1,"b":2,"a":3}' | jq -c '.,keys,length'; echo '{"b":1,"a":2} {"a":2,"b":1}' | jq -s -c '.[0]==.[1],unique,group_by(.)'; echo '{"":1," ":2}' | jq -c '.[""],."",keys'
+### jq big stream [need=jq]
+seq 3000 | sed 's/.*/{"id":&,"tag":"t&","v":[&,1]}/' | jq -c 'select(.id%500==0)|{id,s:(.v|add),t:"<\(.tag)>"}'; seq 1000 | jq -s 'add,length,(map(select(.%2==0))|length)'; seq 200 | jq -s -c 'map({k:(.%3|tostring),v:.})|group_by(.k)|map({(.[0].k):(map(.v)|add)})|add'
+### jq everyday [need=jq]
+cat >u.json <<'E'
+{"users":[{"name":"Ann","age":31,"tags":["x","y"],"addr":{"city":"Rome"}},{"name":"Bo","age":25,"tags":[]},{"name":"Cy","age":40,"tags":["y"],"addr":null}],"total":3}
+E
+jq -r '.users[]|"\(.name)\t\(.age)"' u.json; jq -c '[.users[]|select(.age>30)|.name]' u.json; jq '.users|map(.age)|add/length' u.json; jq -r '.users[]|[.name,.age,(.tags|join("|"))]|@csv' u.json; jq -c '.users|map({(.name):.age})|add' u.json; jq -r '.users[].addr.city//"none"' u.json; jq -c '.users|sort_by(.age)|map(.name)|reverse' u.json; jq -c '[.users[].tags[]]|group_by(.)|map({t:.[0],n:length})' u.json; jq -c '.users[]|select(.tags|index("y"))|.name' u.json; jq -c 'del(.users[].tags)|.total=(.users|length)' u.json; jq '.users|length' u.json; jq -c '.users|map(select(.name|startswith("A")))|first|keys' u.json; jq -r 'to_entries[]|"\(.key)=\(.value|type)"' u.json; jq --arg n Bo -c '.users[]|select(.name==$n)' u.json
+### jq syntax errors [need=jq noerr]
+for f in '.a.' '[1' '{a' '{(1)}' '1 2' '.[' '"a' 'if 1 then 2' 'nosuch(1)' '$x' ')' '1 as x|2' 'reduce . as $x' '@' '.a b' '}' '|' 'map' 'def f: 1' '"\x"' '.a |'; do jq -n "$f"; echo $?; done

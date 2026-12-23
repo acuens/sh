@@ -177,6 +177,23 @@ void ash_i_out(ash_call *c, const void *p, size_t n) {
     ash_i_more(c);
 }
 
+int ash_i_color(ash_call *c, const char *when) {
+    static const char WHEN[] = "auto\0tty\0if-tty\0never\0no\0none\0always\0yes\0force\0";
+    const ash_file *const f = c->to ? c->to : c->sh->fd[1];
+    const int k = when ? ash_i_index(WHEN, when, strlen(when)) : 0;
+    const char *s;
+    if (k < 0) ash_i_die(c, "invalid argument '%s' for '--color'", when);
+    if (k > 2) return k > 5;
+    if (!f || !f->tty || ((s = ash_i_get(c->sh, "NO_COLOR")) != NULL && *s)) return 0;
+    return !(s = ash_i_get(c->sh, "TERM")) || strcmp(s, "dumb");
+}
+void ash_i_paint(ash_call *c, const char *how, const char *s, size_t n) {
+    if (how) ash_i_outf(c, "\033[%sm", how);
+    ash_i_put(&c->out, s, n);
+    if (how) ash_i_outs(c, "\033[0m");
+}
+size_t ash_i_budget(const ash_call *c) { return c->sh->fam->max_expand * 32; }
+
 /* for the program around it: these return */
 ash_shell *ash_call_shell(ash_call *c) { return c->sh; }
 ptrdiff_t ash_call_read(ash_call *c, void *p, size_t n) { return ash_i_read(c->sh, c->sh->fd[0], p, n); }

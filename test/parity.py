@@ -5,8 +5,10 @@ of this machine do, everywhere with test/cases/expected.json, which is what they
 (bash 5.2, dash 0.5.12, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10).
 
     parity.py --sh PROGRAM --work DIR [--only REGEX] [--jobs N] [--json FILE] [--record | --recorded] [FILE...]
+    parity.py --sh PROGRAM --work DIR --record-for TOOL[,TOOL]... [--bash BASH]
 
 --record (Linux) writes expected.json anew from the reference shells; --recorded compares with it alone.
+--record-for does so for the cases that need=TOOL, on any system where bash and that tool are.
 
 A case begins with a line `### name [flags]`; the script is what follows up to the next one. Flags:
   dash     also against dash (output and status; its messages are worded in its own way)
@@ -16,6 +18,8 @@ A case begins with a line `### name [flags]`; the script is what follows up to t
   posix    not on Windows, which has no such thing, or has it in another way
   links    where this user may make symbolic links (on Windows a privilege)
   sort     the lines of the output are compared as a set (a directory has no order)
+  need=T   what the tool T prints, which Debian does not come with: against bash only where T is there,
+           recorded with --record-for
   in=TEXT  standard input, with \\n \\t \\0 as escapes; without it: empty
 The working directory holds what fixtures() makes.
 """
@@ -98,8 +102,15 @@ def load(path):
     return cases
 
 
-def run(argv, case, d, path):
+def remove(d):
+    for at, _, names in os.walk(d) if os.name == "nt" else ():
+        for n in names:
+            os.chmod(os.path.join(at, n), 0o600)  # Windows does not delete what is read-only
     shutil.rmtree(d, ignore_errors=True)
+
+
+def run(argv, case, d, path):
+    remove(d)
     os.makedirs(d)
     fixtures(d)
     with open(os.path.join(d, "t.sh"), "w", encoding="utf-8", newline="") as f:
@@ -153,25 +164,31 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--recorded", action="store_true")
+    ap.add_argument("--record-for", default="")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases")
     files = a.files or sorted(os.path.join(here, n) for n in os.listdir(here) if n.endswith(".txt"))
     sh, linux = os.path.abspath(a.sh), sys.platform.startswith("linux")
-    refs = [(n, shutil.which(x)) for n, x in (("bash", a.bash), ("dash", a.dash))] if linux and not a.recorded else []
+    tools = [t for t in a.record_for.split(",") if t]
+    refs = [(n, shutil.which(x)) for n, x in (("bash", a.bash), ("dash", a.dash))] if (linux and not a.recorded) or tools else []
     refs = [(n, x) for n, x in refs if x]
-    if a.record and len(refs) < 2:
-        sys.exit("parity: --record needs a Linux system with bash and dash")
-    expected = {}
-    if not a.record:
-        with open(os.path.join(here, "expected.json"), encoding="utf-8") as f:
-            expected = json.load(f)["cases"]
+    if a.record and len(refs) < 2 or tools and not (refs and all(map(shutil.which, tools))):
+        sys.exit("parity: --record needs a Linux system with bash and dash, --record-for bash and these tools")
+    with open(os.path.join(here, "expected.json"), encoding="utf-8") as f:
+        old = json.load(f)["cases"]
+    expected = {} if a.record else dict(old)
     path, cases, links = os.environ["PATH"], [], has_links(a.work)
     for f in files:
         for c in load(f):
             c["file"] = os.path.basename(f)
             c["key"] = c["file"][:-4] + ": " + c["name"]
+            c["need"] = [x[5:] for x in c["flags"] if x.startswith("need=")]
+            if tools and not set(c["need"]) & set(tools):
+                continue
+            if a.record and c["need"] and c["key"] in old:
+                expected[c["key"]] = old[c["key"]]
             if a.only and not re.search(a.only, c["name"]) or "linux" in c["flags"] and not linux or "posix" in c["flags"] and os.name == "nt" or "links" in c["flags"] and not links:
                 continue
             cases.append(c)
@@ -182,21 +199,21 @@ def main():
         mine = run([sh], c, os.path.join(d, "w"), path)
         out = []
         for name, exe in refs:
-            if name == "dash" and "dash" not in c["flags"]:
+            if name == "dash" and "dash" not in c["flags"] or not all(map(shutil.which, c["need"])):
                 continue
             ref = run([exe], c, os.path.join(d, "w"), path)
             ref = ref[0], usual(ref[1]), ref[2]
-            if name == "bash" and a.record and "live" not in c["flags"]:
+            if name == "bash" and (tools or a.record and not c["need"]) and "live" not in c["flags"]:
                 expected[c["key"]] = {"out": text(ref[0]), "err": text(ref[1]), "status": ref[2]}
             out.append((name, compare(name, c, ref, mine)))
-        if not a.record and "live" not in c["flags"]:
+        if not a.record and not tools and "live" not in c["flags"]:
             e = expected.get(c["key"])
             if e is None:
                 out.append(("expected", ["is not in expected.json: run --record on Linux"]))
             else:  # both sides in the form of the file
                 ref = e["out"].encode(), e["err"].encode(), e["status"]
                 out.append(("expected", compare("expected", c, ref, (text(mine[0]).encode(), text(mine[1]).encode(), mine[2]))))
-        shutil.rmtree(d, ignore_errors=True)
+        remove(d)
         return c, out
 
     total, failed = {"bash": 0, "dash": 0, "expected": 0}, 0
@@ -207,9 +224,9 @@ def main():
                 if bad:
                     failed += 1
                     print("FAIL %s: %s (against %s)\n%s" % (c["file"], c["name"], name, "".join("  " + b + "\n" for b in bad)))
-    if a.record:
+    if a.record or tools:
         with open(os.path.join(here, "expected.json"), "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"schema": "acuens-parity/1", "reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10", "cases": {k: expected[k] for k in sorted(expected)}}, f, ensure_ascii=False, indent=0)
+            json.dump({"schema": "acuens-parity/1", "reference": "Debian 13: bash 5.2.37, coreutils 9.7, grep 3.11, sed 4.9, findutils 4.10, diffutils 3.10, mawk 1.3.4, tar 1.35; where a case needs one: jq, ripgrep, gawk as MSYS2 has them", "cases": {k: expected[k] for k in sorted(expected)}}, f, ensure_ascii=False, indent=0)
             f.write("\n")
     print("parity: %d scripts; %d against bash, %d against dash, %d against expected.json; %d differences" % (len(cases), total["bash"], total["dash"], total["expected"], failed))
     if a.json:

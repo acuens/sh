@@ -1,6 +1,6 @@
 # AGENTS.md: working on acuens/sh
 
-acuens/sh is a POSIX shell with the everyday Bash additions and nearly sixty tools built in, in pure C99:
+acuens/sh is a POSIX shell with the everyday Bash additions and nearly seventy tools built in, in pure C99:
 `libacuens_sh.a`, `include/acuens_sh.h`, the CLI `acuens-sh`. Using it rather than changing it? Read
 `skills/acuens-sh/SKILL.md`. How it works inside: `docs/ARCHITECTURE.md`.
 
@@ -26,7 +26,7 @@ acuens/sh is a POSIX shell with the everyday Bash additions and nearly sixty too
 - **Limits are in the header** and in `test/invariants.json`; the audit compares them.
 - **Zero warnings** with `-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off`: GCC, Clang,
   `aarch64-w64-mingw32`. C sources are ASCII with LF line ends; `build.sh` runs in Bash 3.2.
-- **Size gates**: at most 270,000 B (Windows GCC), 290,000 (Windows Clang), 260,000 (Linux GCC), 280,000 (Linux
+- **Size gates**: at most 415,000 B (Windows GCC), 435,000 (Windows Clang), 400,000 (Linux GCC), 425,000 (Linux
   Clang, macOS). There is little to spare: measure (`./build.sh build`) after every change.
 - **No private data** in files, commits or remotes (`./build.sh audit privacy`).
 

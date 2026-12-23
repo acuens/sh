@@ -22,6 +22,7 @@ typedef struct dif {
     const char *args; /* the options, for the lines between files */
     side f[2];
     const ash_above *above[2];
+    int color;
 } dif;
 
 /* ------------------------------------------------------------------ lines */
@@ -273,19 +274,26 @@ static hunk *solve(dif *d, size_t *count) {
 
 /* ------------------------------------------------------------------ output */
 
+static void hue(dif *d, const char *how) {
+    if (d->color) ash_i_outf(d->c, "\033[%sm", how);
+}
 static void show(dif *d, int w, size_t i, const char *mark) {
     const side *const s = &d->f[w];
+    if (*mark != ' ') hue(d, w ? "32" : "31");
     ash_i_outs(d->c, mark);
     ash_i_out(d->c, s->text->p + s->at[i], line_len(s, i));
+    if (*mark != ' ') hue(d, "0");
     ash_i_outs(d->c, s->no_nl && i + 1 == s->n ? "\n\\ No newline at end of file\n" : "\n");
 }
 static void normal(dif *d, const hunk *h) {
     size_t k;
     int w;
+    hue(d, "36");
     for (w = 0; w < 2; w++) { /* 3,5 or 3; in front of nothing: the line before */
         if (w) ash_i_outc(d->c, !h->n[0] ? 'a' : !h->n[1] ? 'd' : 'c');
         ash_i_outf(d->c, h->n[w] > 1 ? "%l,%l" : "%l", (int64_t)(h->a[w] + (h->n[w] > 0)), (int64_t)(h->a[w] + h->n[w]));
     }
+    hue(d, "0");
     ash_i_outc(d->c, '\n');
     for (k = 0; k < h->n[0]; k++) show(d, 0, h->a[0] + k, "< ");
     if (h->n[0] && h->n[1]) ash_i_outs(d->c, "---\n");
@@ -302,17 +310,22 @@ static void unified(dif *d, const hunk *h, size_t n) {
         }
         for (w = 0; !i && w < 2; w++) {
             const side *const s = &d->f[w];
+            hue(d, "1");
             ash_i_outf(c, "%s %s", w ? "+++" : "---", s->label ? s->label : s->name);
             if (!s->label) ash_i_date_ns(c, &c->out, "\t%Y-%m-%d %H:%M:%S.%N %z", s->gone ? 0 : s->st.mtime);
+            hue(d, "0");
             ash_i_outc(c, '\n');
         }
+        hue(d, "36");
         ash_i_outs(c, "@@");
         for (w = 0; w < 2; w++) {
             from[w] = h[i].a[w] - MIN(h[i].a[w], ctx);
             to[w] = MIN(h[j - 1].a[w] + h[j - 1].n[w] + ctx, d->f[w].n);
             ash_i_outf(c, to[w] - from[w] == 1 ? " %c%l" : " %c%l,%l", w ? '+' : '-', (int64_t)(from[w] + (to[w] > from[w])), (int64_t)(to[w] - from[w]));
         }
-        ash_i_outs(c, " @@\n");
+        ash_i_outs(c, " @@");
+        hue(d, "0");
+        ash_i_outc(c, '\n');
         for (k = i, x = from[0]; k < j; k++) {
             for (; x < h[k].a[0]; x++) show(d, 0, x, " ");
             for (; x < h[k].a[0] + h[k].n[0]; x++) show(d, 0, x, "-");
@@ -431,12 +444,13 @@ int ash_i_bi_diff_(ash_call *c) {
     c->bad = 2;
     ash_i_opts(c, "uU:\1?qsrNaL+x+d\3?",
                "unified=\1,brief=q,report-identical-files=s,recursive=r,new-file=N,"
-               "text=a,label=L,exclude=x,minimal=d,color=\3,normal=\3");
+               "text=a,label=L,exclude=x,minimal=d,color=\3,normal=d");
     if (c->oa[1] && *c->oa[1]) c->oa[0] = c->oa[1];
     if (c->oa[0] && (!ash_i_int(c->oa[0], &n) || n < 0)) ash_i_misuse(c, "invalid context length '%s'", c->oa[0]);
     if (c->o & (D_u | D_U)) c->o |= D_UNIFIED;
     if (c->argc < 2) ash_i_misuse(c, c->argc ? "missing operand after '%s'" : "missing operand after 'diff'", c->argv[0]);
     if (c->argc > 2) ash_i_misuse(c, "extra operand '%s'", c->argv[2]);
+    d->color = ash_i_color(c, c->oa[4] && !*c->oa[4] ? NULL : c->oa[4]);
     d->c = c, d->context = (size_t)MIN(n, INT32_MAX), d->args = ash_i_xstr(c, args);
     d->f[0].text = ash_i_xbuf(c), d->f[1].text = ash_i_xbuf(c);
     if ((a = c->oa[2]) != NULL) {

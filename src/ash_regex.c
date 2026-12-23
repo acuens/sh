@@ -62,9 +62,10 @@ static int emit(pars *p, int op, int a) {
     i.op = op, i.a = a, i.b = NONE, i.id = 0;
     return add(p, &i, sizeof i);
 }
+static int set_flags(const ash_re *re) { return (re->flags & RE_ICASE ? M_NOCASE : 0) | (re->flags & RE_RUST ? M_RUST : 0) | (re->flags & RE_ESC ? M_ESC : 0); }
 static void bracket(pars *p, const char *s, const char *e) { /* s behind [ */
     static const char WHY[] = "Unmatched [, [^, [:, [., or [=\0Invalid character class name\0Invalid collation character\0Invalid range end\0";
-    const int how = p->re->flags & RE_ICASE ? M_NOCASE : 0;
+    const int how = set_flags(p->re);
     const char *q = s;
     set t;
     uint32_t c;
@@ -101,12 +102,13 @@ static int interval(pars *p, int *min, int *max) {
     bad(p, memchr(s, '}', (size_t)(p->e - s)) ? CONTENT : "Unmatched \\{");
     return 1;
 }
-/* what is there from atom on: min to max times (max NONE: any number) */
-static void repeat(pars *p, int atom, int min, int max) {
+/* what is there from atom on: min to max times (max NONE: any number); lazy: rather less often */
+static void repeat(pars *p, int atom, int min, int max, int lazy) {
     ash_re *const re = p->re;
     ash_buf *const b = &re->body;
     const int n = size(p) - atom, tail = n == 1 && PROG(re)[atom].op <= I_SET ? 0 : 1;
-    const uint64_t more = (uint64_t)(max < 0 ? MAX(min, 1) : max) * (unsigned)n + (max < 0 ? 2u + (unsigned)tail : (unsigned)(max - min) * (1u + 2u * (unsigned)tail));
+    const uint64_t more = (uint64_t)(max < 0 ? MAX(min, 1) : max) * (unsigned)n + (max < 0 ? 2u + (unsigned)tail : (unsigned)(max - min) * (1u + 2u * (unsigned)tail)) +
+                          (lazy ? (uint64_t)(unsigned)n + 3u * (max < 0 ? 1u : (unsigned)(max - min)) : 0);
     int i;
     b->n = 0;
     if (p->err) return;
@@ -116,6 +118,18 @@ static void repeat(pars *p, int atom, int min, int max) {
     }
     if (ash_i_put(b, PROG(re) + atom, (size_t)n * sizeof(inst))) bad(p, "out of memory");
     re->prog.n = (size_t)atom * sizeof(inst);
+    if (lazy) { /* a fork goes on first; what it jumps over is one more time */
+        for (i = 0; i < min && !p->err; i++) add(p, b->p, b->n);
+        for (i = max < 0 ? 1 : max - min; i > 0 && !p->err; i--) {
+            emit(p, I_SPLIT, 2);
+            emit(p, I_JMP, max < 0 ? n + 4 : (int)((int64_t)i * (n + 4) - 1));
+            emit(p, I_SAVE, NONE - ++re->marks);
+            add(p, b->p, b->n);
+            emit(p, I_MOVED, NONE - re->marks);
+            if (max < 0) emit(p, I_JMP, -n - 4);
+        }
+        return;
+    }
     if (max < 0 && !min) emit(p, I_SPLIT, n + 2 + tail);
     for (i = max < 0; i < min && !p->err; i++) add(p, b->p, b->n);
     if (max < 0) {
@@ -167,7 +181,9 @@ static void branch(pars *p) {
             } else if (atom == NONE || (c == '{' && !interval(p, &min, &max))) {
                 emit(p, I_CHAR, c);
             } else {
-                repeat(p, start = atom, min, max);
+                const int lazy = p->re->flags & RE_RUST && p->s < p->e && *p->s == '?';
+                p->s += lazy;
+                repeat(p, start = atom, min, max, lazy);
             }
         } else if (op && c == '(') {
             const int k = ++p->re->groups;
@@ -285,6 +301,34 @@ ash_re *ash_i_re_new(const char *pat, size_t n, int flags, const char **err) {
 }
 int ash_i_re_groups(const ash_re *re) { return re->groups; }
 int ash_i_re_text(const ash_re *re) { return re->whole && !memchr(re->lit.p, '\n', re->lit.n); }
+/* From i on up to end, the ways to match one after another: each one's longest run of characters that cannot be missing. */
+static int ways(ash_re *re, int i, int end, void (*fn)(void *ctx, const char *s, size_t n), void *ctx) {
+    const inst *const p = PROG(re);
+    ash_buf *const b = &re->body; /* fn may not come back */
+    size_t from = 0, best = 0, best_n = 0;
+    int all = 2, free = 0; /* free: what is in front of it may be jumped over */
+    for (; p[i].op == I_ASSERT; i++) all = 1;
+    if (p[i].op == I_SPLIT && p[i].a > 1 && p[i + p[i].a - 1].op == I_JMP && p[i + p[i].a - 1].a > 0) {
+        const int to = i + p[i].a - 1, a = ways(re, i + 1, to, fn, ctx), z = a > 0 ? ways(re, to + 1, end, fn, ctx) : a;
+        return MIN(all, MIN(a, z));
+    }
+    for (b->n = 0; i <= end; i++) {
+        if (i < end && p[i].op == I_SAVE) continue;
+        if (i < end && p[i].op == I_CHAR && i >= free) {
+            ash_i_put_char(b, (uint32_t)p[i].a);
+            continue;
+        }
+        if (b->n - from > best_n) best = from, best_n = b->n - from;
+        from = b->n;
+        if (i == end) break;
+        all = 1;
+        if (p[i].op == I_SPLIT || p[i].op == I_JMP) free = MAX(free, i + p[i].a);
+    }
+    if (b->err) return -1;
+    if (best_n) fn(ctx, b->p + best, best_n);
+    return best_n ? all : 0;
+}
+int ash_i_re_texts(ash_re *re, void (*fn)(void *ctx, const char *s, size_t n), void *ctx) { return ways(re, 0, (int)(re->prog.n / sizeof(inst)) - 1, fn, ctx); }
 uint32_t ash_i_re_cost(ash_re *re) {
     const uint32_t k = (uint32_t)(re->steps >> 12);
     re->steps &= 4095;
@@ -316,7 +360,7 @@ static int takes(const ash_re *re, const inst *in, uint32_t c) {
     t = (const set *)(const void *)re->sets.p + in->a;
     if (c < 128) return t->low[c / 32] >> (c % 32) & 1;
     s = t->s;
-    return ash_i_bracket(&s, t->e, c, icase ? M_NOCASE : 0) > 0;
+    return ash_i_bracket(&s, t->e, c, set_flags(re)) > 0;
 }
 static int same(const ash_re *re, const char *a, const char *b, size_t n) {
     const char *const ea = a + n, *const eb = b + n;
@@ -403,7 +447,7 @@ static int run(ash_re *re, const char *s, size_t n, size_t from, size_t i, ptrdi
                     for (j = 0; cap && j < 2 * RE_GROUPS; j++) cap[j] = j < slots && t[j & ~1] >= 0 && t[j | 1] >= 0 ? t[j] : -1;
                     if (cap) cap[0] = (ptrdiff_t)i, cap[1] = best;
                 }
-                if (at == n || !cap) re->stack.n = 0; /* there is none better */
+                if (at == n || !cap || re->flags & RE_RUST) re->stack.n = 0; /* there is none better */
                 ok = 0;
         }
         while (!ok) { /* the last of the other ways */

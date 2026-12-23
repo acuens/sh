@@ -1,7 +1,7 @@
 {
   "schema": "acuens-invariants/1",
   "library": "acuens-sh",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "max_call_depth": 64,
   "max_parse_depth": 64,
   "max_tree_depth": 256,
@@ -10,6 +10,7 @@
   "max_untrusted_alloc_bytes": 1073758208,
   "max_brace_words": 100000,
   "max_regex_backtrack_steps": 4000000,
+  "max_exec_output_bytes": 16777216,
   "max_exit_status": 255,
   "forks": 0,
   "restricted_writes_files": false,
@@ -26,6 +27,7 @@
     "max_untrusted_alloc_bytes": "one allocation, for one line or for an input that is held whole (sort, tail of a pipe, diff); it grows with bytes that have really come, then 'File too large'; the window a Zstandard frame asks for: at most 128 MiB",
     "max_regex_backtrack_steps": "only for patterns with \\1 in them; all others take time linear in pattern x text",
     "max_steps": "ash_opts.max_steps and --max-steps: commands, loop rounds, forked contexts (16, and 1 for 64 variables), threads (48) and KiB of data and of expanded text; then ASH_ERR_LIMIT or status 124",
+    "max_exec_output_bytes": "--exec-json: what the JSON keeps of standard output, and of standard error; 1048576 unless --max-output says so; what is beyond is counted, and the script goes on",
     "out_of_memory": "every allocation may fail: the script ends with ASH_ERR_NOMEM or a message, nothing leaks, the shell stays usable",
     "fail_closed_on_corrupt_header": "FILE.gz to FILE: the data goes to a temporary file that takes the name only once every check has matched, else nothing is left, not one byte. To standard output (-c, a pipe) it is a stream: blocks of up to 128 KiB are written as they are decoded, before the check at the end of a member or frame can be made; when it fails there is a message and status 1, and what was written is not to be used. A header that is wrong: nothing is written either way",
     "arguments": "argv given to a program on Windows comes out of CommandLineToArgvW byte for byte"

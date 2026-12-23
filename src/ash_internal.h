@@ -300,6 +300,11 @@ typedef struct ash_prog {
 } ash_prog;
 void ash_i_prog_unref(ash_prog *p);
 
+typedef struct ash_piece { /* of the text of a command: what is in front of an alias */
+    const char *s;
+    size_t from, n;
+    const struct ash_piece *prev;
+} ash_piece;
 typedef struct ash_parser {
     ash_shell *sh;
     const char *s;
@@ -325,10 +330,20 @@ typedef struct ash_parser {
     int kw;         /* the reserved word that the word is, or -1 */
     jmp_buf *out;   /* where an error goes */
     size_t text_n;  /* of prog->text, to go back to */
+    /* aliases, see alias(): */
+    char *own;      /* where s points into once there was one */
+    int inner;      /* the text is that of `...` or of a here-document: own is in prog->mem */
+    int dry, saw;   /* only an attempt: none is replaced; there was one */
+    int blank;      /* the last one ended in a blank: the word at `next_at` bytes before the end may be one, too */
+    size_t next_at;
+    size_t seg;     /* s holds what is at seg and behind it; what was in front is in pieces */
+    const ash_piece *pieces;
+    int act0;       /* sh->act_n when it began */
 } ash_parser;
 void ash_i_parse_init(ash_parser *p, ash_shell *sh, const char *s, size_t n, int line);
 /* the next complete command: 1 and *out (one reference), 0 at the end, -1: p->err or p->incomplete */
 int ash_i_parse(ash_parser *p, ash_prog **out);
+void ash_i_parse_done(ash_parser *p);
 
 /* ------------------------------------------------------------------ the shell */
 
@@ -343,6 +358,7 @@ typedef struct ash_item {
     uint32_t hash;
     uint8_t is_fn;
     uint8_t flags;
+    uint32_t id;   /* an alias's own number */
     char *name;
     char *val;     /* a variable's value; NULL: V_UNSET, or an array */
     ash_elem *arr; /* V_ARRAY: in order of i */
@@ -409,6 +425,9 @@ typedef struct ash_blocked {
 } ash_blocked;
 
 typedef int (*ash_line_fn)(ash_shell *sh, void *ctx, ash_buf *b, int more); /* see ash_i_run_lines */
+typedef struct ash_edit ash_edit;
+typedef struct ash_exec ash_exec;
+enum { START_HERE = 1 /* this is the program itself */, START_LOGIN = 2, START_INTERACTIVE = 4, START_NOPROFILE = 8, START_NORC = 16, START_BARE = 32 /* without any argument */ };
 
 struct ash_fam { /* one ash_open: the shell and all its subshells */
     int32_t refs;
@@ -417,18 +436,22 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     unsigned mask0;
     ash_line_fn reader; /* commands from a terminal; NULL: as from a file */
     void *reader_ctx;
+    ash_edit *edit;     /* the same, for `history` */
+    int start;          /* START_*; 0 in a program that has the library in it */
     uint64_t steps, max_steps;
     size_t max_expand, max_pipe, pipe_bytes;
     int32_t threads;
     int32_t sig;      /* a signal not yet looked at */
     int32_t trapped, ignored; /* bits T_*: with a trap, with an empty one */
     int ended_by;     /* the signal that did, or 0 */
-    int32_t job_seq;
+    int32_t job_seq, alias_seq;
     int32_t own_groups;
     int32_t limit;    /* max_steps was reached */
     ash_mutex m;      /* what follows */
     ash_cond c;       /* threads went down */
     ash_running *running;
+    ash_running *left; /* programs that ended while what they had started goes on; only when `keep` is set (2: they are to end) */
+    int32_t keep;
     ash_blocked *blocked;
     char **allow;
     ash_host_bi *host;
@@ -439,7 +462,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
 };
 
 enum { O_ERREXIT = 1, O_NOUNSET = 2, O_XTRACE = 4, O_PIPEFAIL = 8, O_NOGLOB = 16, O_NOEXEC = 32, O_NOCLOBBER = 64, O_ALLEXPORT = 128, O_VERBOSE = 256 };
-enum { S_NULLGLOB = 1, S_DOTGLOB = 2, S_FAILGLOB = 4, S_NOCASEGLOB = 8, S_NOCASEMATCH = 16, S_GLOBSTAR = 32, S_INHERIT = 64, S_LASTPIPE = 128, S_EXTGLOB = 256 };
+enum { S_NULLGLOB = 1, S_DOTGLOB = 2, S_FAILGLOB = 4, S_NOCASEGLOB = 8, S_NOCASEMATCH = 16, S_GLOBSTAR = 32, S_INHERIT = 64, S_LASTPIPE = 128, S_EXTGLOB = 256, S_ALIASES = 512, S_AUTOCD = 1024 };
 enum { J_NONE, J_BREAK, J_CONTINUE, J_RETURN, J_DISCARD /* the rest of this line */, J_EXIT };
 enum { T_EXIT, T_HUP, T_INT, T_QUIT, T_TERM, T_ERR, T_USR1, T_USR2, T_PIPE, T_COUNT };
 
@@ -455,6 +478,10 @@ char *ash_i_afmt(ash_shell *sh, const char *fmt, ...);
 const char *ash_i_num(ash_shell *sh, int64_t v); /* in sh->num: good until the next */
 char **ash_i_argv(char *const *v, int n); /* a copy in one piece of memory, NULL at the end; for ash_i_free */
 
+typedef struct ash_active { /* an alias whose text is being read: until `rest` bytes are left */
+    uint32_t id;
+    size_t rest;
+} ash_active;
 typedef struct ash_saved { /* what a `local` or `x=1 cmd` hides */
     char *name;
     ash_item *old; /* NULL: it was not set */
@@ -491,10 +518,12 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     ash_job *self_job;   /* the job this context runs for, until it has started */
     ash_saved *saved;
     size_t saved_n, saved_cap, saved_base; /* base: where the function under way began */
+    ash_active *act; /* the aliases under way, innermost last */
+    int act_n, act_cap;
     const ash_word *decl; /* the words of the export, local, ... under way */
     char *arg0;
     ash_file *fd[ASH_NFD];
-    ash_tab vars, fns;
+    ash_tab vars, fns, aliases;
     int sub;      /* how many subshells deep */
     int subst;    /* how many $(...) deep */
     int procs;    /* <(...) made so far */
@@ -552,6 +581,7 @@ const char *ash_i_elem(const ash_item *v, int64_t i);
 int64_t ash_i_top(const ash_item *v); /* the index behind the last element */
 int ash_i_fn_set(ash_shell *sh, const ash_node *def, ash_prog *prog);
 void ash_i_fn_unset(ash_shell *sh, const char *name);
+int ash_i_alias(ash_shell *sh, const char *name, const char *v); /* NULL: no longer one; 0, or no memory */
 int ash_i_tab_copy(ash_tab *d, const ash_tab *s);
 void ash_i_tab_free(ash_tab *t);
 void ash_i_item_unref(ash_item *it);
@@ -570,6 +600,7 @@ char *ash_i_expand_pat(ash_shell *sh, const ash_word *w, int regex); /* a patter
 int ash_i_assign(ash_shell *sh, const ash_assign *a);
 void ash_i_trace(ash_shell *sh, int argc, char **argv); /* set -x */
 void ash_i_trace_text(ash_shell *sh, const char *s);
+char *ash_i_expand_text(ash_shell *sh, const char *s); /* as a here-document is, whatever goes wrong in it; in sh->mem, NULL: it did */
 void ash_i_trace_buf(ash_shell *sh, ash_buf *b); /* frees it */
 void ash_i_quote(ash_buf *b, const char *s, int how); /* so that the shell reads it back; how: 0 only when needed, or ' " \\ */
 void ash_i_quote_all(ash_buf *b, char *const *v, int n);
@@ -578,7 +609,7 @@ int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode); /* backslash esca
 int ash_i_arith(ash_shell *sh, const char *s, int64_t *v); /* 0; else a message was given (ash_arith.c) */
 
 /* patterns (ash_glob.c) */
-enum { M_NOCASE = 1, M_PERIOD = 2, M_GLOB = 4 };
+enum { M_NOCASE = 1, M_PERIOD = 2, M_GLOB = 4, M_RUST = 8 /* \d \S \- in [ ] */, M_ESC = 16 /* the escapes of awk in [ ] */ };
 int ash_i_match(ash_shell *sh, const char *pat, const char *s, int flags);
 int ash_i_match_n(ash_shell *sh, const char *pat, const char *s, size_t n, int flags);
 /* the longest (or the shortest) part of s[0..n) at its front (or its end) that matches: its length, or -1.
@@ -587,6 +618,7 @@ ptrdiff_t ash_i_match_part(ash_shell *sh, const char *pat, const char *s, size_t
 int ash_i_has_glob(const char *pat);
 int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l); /* matches appended; how many, or -1 */
 void ash_i_unescape(char *pat);
+uint32_t ash_i_escape(const char **s, const char *e, int *plain); /* awk: what is behind a \\ ; *plain: only the character itself */
 uint32_t ash_i_lower(uint32_t c);
 uint32_t ash_i_upper(uint32_t c);
 enum {
@@ -603,8 +635,9 @@ int ash_i_run_text(ash_shell *sh, const char *s, size_t n, int line);
 int ash_i_run_file(ash_shell *sh, const char *path); /* -1: it cannot be read (E_* in sh->status) */
 int ash_i_command(ash_shell *sh, int argc, char **argv, int no_fn); /* runs one command by name in this context */
 /* commands as they come in, from a terminal or a pipe: each runs before the next line is read. line appends
- * one line to b (more: how many are there already, the command goes on): 1, 0 at the end, -1: forget them.
- * NULL: from standard input. */
+ * one line to b (more: how many are there already, the command goes on), or more: how many, 0 at the end,
+ * -1: forget them. One for a terminal is called without b, too: more -1 when all begins, else a command that
+ * is complete runs now. NULL: from standard input. */
 int ash_i_run_lines(ash_shell *sh, ash_line_fn line, void *ctx);
 int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t until, int raw, ash_buf *b);
 int ash_i_sh(ash_shell *sh, int argc, char **argv); /* what `sh -c ...` and `sh file ...` do, in this context */
@@ -726,6 +759,9 @@ void ash_i_out(ash_call *c, const void *p, size_t n);
 void ash_i_more(ash_call *c);
 int ash_i_flush(ash_call *c); /* all of it, now; 0 or E_* */
 int ash_i_is_out(ash_call *c, ash_file *f);
+int ash_i_color(ash_call *c, const char *when); /* what --color=WHEN means here (NULL: it was not given): 1 or 0 */
+void ash_i_paint(ash_call *c, const char *how, const char *s, size_t n); /* s to c->out, in the color how ("1;31"; NULL: none) */
+size_t ash_i_budget(const ash_call *c);         /* bytes a tool may hold at once: what max_untrusted_alloc_bytes says */
 
 /* Options as GNU has them: anywhere among the operands, combined, long names; --help is answered. spec: a
  * letter each, its bit in the result by its place. Behind it, for its argument in c->oa (in that order):
@@ -757,7 +793,8 @@ void ash_i_new_done(ash_call *c, ash_new *w); /* without it: thrown away at the 
 
 /* ------------------------------------------------------------------ regular expressions (ash_regex.c) */
 
-enum { RE_ERE = 1, RE_ICASE = 2, RE_LITERAL = 4, RE_WORD = 8, RE_LINE = 16, RE_MULTILINE = 32, RE_NOSUB = 64, RE_LENIENT = 128 /* as grep: a{ and a) are text */, RE_LINES = 256 /* one pattern a line */, RE_START = 512 /* only where the text begins */ };
+enum { RE_ERE = 1, RE_ICASE = 2, RE_LITERAL = 4, RE_WORD = 8, RE_LINE = 16, RE_MULTILINE = 32, RE_NOSUB = 64, RE_LENIENT = 128 /* as grep: a{ and a) are text */, RE_LINES = 256 /* one pattern a line */, RE_START = 512 /* only where the text begins */,
+       RE_RUST = 1024 /* the first way that matches, not the longest; *? the shortest first; M_RUST */, RE_ESC = 2048 /* M_ESC */ };
 enum { RE_GROUPS = 32 }; /* that are told, with 0 for all of it */
 typedef struct ash_re ash_re;
 /* NULL: *err says why ("out of memory" too) */
@@ -765,6 +802,9 @@ ash_re *ash_i_re_new(const char *pat, size_t n, int flags, const char **err);
 void ash_i_re_free(ash_re *re);
 int ash_i_re_groups(const ash_re *re);
 int ash_i_re_text(const ash_re *re); /* it is a fixed text: many lines may be searched at once */
+/* fn gets texts, one of which is in every match. 2: a match is just one of them, the first that fits; 0: there are
+ * matches without any (fn may have been called); -1: out of memory */
+int ash_i_re_texts(ash_re *re, void (*fn)(void *ctx, const char *s, size_t n), void *ctx);
 /* The leftmost longest match in s[0..n) from `from` on; what is before counts for ^ \b \<. cap (may be
  * NULL) takes 2 * RE_GROUPS offsets, -1 for groups not taken. 1, 0, or -1: out of memory or too many steps. */
 int ash_i_re_exec(ash_re *re, const char *s, size_t n, size_t from, ptrdiff_t *cap);
@@ -794,7 +834,7 @@ enum { HOW_READ = 1, HOW_WRITE = 2, HOW_CREATE = 4, HOW_TRUNC = 8, HOW_APPEND = 
 int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file **f);
 int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st);
 int ash_i_dir_open(ash_shell *sh, const char *path, ash_dir **d);
-int ash_i_dir_next(ash_dir *d, ash_ent *e); /* 1, 0 at the end */
+int ash_i_dir_next(ash_dir *d, ash_ent *e); /* 1, 0 at the end, -1: out of memory */
 void ash_i_dir_close(ash_dir *d);
 int ash_i_unlink(ash_shell *sh, const char *path);
 int ash_i_rmdir(ash_shell *sh, const char *path);
@@ -835,6 +875,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
 int ash_i_proc_wait(ash_shell *sh, ash_proc *p, int *status); /* takes it off the list ash_i_spawn put it on */
 void ash_i_let_go(ash_fam *fam); /* programs in the background outlive this process */
 void ash_i_proc_kill(const ash_proc *p, int sig); /* and what it started */
+void ash_i_sweep(ash_fam *fam, int end);           /* what is left of programs that ended, see ash_fam: ends it, or lets it go on */
 int ash_i_kill_pid(int64_t pid, int sig);
 void ash_i_unblock(ash_fam *fam, ash_token *t);
 
@@ -860,8 +901,19 @@ int ash_i_columns(ash_file *f);
 int ash_i_exe_script(ash_shell *sh, const char *exe, ash_buf *interp); /* what follows #!; 1, or 0 */
 char **ash_i_os_environ(ash_arena *a);
 int ash_i_block_pipe_signal(void *saved, int on);
+/* printf: the flags as bits; text (its first bytes, sign, stay in front of zeros), a whole number (t is for the work) */
+enum { P_LEFT = 1, P_ZERO = 2, P_PLUS = 4, P_SPACE = 8, P_ALT = 16 };
+int ash_i_printf_flag(int c); /* which of them; 0: it is none */
+void ash_i_padded(ash_buf *o, const char *s, size_t n, int64_t width, int how, size_t sign);
+void ash_i_whole(ash_buf *o, ash_buf *t, int conv, uint64_t u, int down, int how, int64_t width, int64_t prec);
+void ash_i_percent(ash_buf *b, int conv, int how, int64_t width, int64_t prec); /* %-8.3f */
 int ash_i_double(ash_buf *b, const char *fmt, const char *s); /* printf %f and its like; 0, or the number is bad */
+double ash_i_strtod(const char *s, const char **end); /* as the C library has it; end may be NULL */
+void ash_i_put_real(ash_buf *b, const char *fmt, double v); /* fmt: one conversion of the kind %.17g, checked by the caller */
 int ash_i_signo(int t);
+int ash_i_program(ash_buf *b);    /* the file of this program: 0 or E_* */
+int ash_i_login_name(ash_buf *b); /* the user's; the same */
+size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e); /* how much of e->name is a command's name, 0: it is none */
 
 /* shared by the tools */
 int ash_i_test1(ash_shell *sh, int op, const char *s);
@@ -894,6 +946,30 @@ int ash_i_mktemp(ash_shell *sh, const char *tmpl, int dir, int dry, ash_buf *out
 int ash_i_realpath(ash_shell *sh, const char *path, int missing, ash_buf *out); /* links followed; missing 0: it must exist, 1: all but the last, 2: need not */
 int ash_i_to_num(const char *s, int64_t *v); /* as printf reads it: 0x1f, 017, 'c; 0, 1 when something is behind it, 2 out of range */
 
+/* ------------------------------------------------------------------ lines from a terminal (ash_edit.c) */
+
+enum { KEY_END = -1, KEY_NONE = -2 };
+typedef struct ash_term {
+    void *ctx;
+    int (*key)(void *ctx, int ms); /* the next byte; KEY_END; KEY_NONE: none in ms (negative: for ever), or it has another size now */
+    void (*show)(void *ctx, const char *s, size_t n);
+    void (*size)(void *ctx, int *cols, int *rows);
+    int (*raw)(void *ctx, int on); /* 1: every key is ours; 0: as it was before; 2: the shell begins. 0, or it cannot */
+} ash_term;
+ash_edit *ash_i_edit_new(ash_shell *sh, const ash_term *t); /* it is what sh->fam->reader reads from then; NULL: no memory */
+void ash_i_edit_free(ash_edit *e);
+int ash_i_edit_line(ash_shell *sh, void *edit, ash_buf *b, int more);
+void ash_i_visit(ash_shell *sh); /* sh->cwd is where the user went, for z */
+int ash_i_mkdirs(ash_shell *sh, const char *path, unsigned mode); /* with those above it; 0 or E_* */
+
+/* ------------------------------------------------------------------ the program (ash_start.c) */
+
+void ash_i_start(ash_shell *sh, int how); /* START_*: the environment of a portable root, the start-up files */
+enum { ASH_EXEC_OUTPUT = 1 << 20, ASH_EXEC_OUTPUT_MOST = 16 << 20 };
+ash_exec *ash_i_exec_new(ash_shell *sh, size_t max, int64_t ms); /* NULL: out of memory, or no thread */
+int ash_i_exec_end(ash_exec *x, int st, void (*put)(void *, const char *, size_t), void *ctx);
+void ash_i_exec_free(ash_exec *x);
+
 const char *ash_i_list_next(const char *p, const char **s, size_t *n); /* of a PATH: the entry at p; returns what is behind it, or NULL */
 
 #define BUILTINS(X) \
@@ -902,7 +978,8 @@ const char *ash_i_list_next(const char *p, const char **s, size_t *n); /* of a P
     X(which) X(env) X(timeout) X(xargs) X(sleep) X(date) X(uname) X(nproc) X(id) X(seq) X(yes) X(expr) \
     X(ls) X(find) X(cp) X(mv) X(rm) X(mkdir) X(rmdir) X(touch) X(ln) X(chmod) X(stat) X(mktemp) X(realpath) X(readlink) X(dirname) X(basename) X(du) \
     X(cat) X(head) X(tail) X(wc) X(grep) X(sed) X(sort) X(uniq) X(cut) X(tr) X(tee) X(diff) X(cmp) X(tac) \
-    X(sha256sum) X(blake3sum) X(crc32) X(gzip) X(zstd)
+    X(sha256sum) X(blake3sum) X(crc32) X(gzip) X(zstd) \
+    X(rg) X(jq) X(awk) X(tar) X(unzip) X(clear) X(alias) X(history) X(z)
 #define X(n) int ash_i_bi_##n##_(ash_call *c);
 BUILTINS(X)
 #undef X

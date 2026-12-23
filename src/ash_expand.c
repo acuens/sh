@@ -543,29 +543,37 @@ char *ash_i_expand_pat(ash_shell *sh, const ash_word *w, int regex) { return bui
 
 /* ------------------------------------------------------------------ assignments */
 
+char *ash_i_expand_text(ash_shell *sh, const char *s) {
+    ash_buf t = {0};
+    const int st = sh->status, subst = sh->subst_status, x = sh->opts & O_XTRACE;
+    ash_parser p;
+    ash_prog *g = NULL, *const old = sh->prog;
+    char *r;
+    ash_i_fmt(&t, "<<\1\n%s.\n\1\n", s); /* the full stop for a \ at its end */
+    ash_i_parse_init(&p, sh, ash_i_str(&t), t.n, sh->line);
+    sh->opts &= ~O_XTRACE;
+    sh->in_trap++; /* a signal waits until this is over: it would end the shell here, or run a trap that does */
+    r = !t.err && ash_i_parse(&p, &g) > 0 ? sh->prog = g, ash_i_expand1(sh, g->root->re->w) : NULL;
+    sh->in_trap--;
+    sh->opts |= x;
+    sh->prog = old;
+    ash_i_prog_unref(g);
+    ash_i_parse_done(&p);
+    ash_i_bfree(&t);
+    sh->subst_status = subst;
+    if (!sh->stop) sh->status = st, sh->jump = J_NONE; /* whatever happened there */
+    if (r) r[MAX(strlen(r), 2) - 2] = 0; /* less: \1 was a line of it */
+    return r;
+}
 void ash_i_trace_text(ash_shell *sh, const char *s) {
     ash_buf t = {0};
     const char *ps4 = ash_i_get(sh, "PS4");
-    const int st = sh->status, subst = sh->subst_status;
     int i;
-    ash_parser p;
-    ash_prog *g, *const old = sh->prog;
     if (!(sh->opts & O_XTRACE)) return;
-    ash_i_fmt(&t, "<<\1\n%s.\n\1\n", ps4); /* it is expanded as a here-document is; the full stop for a \ at its end */
-    ash_i_parse_init(&p, sh, ash_i_str(&t), t.n, sh->line);
-    sh->opts ^= O_XTRACE;
-    sh->in_trap++; /* a signal waits until this is over: it would end the shell here, or run a trap that does */
-    ps4 = ash_i_parse(&p, &g) > 0 ? sh->prog = g, ash_i_expand1(sh, g->root->re->w) : NULL;
-    sh->in_trap--;
-    sh->opts ^= O_XTRACE;
-    sh->prog = old;
-    ash_i_prog_unref(g);
-    sh->subst_status = subst;
-    if (!sh->stop) sh->status = st, sh->jump = J_NONE; /* whatever happened there */
-    t.n = 0;
-    if (ps4 && ps4[2]) {
+    ps4 = ash_i_expand_text(sh, ps4 ? ps4 : "");
+    if (ps4 && *ps4) {
         for (i = 0; i < sh->subst; i++) ash_i_putc(&t, *ps4);
-        ash_i_put(&t, ps4, strlen(ps4) - 2);
+        ash_i_puts(&t, ps4);
     }
     ash_i_fmt(&t, "%s\n", s);
     if (t.err) ash_i_oom(sh);

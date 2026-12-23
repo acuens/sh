@@ -1,0 +1,34 @@
+### unzip lists and unpacks [need=unzip]
+le() { local v=$1 n=$2 s=; while ((n--)); do printf -v s '%s\\x%02x' "$s" $((v & 255)); ((v >>= 8)); done; printf "$s"; }
+add() { local s=$(stat -c %s "$2") m=${4:-8} n=$(printf %s "$1" | wc -c) p; gzip -nc "$2" >g.tmp; p=$(($(stat -c %s g.tmp) - 18)); ((m)) || p=$s; touch z.tmp
+{ le 20 2; le 0 2; le $m 2; le 0x576eb1a0 4; tail -c 8 g.tmp | head -c 4; le $p 4; le $s 4; le $n 2; le 0 2; } >h.tmp
+{ printf 'PK\1\2'; le 0x314 2; cat h.tmp; le 0 6; le $((0$3 << 16)) 4; le $(stat -c %s z.tmp) 4; printf %s "$1"; } >>c.tmp
+{ printf 'PK\3\4'; cat h.tmp; printf %s "$1"; if ((m)); then tail -c +11 g.tmp | head -c $p; else cat "$2"; fi; } >>z.tmp; }
+end() { local n=$1 s=$(stat -c %s c.tmp); { cat z.tmp c.tmp; printf 'PK\5\6'; le 0 4; le $n 2; le $n 2; le $s 4; le $(stat -c %s z.tmp) 4; le ${#3} 2; printf %s "$3"; } >"$2"; rm z.tmp c.tmp h.tmp g.tmp; }
+add d/ empty 40755 0; add d/a.txt a.txt 100644; add d/csv csv 100644 0; add 中文.txt u.txt 100644; add tree/bin bin 100600; end 5 a.zip; add x empty 100644 0; add y csv 100644; end 2 c.zip 'a comment'
+unzip -l a.zip; unzip -ql a; unzip -qql a.zip; unzip -l a.zip 'd/*' 中文.txt; unzip -l c.zip; unzip -l a.zip nosuch; echo $?
+unzip a.zip; echo $?; cmp a.txt d/a.txt; cmp csv d/csv; cmp u.txt 中文.txt; cmp bin tree/bin; stat -c '%n %Y' d/a.txt tree/bin; unzip -d o c.zip; unzip -qd o2 c.zip; ls o o2
+unzip -oqd o3 a.zip; unzip -q a.zip -d o4; diff -r o3 o4 && echo same; unzip -o a.zip -d o3 d/csv; unzip a.zip d/a.txt 'tree/*' -d o5; unzip -j a.zip -d o6; ls o6; unzip -joqq a.zip d/csv; unzip -n a.zip d/csv; echo $?
+unzip -p a.zip d/csv; unzip -p a.zip 'd/*' | wc -c; unzip -pq a.zip tree/bin | cmp - bin; cat a.zip >b; unzip -p b d/csv | head -n 1
+### unzip asks before it replaces something [need=unzip]
+le() { local v=$1 n=$2 s=; while ((n--)); do printf -v s '%s\\x%02x' "$s" $((v & 255)); ((v >>= 8)); done; printf "$s"; }
+add() { local s=$(stat -c %s "$2") m=${4:-8} n=$(printf %s "$1" | wc -c) p; gzip -nc "$2" >g.tmp; p=$(($(stat -c %s g.tmp) - 18)); ((m)) || p=$s; touch z.tmp
+{ le 20 2; le 0 2; le $m 2; le 0x576eb1a0 4; tail -c 8 g.tmp | head -c 4; le $p 4; le $s 4; le $n 2; le 0 2; } >h.tmp
+{ printf 'PK\1\2'; le 0x314 2; cat h.tmp; le 0 6; le $((0$3 << 16)) 4; le $(stat -c %s z.tmp) 4; printf %s "$1"; } >>c.tmp
+{ printf 'PK\3\4'; cat h.tmp; printf %s "$1"; if ((m)); then tail -c +11 g.tmp | head -c $p; else cat "$2"; fi; } >>z.tmp; }
+end() { local n=$1 s=$(stat -c %s c.tmp); { cat z.tmp c.tmp; printf 'PK\5\6'; le 0 4; le $n 2; le $n 2; le $s 4; le $(stat -c %s z.tmp) 4; le ${#3} 2; printf %s "$3"; } >"$2"; rm z.tmp c.tmp h.tmp g.tmp; }
+add a a.txt 100644; add b csv 100644; end 2 a.zip; new() { echo old >a; echo old >b; }
+new; unzip a.zip </dev/null; echo $?; cat a b; printf 'y\nn\n' | unzip a.zip; echo $?; head -n 1 a b; new; echo A | unzip a.zip; head -n 1 a b; new; echo N | unzip a.zip; echo $?; cat a b; printf 'maybe\nr\nc\ny\n' | unzip -q a.zip; echo $?; ls; cat a; head -n 1 b c
+new; unzip -n a.zip; echo $?; cat a b; unzip -o a.zip; head -n 1 a b
+### unzip and what is damaged or not there [need=unzip noerr]
+le() { local v=$1 n=$2 s=; while ((n--)); do printf -v s '%s\\x%02x' "$s" $((v & 255)); ((v >>= 8)); done; printf "$s"; }
+add() { local s=$(stat -c %s "$2") m=${4:-8} n=$(printf %s "$1" | wc -c) p; gzip -nc "$2" >g.tmp; p=$(($(stat -c %s g.tmp) - 18)); ((m)) || p=$s; touch z.tmp
+{ le 20 2; le 0 2; le $m 2; le 0x576eb1a0 4; tail -c 8 g.tmp | head -c 4; le $p 4; le $s 4; le $n 2; le 0 2; } >h.tmp
+{ printf 'PK\1\2'; le 0x314 2; cat h.tmp; le 0 6; le $((0$3 << 16)) 4; le $(stat -c %s z.tmp) 4; printf %s "$1"; } >>c.tmp
+{ printf 'PK\3\4'; cat h.tmp; printf %s "$1"; if ((m)); then tail -c +11 g.tmp | head -c $p; else cat "$2"; fi; } >>z.tmp; }
+end() { local n=$1 s=$(stat -c %s c.tmp); { cat z.tmp c.tmp; printf 'PK\5\6'; le 0 4; le $n 2; le $n 2; le $s 4; le $(stat -c %s z.tmp) 4; le ${#3} 2; printf %s "$3"; } >"$2"; rm z.tmp c.tmp h.tmp g.tmp; }
+add a a.txt 100644; add b csv 100644 0; end 2 a.zip
+unzip nosuch; echo $?; unzip a.zip nosuch; echo $?; unzip a.zip b nosuch; echo $?; unzip -y a.zip; echo $?; unzip csv; echo $?; unzip empty; echo $?; head -c -1 a.zip >b.zip; unzip -q b.zip; echo $?
+{ cat a.zip; echo; } >b.zip; unzip -oq b.zip; echo $?; { printf 'something in front'; cat a.zip; } >b.zip; unzip -oq b.zip; echo $?; cmp a a.txt; cmp b csv
+sed 's/ann,30/ann,31/' a.zip >b.zip; unzip -p b.zip b | head -n 2; echo ${PIPESTATUS[0]}; unzip -oq b.zip; echo $?; { printf 'PK\5\6'; le 0 18; } >b.zip; unzip b.zip; echo $?
+add a a.txt 100644 99; add b csv 100644; end 2 b.zip; unzip -oq b.zip; echo $?; cmp b csv; mkdir -p k/a; unzip -oqd k a.zip; echo $?; ls -F k
