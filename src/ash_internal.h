@@ -40,6 +40,7 @@
 #endif
 
 #define A_INC(p) ((void)__atomic_add_fetch(p, 1, __ATOMIC_RELAXED))
+#define A_TALLY(p, v) __atomic_add_fetch(p, v, __ATOMIC_RELAXED) /* only a number: tells nobody what else was done, so TSan sees who relies on it */
 #define A_DEC(p) __atomic_sub_fetch(p, 1, __ATOMIC_ACQ_REL)
 #define A_ADD(p, v) __atomic_add_fetch(p, v, __ATOMIC_ACQ_REL)
 #define A_GET(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)

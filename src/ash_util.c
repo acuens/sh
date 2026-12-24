@@ -47,7 +47,7 @@ void *ash_i_realloc(void *q, size_t n) {
     return n > ASH_ALLOC_MAX || fails() ? NULL : realloc(q, n ? n : 1);
 }
 void ash_i_free(void *p) {
-    if (p) (void)A_DEC(&g_blocks);
+    if (p) (void)A_TALLY(&g_blocks, -1);
     free(p);
 }
 #else

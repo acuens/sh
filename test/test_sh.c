@@ -1686,6 +1686,20 @@ static void memory(void) {
 
 /* ------------------------------------------------------------------ what threads share, while one of them is stopped */
 
+/* late x: once all has been stopped it writes and writes, until nobody takes it any more. late: waits until four of them are there */
+static int host_late(ash_call *c, int argc, char **argv, void *user) {
+    int32_t *const there = (int32_t *)user;
+    ash_shell *const sh = ash_call_shell(c);
+    int64_t t;
+    (void)argv;
+    if (argc > 1) A_ADD(there, 1);
+    while (!ash_i_token_why(sh->tok))
+        if (argc < 2 && A_GET(there) == 4) return 0;
+    t = ash_i_mono();
+    while (!ash_i_write(sh, sh->fd[1], "late\n", 5) && ms_since(t) < 50) {
+    }
+    return 0;
+}
 static void together(void) {
     static const char *const S[] = {
         /* the steps run out while others still write to what $( ) collects */
@@ -1719,6 +1733,21 @@ static void together(void) {
             ash_i_alloc_stats(&now, NULL);
             if (!CHECK(now == base)) printf("%s (%d steps): %d blocks leaked\n", S[i], (int)o.max_steps, (int)(now - base));
         }
+    /* not left to chance: while what $( ) has collected is taken, four write to it */
+    for (k = 0; k < 60; k++) {
+        int32_t there = 0;
+        o = opts_of(0), o.max_steps = 2000;
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "late", host_late, &there))) return;
+        CHECK(ash_eval(sh, "x=$(echo a; late a & late b & late c & late d & late; while :; do :; done)", ASH_NTS) == ASH_ERR_LIMIT && there == 4);
+        CHECK(!A_GET(&sh->fam->threads));
+        CHECK(ash_eval(sh, "x=$(echo on)", ASH_NTS) == 0 && !strcmp(ash_get_var(sh, "x"), "on") && !m.out_n && !m.err_n);
+        ash_close(sh);
+        ash_mem_free(&m);
+        ash_i_alloc_stats(&now, NULL);
+        CHECK(now == base);
+    }
     /* one evaluation after the other while jobs of the first go on; and the umask of the process changes */
     o = opts_of(0), o.max_steps = (uint64_t)1 << 40;
     memset(&m, 0, sizeof m);

@@ -537,7 +537,7 @@ int ash_i_stopped(const ash_shell *sh) {
 
 int ash_i_tick(ash_shell *sh, unsigned n) {
     ash_fam *fam = sh->fam;
-    if (fam->max_steps && A_ADD(&fam->steps, n) > fam->max_steps && !A_GET(&fam->limit)) {
+    if (fam->max_steps && A_TALLY(&fam->steps, n) > fam->max_steps && !A_GET(&fam->limit)) {
         A_SET(&fam->limit, 1);
         ash_i_token_stop(fam, first(sh->tok), 124);
     }
