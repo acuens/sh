@@ -85,7 +85,7 @@ typedef struct term {
 #if ASH_WIN
     char in[1024];
     size_t at, n;
-    wchar_t high; /* the first half of a character */
+    WCHAR high; /* the first half of a character */
     DWORD in_mode, out_mode[2];
     UINT cp[2];
 #else
@@ -153,7 +153,7 @@ static int more_keys(term *t) { /* up to the end of a line; 1: there were some, 
     t->at = t->n = 0;
     for (i = 0; i < n && !end; i++) {
         const KEY_EVENT_RECORD *const k = &r[i].Event.KeyEvent;
-        wchar_t c;
+        WCHAR c;
         int times;
         if (r[i].EventType == WINDOW_BUFFER_SIZE_EVENT) size = 1;
         if (r[i].EventType != KEY_EVENT || !(c = k->uChar.UnicodeChar) || (!k->bKeyDown && k->wVirtualKeyCode != VK_MENU)) continue; /* Alt and digits: when Alt goes up */
@@ -467,7 +467,7 @@ static int run(int argc, char **argv) {
 #if ASH_WIN
 /* the command line as the C library splits it, in UTF-8 */
 static char **split_line(int *argc) {
-    const wchar_t *w = GetCommandLineW();
+    const WCHAR *w = GetCommandLineW();
     const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
     char *s = (char *)malloc((size_t)n + 1), *o, *p;
     char **v = (char **)malloc(((size_t)n / 2 + 3) * sizeof *v);

@@ -1505,6 +1505,7 @@ static void zip_tool(int links) {
 #define AS_IT_WAS "old\nold\na\nb\n"
 static void replacing(int links) {
     static char s[9000];
+    const size_t most = ASH_WIN ? 4091 : 4095; /* NTFS: 16 KiB hold it twice in UTF-16, and 20 bytes; what is longer is ERROR_INVALID_REPARSE_DATA */
     ash_opts o = opts_of(0);
     size_t n, k;
     memset(s, 'x', 1500), s[1500] = 0;
@@ -1525,13 +1526,13 @@ static void replacing(int links) {
     ar_list("a|5||\n");
     IS(ar("mkdir in; cd in; echo old >a; echo old >b; tar xf -; st=$?; [ -d a ] && echo directory; ls -A . a; cd ..; rm -r in; exit $st"), 0, "directory\n.:\na\nb\n\na:\n");
     /* where a link leads is 4095 bytes at most: refused before anything goes */
-    for (k = 4094; k < 4098; k++) {
+    for (k = most - 1; k < 4098; k++) {
         n = 14 + k; /* "NNNN linkpath=" and what follows, up to the newline */
         snprintf(s, sizeof s, "%d linkpath=", (int)n + 1);
         for (n = 14; n < 14 + k; n++) s[n] = n % 2 ? '/' : 'a';
         s[13 + k] = 'a', s[14 + k] = '\n', s[15 + k] = 0;
         g_ar_n = 0, ar_head("x", 'x', "", 15 + k), ar_data(s, 15 + k), ar_add("a", '2', "a", ""), ar_put(NULL, 1024);
-        IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xf -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k <= 4095 ? 0 : 2, AS_IT_WAS);
+        IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xf -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k <= most ? 0 : 2, AS_IT_WAS);
     }
     /* a .. behind a name depends on what that name is by then, so there is none, in no link that is on the way either */
     for (k = 0; k < 10; k++) {
@@ -1561,11 +1562,11 @@ static void replacing(int links) {
         zip_end();
         IS(ar("mkdir in; cd in; echo old >a; ln a b; unzip -oq -; st=$?; rm -f n; (exit $st)" AND_THEN), k ? 2 : 0, k ? AS_IT_WAS : "newold\na\nb\n");
     }
-    for (k = 4095; k < 4097; k++) {
+    for (k = most; k < 4097; k++) {
         for (n = 0; n < k; n++) s[n] = n % 2 ? '/' : 'a';
         s[k - 1] = 'a', s[k] = 0;
         zip_new(), zip_text("a", 0120777, s), zip_end();
-        IS(ar("mkdir in; cd in; echo old >a; ln a b; unzip -oq -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k == 4095 ? 0 : 2, AS_IT_WAS);
+        IS(ar("mkdir in; cd in; echo old >a; ln a b; unzip -oq -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k == most ? 0 : 2, AS_IT_WAS);
     }
     zip_list("d/|5|\nd/s|2|..\na|2|d/s/../x\n");
     IS(ar("mkdir in; unzip -oq -d in - 2>/dev/null; st=$?; [ -L in/a ] && echo made; exit $st"), 2, "");
@@ -2047,7 +2048,7 @@ int main(int argc, char **argv) {
     size_t i;
 #if ASH_WIN
     { /* as Windows itself takes the command line apart, in UTF-8 */
-        wchar_t **const w = CommandLineToArgvW(GetCommandLineW(), &argc);
+        WCHAR **const w = CommandLineToArgvW(GetCommandLineW(), &argc);
         int k;
         if (!w || !(argv = (char **)calloc((size_t)argc + 1, sizeof *argv))) return 2;
         for (k = 0; k < argc; k++) {

@@ -304,14 +304,14 @@ static int werr(DWORD e) {
 }
 
 /* UTF-8 to UTF-16, `front` characters free in front, in a or to be freed; NULL: *e says why */
-static wchar_t *widen(ash_arena *a, const char *s, size_t n, size_t front, int *e) {
-    wchar_t *w;
+static WCHAR *widen(ash_arena *a, const char *s, size_t n, size_t front, int *e) {
+    WCHAR *w;
     int k = 0;
     if (n > 1 << 28 || (n && !(k = MultiByteToWideChar(CP_UTF8, 0, s, (int)n, NULL, 0)))) {
         *e = E_INVAL;
         return NULL;
     }
-    w = (wchar_t *)(a ? ash_i_anew(a, (front + (size_t)k + 1) * sizeof *w) : ash_i_alloc((front + (size_t)k + 1) * sizeof *w));
+    w = (WCHAR *)(a ? ash_i_anew(a, (front + (size_t)k + 1) * sizeof *w) : ash_i_alloc((front + (size_t)k + 1) * sizeof *w));
     if (!w) {
         *e = E_NOMEM;
         return NULL;
@@ -320,7 +320,7 @@ static wchar_t *widen(ash_arena *a, const char *s, size_t n, size_t front, int *
     w[front + (size_t)k] = 0;
     return w;
 }
-static void narrow(ash_buf *b, const wchar_t *w, int n) {
+static void narrow(ash_buf *b, const WCHAR *w, int n) {
     int k;
     if (n < 0) n = lstrlenW(w);
     if (!n || !(k = WideCharToMultiByte(CP_UTF8, 0, w, n, NULL, 0, NULL, NULL)) || ash_i_room(b, (size_t)k)) return;
@@ -328,15 +328,15 @@ static void narrow(ash_buf *b, const wchar_t *w, int n) {
     b->n += (size_t)k;
     b->p[b->n] = 0;
 }
-static void backslashes(wchar_t *w) {
+static void backslashes(WCHAR *w) {
     for (; *w; w++)
         if (*w == '/') *w = '\\';
 }
 
 /* the path as \\?\D:\x\y; tail: more to put behind it */
-static wchar_t *wide_path(ash_shell *sh, const char *path, const char *tail, int *e) {
+static WCHAR *wide_path(ash_shell *sh, const char *path, const char *tail, int *e) {
     ash_buf b = {0};
-    wchar_t *w = NULL;
+    WCHAR *w = NULL;
     if (closed_off(sh)) {
         *e = E_ACCES;
         return NULL;
@@ -396,7 +396,7 @@ static void fill_stat(ash_stat *st, const void *a, DWORD tag, const char *name) 
 /* what is there already, for anything but its data */
 static int open_there(ash_shell *sh, const char *path, DWORD access, DWORD flags, HANDLE *h) {
     int e;
-    wchar_t *const w = wide_path(sh, path, NULL, &e);
+    WCHAR *const w = wide_path(sh, path, NULL, &e);
     if (!w) return e;
     *h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | flags, NULL);
     e = *h == INVALID_HANDLE_VALUE ? werr(GetLastError()) : 0;
@@ -419,7 +419,7 @@ static int stat_handle(HANDLE h, ash_stat *st, const char *name) {
 
 int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
     HANDLE h;
-    wchar_t *w;
+    WCHAR *w;
     int e, fd;
     const int k = dev_kind(path, &fd);
     if (k >= 0) {
@@ -475,7 +475,7 @@ struct ash_dir {
 int ash_i_dir_open(ash_shell *sh, const char *path, ash_dir **out) {
     ash_dir *d;
     int e;
-    wchar_t *w = wide_path(sh, path, "*", &e);
+    WCHAR *w = wide_path(sh, path, "*", &e);
     *out = NULL;
     if (!w) return e;
     if (!(d = (ash_dir *)ash_i_zalloc(sizeof *d))) {
@@ -498,7 +498,7 @@ int ash_i_dir_open(ash_shell *sh, const char *path, ash_dir **out) {
 int ash_i_dir_next(ash_dir *d, ash_ent *e) {
     if (d->h == INVALID_HANDLE_VALUE) return 0;
     for (;;) {
-        const wchar_t *n = d->d.cFileName;
+        const WCHAR *n = d->d.cFileName;
         if (!d->first && !FindNextFileW(d->h, &d->d)) return 0;
         d->first = 0;
         if (n[0] == '.' && (!n[1] || (n[1] == '.' && !n[2]))) continue;
@@ -523,7 +523,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     const DWORD acc = (how & HOW_READ ? GENERIC_READ : 0) | (how & HOW_APPEND ? FILE_APPEND_DATA | SYNCHRONIZE : how & HOW_WRITE ? GENERIC_WRITE : 0);
     const DWORD disp = how & HOW_EXCL ? CREATE_NEW : how & HOW_CREATE ? (how & HOW_TRUNC ? CREATE_ALWAYS : OPEN_ALWAYS) : how & HOW_TRUNC ? TRUNCATE_EXISTING : OPEN_EXISTING;
     HANDLE h;
-    wchar_t *w;
+    WCHAR *w;
     int e, tries;
     (void)mode;
     *f = NULL;
@@ -558,10 +558,10 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     return ash_i_oom(sh), E_NOMEM;
 }
 
-static int new_symlink(ash_shell *sh, const wchar_t *w, const char *path, const char *target) {
+static int new_symlink(ash_shell *sh, const WCHAR *w, const char *path, const char *target) {
     ash_buf b = {0};
     ash_stat st;
-    wchar_t *t;
+    WCHAR *t;
     DWORD fl = 2; /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
     int e = E_NOMEM;
     const int abs = ash_i_is_abs(target);
@@ -580,7 +580,7 @@ static int new_symlink(ash_shell *sh, const wchar_t *w, const char *path, const 
     return e;
 }
 static int path_op(ash_shell *sh, int op, const char *path, const char *other, unsigned mode) {
-    wchar_t *a, *b = NULL;
+    WCHAR *a, *b = NULL;
     DWORD at;
     int e = E_RESTRICTED, tries, ok = 0, dir;
     if (held(sh) || !(a = wide_path(sh, path, NULL, &e))) return e;
@@ -644,7 +644,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
         if (sym || u->w[0] == IO_REPARSE_TAG_MOUNT_POINT) {
             if (!len) off = u->h[4], len = u->h[5];
             if (base + off + len <= got) {
-                const wchar_t *s = (const wchar_t *)(const void *)(u->b + base + off);
+                const WCHAR *s = (const WCHAR *)(const void *)(u->b + base + off);
                 len /= 2;
                 if (len > 4 && s[0] == '\\' && s[1] == '?' && s[2] == '?' && s[3] == '\\') s += 4, len -= 4;
                 narrow(b, s, (int)len);
@@ -669,9 +669,9 @@ int ash_i_utimes(ash_shell *sh, const char *path, int64_t at, int64_t mt) {
 }
 
 int ash_i_cwd(ash_buf *b) {
-    wchar_t *w;
+    WCHAR *w;
     const DWORD n = GetCurrentDirectoryW(0, NULL);
-    if (!n || !(w = (wchar_t *)ash_i_alloc((n + 1) * sizeof *w))) return E_NOMEM;
+    if (!n || !(w = (WCHAR *)ash_i_alloc((n + 1) * sizeof *w))) return E_NOMEM;
     GetCurrentDirectoryW(n, w);
     narrow(b, w, -1);
     ash_i_free(w);
@@ -681,7 +681,7 @@ int ash_i_cwd(ash_buf *b) {
     return 0;
 }
 int ash_i_tmpdir(ash_shell *sh, ash_buf *b) {
-    wchar_t w[MAX_PATH + 2];
+    WCHAR w[MAX_PATH + 2];
     const char *t = ash_i_get(sh, "TEMP");
     if (t && IS_ALPHA(t[0]) && t[1] == ':' && t[2]) {
         ash_i_puts(b, t);
@@ -739,7 +739,7 @@ int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got) {
 }
 
 static int read_console(ash_file *f, char *p, size_t n, size_t *got) {
-    wchar_t w[512];
+    WCHAR w[512];
     DWORD k = 0;
     const DWORD want = n / 3 < COUNT(w) ? (DWORD)(n / 3) : (DWORD)COUNT(w);
     if (!want) return E_INVAL;
@@ -776,7 +776,7 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
 static int write_console(ash_file *f, const char *p, size_t n) { /* whatever code page it has */
     while (n) {
         char t[2048];
-        wchar_t w[2048];
+        WCHAR w[2048];
         size_t k = f->part_n, m = n < sizeof t - k ? n : sizeof t - k, cut, i;
         DWORD done = 0;
         int c;
@@ -916,7 +916,7 @@ static void env_block(ash_shell *sh, char **env, int conv, ash_buf *b) {
         ash_i_putc(b, 0);
     }
     if (!root) { /* sockets and random numbers of most programs need it */
-        wchar_t d[MAX_PATH];
+        WCHAR d[MAX_PATH];
         const UINT k = GetWindowsDirectoryW(d, MAX_PATH);
         ash_i_puts(b, "SYSTEMROOT=");
         if (k && k < MAX_PATH) narrow(b, d, (int)k);
@@ -950,7 +950,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     HANDLE h[3], uniq[3], job;
     ash_running *run = (ash_running *)ash_i_zalloc(sizeof *run);
     ash_buf line = {0}, t = {0};
-    wchar_t *wline = NULL, *wapp = NULL, *wenv = NULL, *wdir = NULL;
+    WCHAR *wline = NULL, *wapp = NULL, *wenv = NULL, *wdir = NULL;
     SIZE_T size = 0;
     int i, e, nu = 0;
     DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
@@ -962,7 +962,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     if (!e) wapp = widen(mem, t.p, t.n, 0, &e);
     if (wapp) backslashes(wapp);
     if (batch && wapp) {
-        wchar_t s[MAX_PATH];
+        WCHAR s[MAX_PATH];
         const UINT k = GetSystemDirectoryW(s, MAX_PATH - 8);
         ash_i_puts(&line, "cmd.exe /e:ON /v:OFF /d /c \"\"");
         narrow(&line, wapp, -1);
@@ -1083,7 +1083,7 @@ static int try_exe(ash_shell *sh, ash_buf *b) {
     int i, e;
     for (i = 0; i < 5; i++) {
         DWORD a;
-        wchar_t *w;
+        WCHAR *w;
         if (i < 4) {
             if (!bare) continue;
             ash_i_puts(b, ash_i_nth(EXT, i));
@@ -1109,7 +1109,7 @@ static int try_exe(ash_shell *sh, ash_buf *b) {
 int64_t ash_i_getpid(int which) { return which == 0 ? (int64_t)GetCurrentProcessId() : which == 1 ? 1 : 1000; }
 
 char **ash_i_os_environ(ash_arena *a) {
-    wchar_t *w = GetEnvironmentStringsW(), *p;
+    WCHAR *w = GetEnvironmentStringsW(), *p;
     size_t n = 0, i = 0;
     char **v;
     if (!w) return NULL;
@@ -1241,7 +1241,7 @@ static void version(DWORD v[3]) {
 void ash_i_uname(char part, ash_buf *b) {
     SYSTEM_INFO si;
     DWORD v[3], n = 256;
-    wchar_t w[256];
+    WCHAR w[256];
     version(v);
     switch (part) {
         case 's': ash_i_fmt(b, "MINGW64_NT-%d.%d-%d", (int)v[0], (int)v[1], (int)v[2]); break;
@@ -1258,7 +1258,7 @@ void ash_i_uname(char part, ash_buf *b) {
     }
 }
 int ash_i_user(uint32_t id, int group, ash_buf *b) {
-    wchar_t w[128];
+    WCHAR w[128];
     const DWORD n = GetEnvironmentVariableW(L"USERNAME", w, 128);
     (void)id;
     if (group || !n || n >= 128) ash_i_puts(b, group ? "None" : "user");
@@ -1270,7 +1270,7 @@ int ash_i_nproc(void) {
     return n ? (int)n : 1;
 }
 int ash_i_login_name(ash_buf *b) {
-    wchar_t w[257];
+    WCHAR w[257];
     DWORD n = COUNT(w);
     if (!GetUserNameW(w, &n) || !n) return werr(GetLastError());
     narrow(b, w, -1);
@@ -1279,7 +1279,7 @@ int ash_i_login_name(ash_buf *b) {
 int ash_i_program(ash_buf *b) {
     DWORD n = 512, k;
     for (;; n *= 4) {
-        wchar_t *const w = (wchar_t *)ash_i_alloc(n * sizeof *w);
+        WCHAR *const w = (WCHAR *)ash_i_alloc(n * sizeof *w);
         if (!w) return E_NOMEM;
         k = GetModuleFileNameW(NULL, w, n);
         if (k && k < n) narrow(b, w, (int)k);
