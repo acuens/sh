@@ -50,8 +50,9 @@ LIB_SRC=(src/ash_util.c src/ash_vars.c src/ash_parse.c src/ash_arith.c src/ash_g
 # acuens/pack's sources that have no operating system in them, as they are; src/ash_dep.h ties their loose ends
 PACK_SRC=("$DEP/src/apk_util.c" "$DEP/src/apk_hash.c" "$DEP/src/apk_deflate.c" "$DEP/src/apk_zstd.c")
 PACK_FLAGS=(-include src/ash_dep.h "-I$DEP/src")
-SAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all)
-TSAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=thread)
+# _FORTIFY_SOURCE calls functions the sanitizers do not know: with __longjmp_chk TSan takes every call that was left for one still under way
+SAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -U_FORTIFY_SOURCE)
+TSAN=(-O1 -g -fno-omit-frame-pointer -fsanitize=thread -U_FORTIFY_SOURCE)
 TRAP=(-O1 -g -fsanitize=undefined -fsanitize-trap=all)
 
 die() { echo "build.sh: $*" >&2; exit 1; }
@@ -447,7 +448,7 @@ unit_program() {
     local cc=$1 out=$2
     shift 2
     # shellcheck disable=SC2046
-    program "$cc" "$out" test/test_sh.c "$(base_link)" ${1+"$@"} $(target_flags) -DASH_TRACK_ALLOC
+    program "$cc" "$out" test/test_sh.c "$(base_link)" $(target_flags) ${1+"$@"} -DASH_TRACK_ALLOC
 }
 
 test_unit() {
@@ -471,17 +472,25 @@ test_unit() {
     echo "no_pack: the shell builds and runs with -DASH_NO_PACK and without acuens/pack"
 }
 
+# what a run that failed has said: the first 80 lines and the last 30, or all of up to 110. Of what is between them the
+# lines that are not in the depth of a stack: a second thread's part of a report may start there
+show_log() {
+    awk -v n="$(wc -l <"$1")" 'n <= 110 || NR <= 80 || NR > n - 30 { print; cut = 0; next }
+        ($1 !~ /^#[0-9]+$/ || substr($1, 2) + 0 < 12) && ++k <= 120 { print; cut = 0; next }
+        !cut++ { print "    [...]" }' "$1"
+}
+
 # test_sh from compiler cc with a sanitizer's flags, built and run
 sanitized() {
     local cc=$1 kind=$2 out=build/test_sh_$2 rc=0 part parts=("")
     shift 2
     unit_program "$cc" "$out$EXE" "$@"
-    # TSan keeps some memory for each thread there ever was: the parts that start thousands get a process of their own
-    if [ "$kind" = tsan ]; then parts=("not interrupted memory memory_term" interrupted memory memory_term); fi
+    # TSan's memory only grows: the parts that take most of it get a process of their own
+    if [ "$kind" = tsan ]; then parts=("not limits jq awk interrupted memory memory_term" limits "jq awk" interrupted "memory memory_term"); fi
     for part in "${parts[@]}"; do
         # shellcheck disable=SC2086
         ${RUN:-} "./$out$EXE" $part >"$out.log" 2>&1 || rc=$?
-        if [ "$rc" != 0 ]; then tail -n 60 "$out.log"; echo "test_sh ($kind) $part: exit code $rc"; return 1; fi
+        if [ "$rc" != 0 ]; then show_log "$out.log"; echo "test_sh ($kind) $part: exit code $rc"; return 1; fi
         echo "$kind: $(tail -n 1 "$out.log")${part:+ ($part)}"
     done
 }
@@ -492,9 +501,9 @@ sanitized_cli() {
     shift 2
     py=$(find_python) || die "test: needs Python 3.8+ (set PYTHON)"
     # shellcheck disable=SC2046
-    program "$cc" "$out" src/ash_cli.c "$(base_link)" "$@" $(target_flags)
+    program "$cc" "$out" src/ash_cli.c "$(base_link)" $(target_flags) "$@"
     ${RUN:-} "$py" -I test/parity.py --sh "$out" --work "build/parity-$kind" --jobs 4 >"$out.log" 2>&1 || rc=$?
-    if [ "$rc" != 0 ]; then head -n 80 "$out.log"; tail -n 2 "$out.log"; echo "scripts ($kind): exit code $rc"; return 1; fi
+    if [ "$rc" != 0 ]; then show_log "$out.log"; echo "scripts ($kind): exit code $rc"; return 1; fi
     echo "$kind: $(tail -n 1 "$out.log")"
 }
 

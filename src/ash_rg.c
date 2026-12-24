@@ -1010,7 +1010,7 @@ static int from_stdin(rg *g) { /* without a path: is there something to read? */
     int some;
     if (ON(O_FILES)) return 0;
     if (sh->fam->flags & ASH_SANDBOX) return 1;
-    if (!f || f->tty) return 0;
+    if (!f || IS_TTY(f)) return 0;
     if (A_GET(&f->kind) != F_HOST) return A_GET(&f->kind) == F_OS ? f->seek || f->pipe : A_GET(&f->kind) != F_NULL;
     if (ash_i_in_open(g->c, &g->c->in, "-")) return 0;
     some = ash_i_fill(&g->c->in); /* the program around may well have nothing to say */
@@ -1044,7 +1044,7 @@ int ash_i_bi_rg_(ash_call *c) {
         g->cwd = ash_i_xdup(c, ash_i_xstr(c, g->full), g->full->n), g->cwd_n = g->full->n;
     }
     only = c->argc ? c->argv[0] : from_stdin(g) ? "-" : "";
-    tty = c->sh->fd[1] && c->sh->fd[1]->tty;
+    tty = c->sh->fd[1] && IS_TTY(c->sh->fd[1]);
     g->color = ash_i_color(c, g->when);
     g->heading = ON(O_HEADING) || (tty && !ON(O_FLAT));
     many = !ON('I') && (c->argc > 1 || !*only || (strcmp(only, "-") && !ash_i_stat(c->sh, only, 1, &st) && st.type == 'd'));

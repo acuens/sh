@@ -29,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -155,6 +156,9 @@ def compare(name, c, ref, mine):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    for name in ("SIGINT", "SIGQUIT"):  # ignored in what `&` started, and `trap` would tell
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
     ap = argparse.ArgumentParser()
     ap.add_argument("--sh", required=True)
     ap.add_argument("--bash", default="bash")

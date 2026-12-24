@@ -10,7 +10,7 @@
 
 enum { HIST_USUAL = 10000, HIST_MOST = 100000, HIST_ENTRY = 65536, HIST_FILE = 1 << 24, LINE_MOST = 1 << 20, Z_MOST = 2000, Z_FILE = 1 << 24, GIT_UP = 16, FOUND_MOST = 5000, NAMES_MOST = 100000 };
 enum { X_PLAIN, X_CMD, X_BAD, X_STR, X_OPT, X_OP, X_VAR, X_NOTE, X_DIR, X_DIM, X_PICK };
-static const char *const SGR[] = {"\x1b[0m", "\x1b[0;32m", "\x1b[0;31m", "\x1b[0;33m", "\x1b[0;36m", "\x1b[0;35m", "\x1b[0;96m", "\x1b[0;90m", "\x1b[0;1;34m", "\x1b[0;2m", "\x1b[0;7m"};
+static const char SGR[][10] = {"\x1b[0m", "\x1b[0;32m", "\x1b[0;31m", "\x1b[0;33m", "\x1b[0;36m", "\x1b[0;35m", "\x1b[0;96m", "\x1b[0;90m", "\x1b[0;1;34m", "\x1b[0;2m", "\x1b[0;7m"};
 enum { K_ESC = 0x100, K_UP, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_BACKTAB, K_DEL, K_PASTE, K_WRIGHT, K_WLEFT, K_WDEL, K_WBACK, K_NEWLINE, K_OTHER_KEY };
 #define CTRL(c) ((c) & 31)
 

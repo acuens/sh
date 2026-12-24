@@ -1944,7 +1944,7 @@ FN(awk) {
         }
     }
     run(a, 2);
-    if (c->sh->fd[1] && c->sh->fd[1]->tty) out_now(a); /* else what is left of it comes last */
+    if (c->sh->fd[1] && IS_TTY(c->sh->fd[1])) out_now(a); /* else what is left of it comes last */
     close_(a, NULL);
     return a->code_st;
 }

@@ -240,7 +240,8 @@ void ash_i_started(ash_shell *sh, int64_t pid) { /* now $! can be told; pid 0: n
     ash_job *j = sh->self_job;
     if (!j) return;
     ash_i_lock(&j->m);
-    if (pid > 0) j->external = 1, j->pid = j->started ? j->pid : pid; /* the number that was told stays */
+    if (pid > 0) j->external = 1;
+    if (pid > 0 && !j->started) j->pid = pid; /* the number that was told stays, and is read without the lock */
     j->started = 1;
     ash_i_wake(&j->c);
     ash_i_unlock(&j->m);
@@ -526,10 +527,7 @@ int ash_i_capture(ash_shell *sh, const ash_node *n, ash_buf *out) {
         run_fg(s, n);
     }
     st = finish(sh, s);
-    ash_i_alone(sh, f);
-    *out = f->mem;
-    memset(&f->mem, 0, sizeof f->mem);
-    out->max = 0;
+    ash_i_alone(sh, f, out);
     ash_i_file_unref(f);
     return st;
 }
@@ -653,8 +651,9 @@ static int spawn(ash_shell *sh, const char *exe, int argc, char **argv) {
     memset(o, 0, sizeof o);
     for (i = 0; i < ASH_NFD && !e; i++) {
         ash_file *f = sh->fd[i], *r = NULL;
+        const int kind = f ? A_GET(&f->kind) : 0;
         if (!f) continue;
-        if (f->kind != F_RING_W && f->kind != F_CAPTURE && (f->kind != F_HOST || f->host_fd <= 0)) {
+        if (kind != F_RING_W && kind != F_CAPTURE && (kind != F_HOST || f->host_fd <= 0)) {
             e = ash_i_osify(sh, f);
             fd[i] = f;
             continue;
@@ -671,7 +670,7 @@ static int spawn(ash_shell *sh, const char *exe, int argc, char **argv) {
             e = !o[no].to ? E_NOMEM : ash_i_ospipe(sh, &r, &o[no].pipe);
             if (!e) {
                 ash_i_file_ref(o[no].to);
-                e = ash_i_pump(sh, r, o[no].to, 1, ASH_WIN && f->kind == F_CAPTURE);
+                e = ash_i_pump(sh, r, o[no].to, 1, ASH_WIN && kind == F_CAPTURE);
             }
             no++;
         }
@@ -688,7 +687,7 @@ static int spawn(ash_shell *sh, const char *exe, int argc, char **argv) {
         ash_i_proc_wait(sh, &p, &st);
     }
     for (i = 0; i < no; i++) { /* what comes next is written behind all of this */
-        if (o[i].to) ash_i_alone(sh, o[i].to);
+        if (o[i].to) ash_i_alone(sh, o[i].to, NULL);
         ash_i_file_unref(o[i].to);
     }
     return st;
@@ -1296,7 +1295,7 @@ int ash_i_sh(ash_shell *sh, int argc, char **argv) {
     }
     ash_i_params_unref(sh->par);
     sh->par = p;
-    tty = !s && sh->top && sh->fam->reader && sh->fd[0] && sh->fd[0]->tty;
+    tty = !s && sh->top && sh->fam->reader && sh->fd[0] && IS_TTY(sh->fd[0]);
     if (how & START_HERE) {
         if (tty) {
             how |= START_INTERACTIVE | (ASH_WIN && how & START_BARE ? START_LOGIN : 0);

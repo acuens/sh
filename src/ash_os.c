@@ -442,9 +442,13 @@ int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
 }
 
 int ash_i_os_fstat(ash_file *f, ash_stat *st) {
+    int e = 0;
     memset(st, 0, sizeof *st);
+    ash_i_lock(&f->m);
     st->type = f->kind == F_NULL || f->tty ? 'c' : 'p', st->mode = 0666, st->nlink = 1;
-    return f->kind == F_OS && f->seek ? stat_handle((HANDLE)f->os, st, "") : 0;
+    if (f->kind == F_OS && f->seek) e = stat_handle((HANDLE)f->os, st, "");
+    ash_i_unlock(&f->m);
+    return e;
 }
 
 int ash_i_access(ash_shell *sh, const char *path, int how) {
@@ -797,7 +801,12 @@ int ash_i_os_write(ash_shell *sh, ash_file *f, const void *data, size_t n) {
     const char *p = (const char *)data;
     ash_blocked b;
     int e = 0;
-    if (f->tty) return write_console(f, p, n);
+    if (f->tty) { /* what one thread writes stays together, and half a character with its other half */
+        ash_i_lock(&f->m);
+        e = write_console(f, p, n);
+        ash_i_unlock(&f->m);
+        return e;
+    }
     if (f->pipe) hold(sh, &b, this_thread());
     while (n && !e) {
         DWORD k = 0;
@@ -1285,7 +1294,7 @@ size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
 }
 int ash_i_columns(ash_file *f) {
     CONSOLE_SCREEN_BUFFER_INFO i;
-    return f && f->kind == F_OS && f->tty && GetConsoleScreenBufferInfo((HANDLE)f->os, &i) ? i.srWindow.Right - i.srWindow.Left + 1 : 0;
+    return f && A_GET(&f->kind) == F_OS && IS_TTY(f) && GetConsoleScreenBufferInfo((HANDLE)f->os, &i) ? i.srWindow.Right - i.srWindow.Left + 1 : 0;
 }
 int ash_i_block_pipe_signal(void *saved, int on) {
     (void)saved, (void)on;
@@ -1375,14 +1384,16 @@ int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
 }
 int ash_i_os_fstat(ash_file *f, ash_stat *st) {
     struct stat s;
-    if (f->kind == F_OS) {
-        if (fstat((int)f->os, &s)) return perr(errno);
-        conv_stat(&s, st);
-        return 0;
-    }
+    int e = 0;
     memset(st, 0, sizeof *st);
+    ash_i_lock(&f->m);
     st->type = f->kind == F_NULL ? 'c' : 'p', st->mode = 0666, st->nlink = 1;
-    return 0;
+    if (f->kind == F_OS) {
+        if (fstat((int)f->os, &s)) e = perr(errno);
+        else conv_stat(&s, st);
+    }
+    ash_i_unlock(&f->m);
+    return e;
 }
 int ash_i_access(ash_shell *sh, const char *path, int how) {
     ash_buf b = {0};
@@ -1445,7 +1456,7 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
         const int fl = (how & HOW_READ ? how & HOW_WRITE ? O_RDWR : O_RDONLY : O_WRONLY) | (how & HOW_CREATE ? O_CREAT : 0) | (how & HOW_TRUNC ? O_TRUNC : 0) |
                        (how & HOW_APPEND ? O_APPEND : 0) | (how & HOW_EXCL ? O_EXCL : 0) | O_CLOEXEC | O_NOCTTY;
         fd = -1;
-        if (how & HOW_CREATE && sh->mask != sh->fam->mask0) { /* umask in a subshell: not the one of the process */
+        if (how & HOW_CREATE && sh->mask != A_GET(&sh->fam->mask0)) { /* umask in a subshell: not the one of the process */
             fd = open(p, fl | O_EXCL, (mode_t)(mode & ~sh->mask));
             if (fd >= 0) (void)fchmod(fd, (mode_t)(mode & ~sh->mask));
         }
@@ -1490,7 +1501,7 @@ static int path_op(ash_shell *sh, int op, const char *a, const char *b, unsigned
             case U_RMDIR: r = rmdir(p); break;
             case U_MKDIR:
                 r = mkdir(p, (mode_t)(mode & ~sh->mask));
-                if (!r && sh->mask != sh->fam->mask0) (void)chmod(p, (mode_t)(mode & ~sh->mask));
+                if (!r && sh->mask != A_GET(&sh->fam->mask0)) (void)chmod(p, (mode_t)(mode & ~sh->mask));
                 break;
             case U_CHMOD: r = chmod(p, (mode_t)mode); break;
             case U_RENAME: r = rename(p, q); break;
@@ -1709,14 +1720,14 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     if (!e && posix_spawn_file_actions_addchdir_np(&fa, sh->cwd)) e = E_NOMEM;
     sigemptyset(&none);
     posix_spawnattr_setsigmask(&at, &none);
-    p->own_group = (A_GET(&sh->fam->own_groups) || !sh->fam->owner) && !(sh->fd[0] && sh->fd[0]->tty); /* a terminal is read only by its own group */
+    p->own_group = (A_GET(&sh->fam->own_groups) || !sh->fam->owner) && !(sh->fd[0] && IS_TTY(sh->fd[0])); /* a terminal is read only by its own group */
     if (p->own_group) {
         fl |= POSIX_SPAWN_SETPGROUP;
         posix_spawnattr_setpgroup(&at, 0);
     }
     posix_spawnattr_setflags(&at, fl);
     if (!e) {
-        const int other = sh->mask != sh->fam->mask0; /* umask in a subshell: the program inherits it, this process gives it back */
+        const int other = sh->mask != A_GET(&sh->fam->mask0); /* umask in a subshell: the program inherits it, this process gives it back */
         mode_t was = 0;
         mask_lock(other);
         if (other) was = umask((mode_t)sh->mask);
@@ -1939,7 +1950,7 @@ size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
 }
 int ash_i_columns(ash_file *f) {
     struct winsize w;
-    return f && f->kind == F_OS && f->tty && !ioctl((int)f->os, TIOCGWINSZ, &w) ? w.ws_col : 0;
+    return f && A_GET(&f->kind) == F_OS && IS_TTY(f) && !ioctl((int)f->os, TIOCGWINSZ, &w) ? w.ws_col : 0;
 }
 int ash_i_os_ready(ash_file *f) {
     struct pollfd q;

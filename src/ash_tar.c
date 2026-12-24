@@ -787,7 +787,7 @@ static void read_archive(tar *t) {
     size_t i;
     int e, zip = 0;
     if ((e = ash_i_in_open(c, &c->in, t->file)) != 0) cannot(t, "open", t->file, e), gone(t);
-    if (c->in.f->tty) FATAL(t, "Refusing to read archive contents from terminal (missing -f option?)");
+    if (IS_TTY(c->in.f)) FATAL(t, "Refusing to read archive contents from terminal (missing -f option?)");
     while (c->in.n < 4 && ash_i_fill(&c->in)) {
     }
     if (c->in.n >= 4) {
@@ -1024,7 +1024,7 @@ static void write_archive(tar *t) {
         if (k > 4) FATAL(t, "%s: This compression is not supported", shown(t, t->file));
         if (k >= 0) zip = k > 2 ? 2 : 1;
     }
-    if (std && out && out->tty) FATAL(t, "Refusing to write archive contents to terminal (missing -f option?)");
+    if (std && out && IS_TTY(out)) FATAL(t, "Refusing to write archive contents to terminal (missing -f option?)");
     t->raw = (uint8_t *)ash_i_xnew(c, ROOM);
     t->chain = (size_t *)ash_i_xnew(c, CHAINS * sizeof *t->chain);
     start(t, zip);
@@ -1523,7 +1523,7 @@ int ash_i_bi_unzip_(ash_call *c) {
         return NO_ZIP;
     }
     if (!z->quiet) ash_i_outf(c, "Archive:  %s\n", shown(t, t->file));
-    if (c->in.f->kind == F_OS && c->in.f->seek && !ash_i_os_fstat(c->in.f, &s) && s.type == 'f') {
+    if (A_GET(&c->in.f->kind) == F_OS && c->in.f->seek && !ash_i_os_fstat(c->in.f, &s) && s.type == 'f') {
         ash_i_file_ref(z->f = c->in.f);
         z->size = s.size;
     } else { /* from a pipe: all of it, there is no way back in it */

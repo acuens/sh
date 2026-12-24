@@ -1782,7 +1782,7 @@ FN(jq) {
 #define ON(bit) (o >> (bit) & 1)
     j->raw = ON(1), j->slurp = ON(2), j->join = ON(5), j->rawout = ON(4) || ON(5);
     j->how = (o & (H_SORT | H_TAB)) | (!ON(3) || ON(11) ? H_PRETTY : 0) | (ash_i_color(c, ON(8) ? "always" : ON(9) ? "never" : NULL) ? H_COLOR : 0);
-    j->tty = c->sh->fd[1] && c->sh->fd[1]->tty;
+    j->tty = c->sh->fd[1] && IS_TTY(c->sh->fd[1]);
     prog = c->oa[0] ? ash_i_str(ash_i_slurp(c, c->oa[0])) : c->argc ? *c->argv++ : ".";
     c->argc -= !c->oa[0] && c->argc;
     j->main = program(j, prog);

@@ -395,7 +395,7 @@ FN(ls) {
     c->bad = 2, l.c = c, l.now = ash_i_now();
     o = ash_i_opts(c, "aAl1R(St)rhd(Fp)nG\1?", "all=a,almost-all=A,recursive=R,reverse=r,human-readable=h,directory=d,classify=F,file-type=p,numeric-uid-gid=n,color=\1");
     l.color = ash_i_color(c, c->oa[0] && !*c->oa[0] ? "always" : c->oa[0]);
-    if (c->sh->fd[1] && c->sh->fd[1]->tty && !(o & (L_l | L_n | L_1))) l.columns = ash_i_columns(c->sh->fd[1]);
+    if (c->sh->fd[1] && IS_TTY(c->sh->fd[1]) && !(o & (L_l | L_n | L_1))) l.columns = ash_i_columns(c->sh->fd[1]);
     if (!c->argc) c->argv[c->argc++] = ash_i_xdup(c, ".", 1);
     p = (item **)ash_i_xnew(c, (size_t)c->argc * sizeof *p);
     ash_i_set_path(c, "");

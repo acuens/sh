@@ -39,7 +39,9 @@ int ash_i_enter(ash_call *c, ash_shell *sh, const ash_bi *b, const ash_host_bi *
     c->argc = argc, c->argv = argv, c->bad = 1, c->in.f = c->copy = NULL, c->in.buf = NULL;
     c->st = c->oerr = c->at = c->utc = 0, c->later = NULL, c->cannot = "%s: %e";
     memset(&c->out, 0, sizeof c->out), memset(c->oa, 0, sizeof c->oa);
+    if (!b) A_INC(&sh->fam->hosting);
     if (!ASH_CATCH(c->env)) c->st = b ? ash_i_bi_run(b, c) : h->fn(c, argc, argv, h->user);
+    if (!b) (void)A_DEC(&sh->fam->hosting);
     ended(c);
     ash_i_flush(c);
     ash_i_file_unref(c->copy);
@@ -184,7 +186,7 @@ int ash_i_color(ash_call *c, const char *when) {
     const char *s;
     if (k < 0) ash_i_die(c, "invalid argument '%s' for '--color'", when);
     if (k > 2) return k > 5;
-    if (!f || !f->tty || ((s = ash_i_get(c->sh, "NO_COLOR")) != NULL && *s)) return 0;
+    if (!f || !IS_TTY(f) || ((s = ash_i_get(c->sh, "NO_COLOR")) != NULL && *s)) return 0;
     return !(s = ash_i_get(c->sh, "TERM")) || strcmp(s, "dumb");
 }
 void ash_i_paint(ash_call *c, const char *how, const char *s, size_t n) {

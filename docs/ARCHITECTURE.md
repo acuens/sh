@@ -62,6 +62,12 @@ a pipe and a thread that fills it in its place. That thread belongs to the first
 program: what comes after goes on reading where the program stopped. `ash_close` first stops the tokens, then drops the
 shell's own files, so that whoever writes to them is told that nobody reads, and only then waits for the threads.
 
+What is stopped is not waited for by whoever waits inside the script, so a job may be past its last look at the token and just
+before its write. Therefore `$(...)` takes its text with the lock of the file and leaves it closed (`ash_i_alone`), and
+`ash_eval` returns only when the threads of what was stopped are gone, but for one that is in a function of the host's.
+What threads share is changed with a lock; the few fields that are looked at without it (`kind` and `tty` of a file, the
+steps, the umask of the process) are read and written with `A_GET` and `A_SET`.
+
 A command in the background is waited for until it is known whether it is a program, whose number `$!` is; not when it
 is built in, not while it opens a FIFO, and never for more than two seconds.
 
@@ -162,7 +168,7 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 | Part | What it does |
 | --- | --- |
 | `test/cases/*.txt` | 377 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
-| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
+| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, what threads share while they are stopped, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/test_term.h` | part of it: the line editor on a terminal in memory, start-up files, `--exec-json` |
 | `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |

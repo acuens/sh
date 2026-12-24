@@ -292,7 +292,7 @@ static void one(job *j, const char *path) {
         warn(j, j->zstd ? "%s already exists; not overwritten" : "%s already exists;\tnot overwritten", to);
         return;
     }
-    if (!to && !dec && !(o & Z_f) && sh->fd[1] && sh->fd[1]->tty) ash_i_die(c, "compressed data not written to a terminal. Use -f to force compression.");
+    if (!to && !dec && !(o & Z_f) && sh->fd[1] && IS_TTY(sh->fd[1])) ash_i_die(c, "compressed data not written to a terminal. Use -f to force compression.");
     if ((e = ash_i_in_open(c, &c->in, path)) != 0) {
         ash_i_err(c, "%s: %e", path, e);
         return;

@@ -84,9 +84,15 @@ void ash_i_file_unref(ash_file *f) {
     ash_i_free(f);
 }
 
-void ash_i_alone(ash_shell *sh, ash_file *f) {
+void ash_i_alone(ash_shell *sh, ash_file *f, ash_buf *got) {
     ash_i_lock(&f->m);
     while (A_GET(&f->refs) > 1 && !ash_i_token_why(sh->tok)) ash_i_wait(&f->c, &f->m);
+    if (got) { /* with the lock: a job that was not waited for may be past its last look at the token and just before its write */
+        *got = f->mem;
+        got->max = 0;
+        memset(&f->mem, 0, sizeof f->mem);
+        f->mem.err = E_PIPE;
+    }
     ash_i_unlock(&f->m);
 }
 
@@ -228,16 +234,18 @@ ptrdiff_t ash_i_read(ash_shell *sh, ash_file *f, void *p, size_t n) {
     ash_i_unlock(&f->m);
     switch (e) {
         case F_OS:
-            e = ash_i_os_read(sh, s.tty ? f : &s, p, n, &got);
+            e = ash_i_os_read(sh, &s, p, n, &got);
             return e ? -e : (ptrdiff_t)got;
         case F_RING_R: return ring_read(sh, s.ring, p, n);
         case F_ZERO: memset(p, 0, n); return (ptrdiff_t)n;
         case F_RANDOM: return ash_i_random(p, n) ? -E_IO : (ptrdiff_t)n;
         case F_HOST: {
             ptrdiff_t k = 0;
+            A_INC(&f->fam->hosting);
             ash_i_lock(&f->fam->io_m);
             if (s.host_fd == 0 && f->fam->io.read) k = f->fam->io.read(f->fam->io.ctx, p, n);
             ash_i_unlock(&f->fam->io_m);
+            (void)A_DEC(&f->fam->hosting);
             return k < 0 ? -E_IO : (size_t)k > n ? (ptrdiff_t)n : k;
         }
         default: return 0;
@@ -256,9 +264,11 @@ int ash_i_write(ash_shell *sh, ash_file *f, const void *p, size_t n) {
             ash_i_unlock(&f->m);
             return e;
         case F_HOST:
+            A_INC(&f->fam->hosting);
             ash_i_lock(&f->fam->io_m);
             if (f->fam->io.write && f->fam->io.write(f->fam->io.ctx, f->host_fd, p, n)) e = E_PIPE;
             ash_i_unlock(&f->fam->io_m);
+            (void)A_DEC(&f->fam->hosting);
             return e;
         case F_LINK: return ash_i_write(sh, f->link, p, n);
         case F_NULL: case F_ZERO: case F_RANDOM: return 0;
@@ -417,16 +427,18 @@ int ash_i_pump(ash_shell *sh, ash_file *from, ash_file *to, int thread, int crlf
 }
 
 /* What they are, not who holds them. Some look at f->kind, seek and tty without the lock: no file that programs cannot
- * read from is one of the disk or a terminal, but for a terminal that was given something back. */
+ * read from is one of the disk; and what does not change is not written. */
 static void trade(ash_file *f, ash_file *g) {
     const int kind = f->kind, own = f->own, seek = f->seek, tty = f->tty, pipe = f->pipe, host_fd = f->host_fd;
     char t[CONTENT];
     memcpy(t, &f->os, CONTENT);
     memcpy(&f->os, &g->os, CONTENT);
     memcpy(&g->os, t, CONTENT);
-    f->own = g->own, f->pipe = g->pipe, f->host_fd = g->host_fd;
+    f->own = g->own;
+    if (pipe != g->pipe) f->pipe = g->pipe;
+    if (host_fd != g->host_fd) f->host_fd = g->host_fd;
     if (seek != g->seek) f->seek = g->seek;
-    if (tty != g->tty) f->tty = g->tty;
+    A_SET(&f->tty, g->tty);
     g->own = (uint8_t)own, g->seek = (uint8_t)seek, g->tty = (uint8_t)tty, g->pipe = (uint8_t)pipe, g->host_fd = (int8_t)host_fd;
     A_SET(&f->kind, g->kind);
     g->kind = kind;
@@ -434,7 +446,8 @@ static void trade(ash_file *f, ash_file *g) {
 /* Every command that shares f sees the change: after a program took its part, the next `read` goes on
  * where the pipe is, not where memory was. At most what a pipe holds is read ahead of them. For the same
  * reason the pump goes on when `timeout` or `kill` stops sh alone; it ends with f, or with the first shell.
- * What f was stays as long as f does: another thread may be waiting in there. */
+ * What f was stays as long as f does: another thread may be waiting in there. The lock is held to the end: nobody
+ * gives a program a pipe that is taken back because there is no thread to fill it. */
 int ash_i_osify(ash_shell *sh, ash_file *f) {
     ash_file *src, *w;
     int e;
@@ -456,22 +469,17 @@ int ash_i_osify(ash_shell *sh, ash_file *f) {
     if (!(e = ash_i_ospipe(sh, &src, &w))) {
         src->link = f->link, f->link = src;
         trade(f, src);
+        if (src->kind == F_MEM && src->mem.n - src->at <= 4096) { /* fits in any pipe */
+            w->pipe = 0; /* so nothing waits, and nothing stops it half-way */
+            e = ash_i_os_write(NULL, w, src->mem.p + src->at, src->mem.n - src->at);
+            ash_i_file_unref(w);
+        } else {
+            ash_i_file_ref(src);
+            e = ash_i_pump(sh, src, w, 2, 0);
+        }
+        if (e) trade(f, src); /* nothing of it is lost */
     }
     ash_i_unlock(&f->m);
-    if (e) return e;
-    if (src->kind == F_MEM && src->mem.n - src->at <= 4096) { /* fits in any pipe */
-        w->pipe = 0; /* so nothing waits, and nothing stops it half-way */
-        e = ash_i_os_write(NULL, w, src->mem.p + src->at, src->mem.n - src->at);
-        ash_i_file_unref(w);
-    } else {
-        ash_i_file_ref(src);
-        e = ash_i_pump(sh, src, w, 2, 0);
-    }
-    if (e) { /* no thread: nothing of it is lost */
-        ash_i_lock(&f->m);
-        trade(f, src);
-        ash_i_unlock(&f->m);
-    }
     return e;
 }
 

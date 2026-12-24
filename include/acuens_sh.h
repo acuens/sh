@@ -86,7 +86,7 @@ int ash_exited(const ash_shell *sh); /* the last ash_eval ended in `exit` */
 /* what the end of a script does: the trap on EXIT, then waits for background jobs that run in the
  * process; the final exit status. Once; ash_close does the first half where it was not called. */
 int ash_finish(ash_shell *sh);
-/* from any thread: whatever runs stops soon, its programs are ended, ash_eval gives ASH_ERR_CANCELLED */
+/* from any thread: whatever runs stops soon, background jobs and programs, too; then ash_eval gives ASH_ERR_CANCELLED */
 void ash_cancel(ash_shell *sh);
 
 /* Input and output of the host's own: memory, a socket, a window. */

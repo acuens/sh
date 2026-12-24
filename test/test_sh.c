@@ -340,6 +340,13 @@ static void cancel_main(void *p) {
     ash_cancel(c->sh);
     A_SET(&c->done, 1);
 }
+static ptrdiff_t slow_read(void *ctx, void *p, size_t n) { /* a host that waits for somebody to type */
+    (void)p, (void)n;
+    while (!A_GET((int32_t *)ctx)) {
+    }
+    return 0;
+}
+static int slow_write(void *ctx, int fd, const void *p, size_t n) { return (void)ctx, (void)fd, (void)p, (void)n, 0; }
 static void cancelling(void) {
     static const char *const S[] = {"while :; do :; done", "a0=1; for i in {1..31}; do eval \"a$i=a$((i-1))+a$((i-1))\"; done; echo $((a31))", "sleep 100", "yes >/dev/null", "yes | cat | wc -c", "(sleep 100) & wait", "x=$(sleep 100)", "sleep 100 | cat", "trap '' INT TERM; sleep 100", "\"$SELF\" --sleep",
                                       "yes | \"$SELF\" --sleep", "exec < <(yes); \"$SELF\" --sleep", "\"$SELF\" --sleep < <(yes) | cat", "exec 5> >(sleep 100); yes >&5", "[[ a -nt b ]] || sleep 999999d 999999d 999999d", "read -t 999999d x < <(sleep 999999d)",
@@ -379,6 +386,26 @@ static void cancelling(void) {
         CHECK(ash_eval(sh, "echo again | cat", ASH_NTS) == 0 && m.out && !strcmp(m.out, "again\n")); /* it is usable afterwards */
         ash_close(sh);
         ash_mem_free(&m);
+    }
+    for (i = 0; i < 2; i++) { /* what waits in a function of the host's is not waited for */
+        int32_t typed = 0;
+        ash_shell *sh;
+        canceller c;
+        int64_t t;
+        io.ctx = &typed, io.read = slow_read, io.write = slow_write;
+        if (!CHECK(!ash_open(&sh, &o))) return;
+        CHECK(!ash_set_io(sh, &io) && !ash_set_var(sh, "SELF", g_self, 0));
+        c.sh = sh, c.after = 60000000, c.done = 0;
+        t = ash_i_mono();
+        if (CHECK(!ash_i_thread(cancel_main, &c))) {
+            CHECK(ash_eval(sh, i ? "cat | cat >/dev/null & sleep 100" : "\"$SELF\" --sleep", ASH_NTS) == ASH_ERR_CANCELLED);
+            CHECK(ms_since(t) < 1500 * SLOW);
+            while (!A_GET(&c.done)) {
+            }
+        }
+        CHECK(ash_eval(sh, "x=$(echo on)", ASH_NTS) == 0 && !strcmp(ash_get_var(sh, "x"), "on"));
+        A_SET(&typed, 1);
+        ash_close(sh);
     }
 #if !ASH_WIN /* both ends in one shell: a command in the background does not keep the one in front from opening the other */
     IS(run(0, "echo a >fifo & read x <fifo; echo $x; wait; cat <fifo & echo b >fifo; wait; echo $(cat fifo) & echo c >fifo; wait; timeout 0.05 cat fifo; echo $?; cat fifo & kill $!; wait $!; echo $?", NULL), 0, "a\nb\nc\n124\n143\n");
@@ -1657,6 +1684,56 @@ static void memory(void) {
     printf("memory: %d runs, each with another allocation failing\n", (int)runs);
 }
 
+/* ------------------------------------------------------------------ what threads share, while one of them is stopped */
+
+static void together(void) {
+    static const char *const S[] = {
+        /* the steps run out while others still write to what $( ) collects */
+        "x=$(while :; do printf %50000d 1 & done); echo ${#x}", "f() { printf %50000d 1; }; x=$(f & f & f & while :; do f; done); echo ${#x}", "x=$(yes | { cat & cat & while :; do echo b & done; }); echo ${#x}",
+        "(PS4='$(while :; do echo & done)> '; set -x; echo a)", "x=$(\"$SELF\" --argv a & yes & \"$SELF\" --argv b; while :; do echo & done); echo ${#x}",
+        "{ while :; do printf %50000d 1; done; } >/dev/null & { while :; do printf %50000d 1; done; } >/dev/null & while :; do :; done",
+        /* programs that start at the same time get one input, and somebody else reads from it, too */
+        "exec 3<<<abc; \"$SELF\" --argv a <&3 | \"$SELF\" --argv b <&3 | cat - /dev/fd/3 | \"$SELF\" --argv c <&3; wait",
+        "exec 3< <(seq 50); read x <&3; \"$SELF\" --argv a <&3 | \"$SELF\" --argv b <&3 | read y <&3 | tail -n 1 <&3 | \"$SELF\" --argv c <&3; wait"};
+    enum { ENDLESS = 5 }; /* up to this one */
+    size_t i;
+    int k;
+    int64_t base, now;
+    ash_shell *sh;
+    ash_mem m;
+    ash_io io;
+    ash_opts o;
+    ash_i_alloc_stats(&base, NULL);
+    for (i = 0; i < COUNT(S); i++)
+        for (k = 0; k < 30; k++) {
+            o = opts_of(0), o.max_steps = (uint64_t)(150 + k * 58);
+            memset(&m, 0, sizeof m);
+            ash_io_memory(&io, &m);
+            if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_set_var(sh, "SELF", g_self, 0))) return;
+            now = ash_eval(sh, S[i], ASH_NTS);
+            CHECK(now == ASH_ERR_LIMIT || (i > ENDLESS && now >= 0));
+            if (now < 0) CHECK(!A_GET(&sh->fam->threads)); /* nothing goes on that would use up the steps of what comes next */
+            if (!CHECK(ash_eval(sh, "on=$(echo on)", ASH_NTS) == 0 && ash_get_var(sh, "on") && !strcmp(ash_get_var(sh, "on"), "on"))) printf("%s (%d steps): %s\n", S[i], (int)o.max_steps, m.err_n ? m.err : "");
+            ash_close(sh);
+            ash_mem_free(&m);
+            ash_i_alloc_stats(&now, NULL);
+            if (!CHECK(now == base)) printf("%s (%d steps): %d blocks leaked\n", S[i], (int)o.max_steps, (int)(now - base));
+        }
+    /* one evaluation after the other while jobs of the first go on; and the umask of the process changes */
+    o = opts_of(0), o.max_steps = (uint64_t)1 << 40;
+    memset(&m, 0, sizeof m);
+    ash_io_memory(&io, &m);
+    if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io))) return;
+    sh->fam->owner = 1;
+    CHECK(!ash_eval(sh, "old=$(umask); while :; do echo >s1; rm s1; done & while :; do x=$(jobs -p; trap); done &", ASH_NTS));
+    for (k = 0; k < 200; k++) CHECK(!ash_eval(sh, "umask 077; jobs -p >/dev/null; umask 022; trap 'echo' USR1; trap - USR1", ASH_NTS));
+    CHECK(!ash_eval(sh, "umask $old; kill %1 %2; wait; rm -f s1", ASH_NTS) && !m.err_n);
+    ash_close(sh);
+    ash_mem_free(&m);
+    ash_i_alloc_stats(&now, NULL);
+    CHECK(now == base);
+}
+
 /* ------------------------------------------------------------------ the steps run out everywhere once */
 
 static void interrupted(void) {
@@ -1690,7 +1767,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];

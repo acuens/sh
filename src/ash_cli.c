@@ -100,7 +100,13 @@ static void term_show(void *ctx, const char *s, size_t n) {
 static int given_back(term *t) { /* what a `read` did not want of a line; KEY_NONE */
     ash_file *const f = t->sh->fd[0];
     char c;
-    return f && f->kind == F_OS && f->tty && f->mem.n > f->at && ash_i_read(t->sh, f, &c, 1) == 1 ? (uint8_t)c : KEY_NONE;
+    int any = 0;
+    if (f) { /* a job may read here, too */
+        ash_i_lock(&f->m);
+        any = f->kind == F_OS && f->tty && f->mem.n > f->at;
+        ash_i_unlock(&f->m);
+    }
+    return any && ash_i_read(t->sh, f, &c, 1) == 1 ? (uint8_t)c : KEY_NONE;
 }
 #if ASH_WIN
 static HANDLE std(int i) { return GetStdHandle(i == 0 ? STD_INPUT_HANDLE : i == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE); }
@@ -254,45 +260,43 @@ static ash_edit *term_new(term *t, ash_shell *sh) {
     memset(t, 0, sizeof *t);
     t->sh = sh;
     for (i = 2; i && !t->out; i--)
-        if (sh->fd[i] && sh->fd[i]->tty) ash_i_file_ref(t->out = sh->fd[i]);
+        if (sh->fd[i] && IS_TTY(sh->fd[i])) ash_i_file_ref(t->out = sh->fd[i]);
     e.ctx = t, e.key = term_key, e.show = term_show, e.size = term_size, e.raw = term_raw;
     return ash_i_edit_new(sh, &e);
 }
 
 /* ------------------------------------------------------------------ --bench */
 
-typedef struct trial {
-    const char *name, *text, *unit;
-    double count; /* what one run does; 0: how long it takes is the answer */
-} trial;
-static double run_trial(ash_shell *sh, const trial *t, int *bad) { /* the best of three */
+/* the best of three. count: what one run does; 0: how long it takes is the answer */
+static double run_trial(ash_shell *sh, const char *text, double count, int *bad) {
     double best = 0;
     int i;
     for (i = 0; i < 3 && !*bad; i++) {
         const int64_t t0 = ash_i_mono();
-        const int r = ash_eval(sh, t->text, ASH_NTS);
+        const int r = ash_eval(sh, text, ASH_NTS);
         const double s = (double)(ash_i_mono() - t0) / 1e9;
         if (r) *bad = 1;
-        if (s > 0 && (t->count ? t->count : 1e-6) / s > best) best = (t->count ? t->count : 1e-6) / s;
+        if (s > 0 && (count ? count : 1e-6) / s > best) best = (count ? count : 1e-6) / s;
     }
-    return t->count ? best : 1 / (best + 1e-12);
+    return count ? best : 1 / (best + 1e-12);
 }
 static int bench(int json) {
-    static const trial T[] = {
-        {"commands", "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done", "commands/s", 200000},
-        {"subshells", "for ((i=0;i<10000;i++)); do (:); done", "subshells/s", 10000},
-        {"substitutions", "for ((i=0;i<10000;i++)); do x=$(echo a); done", "substitutions/s", 10000},
-        {"pipelines", "for ((i=0;i<2000;i++)); do echo a | cat | cat; done", "pipelines/s", 2000},
-        {"pipe", "yes 0123456789abcdef0123456789abcdef | head -c 268435456 | cat | wc -c", "MB/s", 268.435456},
-        {"filter", "seq 1 1000000 | grep 7 | sort -rn | uniq | wc -l", "lines/s", 1000000},
+    static const char T[] = /* name, script, unit */
+        "commands\0" "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done\0" "commands/s\0"
+        "subshells\0" "for ((i=0;i<10000;i++)); do (:); done\0" "subshells/s\0"
+        "substitutions\0" "for ((i=0;i<10000;i++)); do x=$(echo a); done\0" "substitutions/s\0"
+        "pipelines\0" "for ((i=0;i<2000;i++)); do echo a | cat | cat; done\0" "pipelines/s\0"
+        "pipe\0" "yes 0123456789abcdef0123456789abcdef | head -c 268435456 | cat | wc -c\0" "MB/s\0"
+        "filter\0" "seq 1 1000000 | grep 7 | sort -rn | uniq | wc -l\0" "lines/s\0"
         /* from here on in a directory with 1,000 files in 20 others. The first is the gate */
-        {"tree", "find . -name '*.c' | grep -v test | sort | wc -l", "us", 0},
-        {"rg", "rg -n 'int [a-z]+_9[0-9]*' d*", "us", 0},
-        {"jq", "jq -c 'select(.n % 7 == 0) | {id, name: .user.name}' j", "us", 0},
-        {"awk", "awk '{n[$1] += $2; c[$1]++} END {for (k in n) print k, n[k] / c[k]}' a", "us", 0},
-        {"tar", "tar czf t d1 d2 && mkdir x && tar xzf t -C x && rm -r x", "us", 0},
-    };
-    enum { TREE = 6, GATE_US = 15000 };
+        "tree\0" "find . -name '*.c' | grep -v test | sort | wc -l\0" "us\0"
+        "rg\0" "rg -n 'int [a-z]+_9[0-9]*' d*\0" "us\0"
+        "jq\0" "jq -c 'select(.n % 7 == 0) | {id, name: .user.name}' j\0" "us\0"
+        "awk\0" "awk '{n[$1] += $2; c[$1]++} END {for (k in n) print k, n[k] / c[k]}' a\0" "us\0"
+        "tar\0" "tar czf t d1 d2 && mkdir x && tar xzf t -C x && rm -r x\0" "us\0";
+    static const double N[] = {200000, 10000, 10000, 2000, 268.435456, 1000000}; /* of those before the gate */
+    enum { TREE = COUNT(N), GATE_US = 15000 };
+    const char *name = T, *text, *unit;
     int64_t us = 0;
     ash_shell *sh;
     ash_io io;
@@ -305,15 +309,16 @@ static int bench(int json) {
     ash_io_memory(&io, &m);
     if (ash_open(&sh, NULL) || ash_set_io(sh, &io)) return 1;
     if (json) ash_i_fmt(&b, "{\"schema\":\"%s\",\"version\":\"%s\",\"bench\":{", ASH_SCHEMA, ASH_VERSION);
-    for (i = 0; i < COUNT(T); i++) {
+    for (i = 0; *name; name = unit + strlen(unit) + 1, i++) {
         double v;
+        text = name + strlen(name) + 1, unit = text + strlen(text) + 1;
         if (i == TREE)
             bad |= ash_eval(sh, "d=$(mktemp -d) && [ -d \"$d\" ] && cd \"$d\" && mkdir d{1..20} && for i in {1..20}; do for j in {1..25}; do s=\"int f_$i$j(void) {\n    return $i * $j;\n}\n\"; "
                             "printf \"$s$s$s$s\" >d$i/f$j.c; printf \"$s\" >d$i/test$j.c; done; done; "
                             "seq 10000 | sed 's/.*/{\"id\":&,\"n\":&,\"user\":{\"name\":\"user &\",\"tags\":[\"a\",\"b\"]},\"ok\":true}/' >j; seq 100000 | sed 's/.*\\(.\\)$/key\\1 &/' >a", ASH_NTS) != 0;
-        v = run_trial(sh, &T[i], &bad);
+        v = run_trial(sh, text, i < TREE ? N[i] : 0, &bad);
         if (i == TREE) us = (int64_t)v;
-        ash_i_fmt(&b, json ? "%s\"%s\":{\"value\":%l,\"unit\":\"%s\"}" : "%s%s: %l %s", json && i ? "," : "", T[i].name, (int64_t)v, T[i].unit);
+        ash_i_fmt(&b, json ? "%s\"%s\":{\"value\":%l,\"unit\":\"%s\"}" : "%s%s: %l %s", json && i ? "," : "", name, (int64_t)v, unit);
         if (!json) ash_i_fmt(&b, i == TREE ? " (at most %d)\n" : "\n", GATE_US);
         m.out_n = m.err_n = 0;
     }
@@ -417,7 +422,7 @@ static int run(int argc, char **argv) {
     if (ash_open(&sh, &o)) return say(2, "acuens-sh: out of memory\n", 25), 2;
     sh->fam->owner = 1, sh->fam->start = how;
     if (json) x = ash_i_exec_new(sh, (size_t)MIN(most, ASH_EXEC_OUTPUT_MOST), (int64_t)MIN(ms, INT64_MAX));
-    else if (sh->fd[0] && sh->fd[0]->tty) edit = term_new(&t, sh);
+    else if (sh->fd[0] && IS_TTY(sh->fd[0])) edit = term_new(&t, sh);
     if (json && !x) return say(2, "acuens-sh: out of memory\n", 25), 2;
     g_shell = sh;
     catch_signals();
@@ -430,7 +435,7 @@ static int run(int argc, char **argv) {
         st = ash_i_exec_end(x, st, put_json, &i);
         if (i) st = 2;
     }
-    own = !sh->fam->running && !A_GET(&sh->fam->threads);
+    own = !A_GET(&sh->fam->threads) && !sh->fam->running; /* in this order: a thread may be at the list */
     if (edit) {
         restore(&t);
         if (own) ash_i_file_unref(t.out), ash_i_edit_free(edit);

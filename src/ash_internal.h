@@ -204,12 +204,15 @@ typedef struct ash_file {
     uint8_t part_n;
 } ash_file;
 
+#define IS_TTY(f) A_GET(&(f)->tty) /* without the lock; so is kind */
 ash_file *ash_i_file(ash_fam *fam, int kind); /* refs 1, or NULL */
 ash_file *ash_i_file_os(ash_fam *fam, ash_os os, int own);
 ash_file *ash_i_file_mem(ash_fam *fam, const char *p, size_t n); /* a copy */
 void ash_i_file_ref(ash_file *f);
 void ash_i_file_unref(ash_file *f); /* NULL is fine */
-void ash_i_alone(ash_shell *sh, ash_file *f); /* waits until nobody else holds it: all that was going to be written is there */
+/* waits until nobody else holds it: all that was going to be written is there. Or until sh is stopped: then others may still
+ * be about to write. got: what was written so far, now the caller's; nothing can be written any more */
+void ash_i_alone(ash_shell *sh, ash_file *f, ash_buf *got);
 int ash_i_ring(ash_shell *sh, ash_file **r, ash_file **w);
 int ash_i_ospipe(ash_shell *sh, ash_file **r, ash_file **w);
 /* bytes, 0 at the end, -E_* on an error */
@@ -440,7 +443,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     int start;          /* START_*; 0 in a program that has the library in it */
     uint64_t steps, max_steps;
     size_t max_expand, max_pipe, pipe_bytes;
-    int32_t threads;
+    int32_t threads, hosting; /* hosting: how many are in a function of the host's, or wait for their turn there */
     int32_t sig;      /* a signal not yet looked at */
     int32_t trapped, ignored; /* bits T_*: with a trap, with an empty one */
     int ended_by;     /* the signal that did, or 0 */
@@ -679,7 +682,11 @@ typedef struct ash_in {
 #define ASH_THROW(b) longjmp(b, 1)
 #else
 #define ASH_CATCH(b) _setjmp(b)
+#ifdef __linux__ /* one function by two names, and TSan knows this one: else it takes every call that was left for one still under way */
+#define ASH_THROW(b) longjmp(b, 1)
+#else
 #define ASH_THROW(b) _longjmp(b, 1)
+#endif
 #endif
 struct ash_later;
 typedef struct ash_above { /* a directory a walk is in, and those it is in */

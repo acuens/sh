@@ -177,10 +177,30 @@ int ash_open(ash_shell **out, const ash_opts *o) {
     return ASH_OK;
 }
 
+/* waits until the threads, all told to stop, are gone; programs that ignore SIGTERM have three seconds. always: also for
+ * those that do not come back from a function of the host's; else they have the fifth of a second */
+static void all_end(ash_shell *sh, int always) {
+    ash_fam *const fam = sh->fam;
+    int64_t end = ash_i_until(3 * (int64_t)NS_IN_S), host = ash_i_until(NS_IN_S / 5);
+    int left;
+    ash_i_lock(&fam->m);
+    while ((left = A_GET(&fam->threads)) != 0) {
+        const int64_t now = ash_i_mono();
+        if (left > A_GET(&fam->hosting)) host = now + NS_IN_S / 5;
+        if (!always && now >= host) break;
+        ash_i_wait(&fam->c, &fam->m);
+        if (now < end) continue;
+        end = INT64_MAX;
+        ash_i_unlock(&fam->m);
+        ash_i_token_stop(fam, sh->tok, 137);
+        ash_i_lock(&fam->m);
+    }
+    ash_i_unlock(&fam->m);
+}
+
 static int finish(ash_shell *sh, int wait);
 void ash_close(ash_shell *sh) {
     ash_fam *fam;
-    int64_t end;
     int i;
     if (!sh) return;
     fam = sh->fam;
@@ -189,17 +209,7 @@ void ash_close(ash_shell *sh) {
         ash_i_token_stop(fam, sh->tok, 143);
     }
     for (i = 0; i < ASH_NFD; i++) ash_i_set_fd(sh, i, NULL); /* whoever waits for these to be read is told that nobody will */
-    end = ash_i_until(3 * (int64_t)1000000000);
-    ash_i_lock(&fam->m);
-    while (A_GET(&fam->threads)) {
-        ash_i_wait(&fam->c, &fam->m);
-        if (ash_i_mono() < end) continue;
-        end = INT64_MAX; /* a program that ignores SIGTERM */
-        ash_i_unlock(&fam->m);
-        ash_i_token_stop(fam, sh->tok, 137);
-        ash_i_lock(&fam->m);
-    }
-    ash_i_unlock(&fam->m);
+    all_end(sh, 1);
     while (A_GET(&fam->refs) > 1) ash_i_sleep(sh, 0);
     ash_i_unfork(sh);
 }
@@ -211,19 +221,23 @@ static int enter(ash_shell *sh) {
     sh->jump = J_NONE;
     sh->stop = 0;
     sh->exited = 0;
-    sh->fam->steps = 0;
+    A_SET(&sh->fam->steps, 0); /* jobs of the last one may go on */
     return 0;
 }
 static int result(ash_shell *sh, int nested) {
+    const int off = A_GET(&sh->tok->why), over = A_GET(&sh->fam->limit); /* in this order: ash_i_tick sets them in the other */
     int r = sh->status & 255;
     if (sh->jump == J_EXIT) sh->exited = 1;
     if (sh->stop) r = sh->stop;
-    else if (A_GET(&sh->fam->limit)) r = ASH_ERR_LIMIT;
-    else if (A_GET(&sh->tok->why)) r = ASH_ERR_CANCELLED;
+    else if (over) r = ASH_ERR_LIMIT;
+    else if (off) r = ASH_ERR_CANCELLED;
     if (nested) return r;
     sh->jump = J_NONE;
-    A_SET(&sh->fam->limit, 0);
-    A_SET(&sh->tok->why, 0);
+    if (over || off) { /* a job that did not look while these are set would go on, or find the steps used up and stop what comes next */
+        all_end(sh, 0);
+        A_SET(&sh->fam->limit, 0);
+        A_SET(&sh->tok->why, 0);
+    }
     return r;
 }
 

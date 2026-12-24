@@ -461,7 +461,7 @@ FN(umask) {
         const char *const s = c->argv[0];
         if (ash_i_mode(s, ~sh->mask & 0777, 1, 0, &m) || m > 0777) return ash_i_err_line(c, "%s: %s", s, IS_DIGIT(*s) ? "octal number out of range" : "invalid symbolic mode");
         sh->mask = IS_DIGIT(*s) ? m : ~m & 0777;
-        if (sh->fam->owner && !sh->sub) ash_i_umask((int)sh->mask), sh->fam->mask0 = sh->mask;
+        if (sh->fam->owner && !sh->sub) ash_i_umask((int)sh->mask), A_SET(&sh->fam->mask0, sh->mask);
         return 0;
     }
     ash_i_outs(c, o ? "" : "0");
@@ -538,13 +538,13 @@ FN(read) {
     for (i = 0; i < n; i++) is_name(c, c->argv[i]);
     if (arr) is_name(c, arr);
     if (fd < 0 || !(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
-    if (c->oa[1] && f->tty && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
+    if (c->oa[1] && IS_TTY(f) && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
     if (c->oa[3] && !wait) return !ash_i_ready(f);
     r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw, b);
     if (r < 0 && r != -E_INTR) ash_i_fail(c, "read error: %l: %e", fd, -r);
     for (e = s = ash_i_xdup(c, ash_i_str(b), b->n), k = 0; k < b->n; k++) /* no NULs in variables */
         if (s[k]) *e++ = s[k];
-    if (ASH_WIN && delim == '\n' && e > s && e[-1] == '\r' && r == 1 && f->tty) e--;
+    if (ASH_WIN && delim == '\n' && e > s && e[-1] == '\r' && r == 1 && IS_TTY(f)) e--;
     *e = 0;
     r = r == 1 ? 0 : r == 2 ? 142 : r ? 130 : 1;
     ifs = ifs ? ash_i_xdup(c, ifs, strlen(ifs)) : " \t\n"; /* a copy: IFS may be what is read */
@@ -1029,7 +1029,7 @@ int ash_i_test1(ash_shell *sh, int op, const char *s) {
             return it && !ash_i_arith(sh, d + (b - s) + 1, &n) && ash_i_elem(it, n);
         }
         case 'o': return (op = ash_i_index(OPT, s, strlen(s))) >= 0 && opt_on(sh, op);
-        case 't': return ash_i_int(s, &n) && n >= 0 && n < ASH_NFD && sh->fd[n] && sh->fd[n]->tty;
+        case 't': return ash_i_int(s, &n) && n >= 0 && n < ASH_NFD && sh->fd[n] && IS_TTY(sh->fd[n]);
         case 'r': return ash_i_access(sh, s, 4);
         case 'w': return ash_i_access(sh, s, 2);
         case 'x': return ash_i_access(sh, s, 1);
