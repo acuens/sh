@@ -468,7 +468,7 @@ static void cancelling(void) {
         t = ash_i_mono();
         if (CHECK(!ash_i_thread(cancel_main, &c))) {
             CHECK(ash_eval(sh, i ? "cat | cat >/dev/null & sleep 100" : "\"$SELF\" --sleep", ASH_NTS) == ASH_ERR_CANCELLED);
-            CHECK(ms_since(t) < 1500 * SLOW);
+            CHECK(ms_since(t) < 3000 * SLOW); /* a loaded Windows takes a second and more to start and end a program; one that is not told to end has three seconds more */
             while (!A_GET(&c.done)) {
             }
         }

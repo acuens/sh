@@ -28,7 +28,7 @@
 #   PYTHON      Python 3.8+. Default: .venv's python, then python3, then python
 #   CURL        the curl for deps. Default: curl on PATH
 #   SANITIZE=0  skip the sanitizer builds
-#   PARITY      more arguments for test/parity.py, such as --only NAME
+#   PARITY      more arguments for test/parity.py, such as --only NAME; under the sanitizers too
 #   AUDIT_IDENTITY=0  audit privacy without checking commit authors
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -502,7 +502,7 @@ sanitized_cli() {
     py=$(find_python) || die "test: needs Python 3.8+ (set PYTHON)"
     # shellcheck disable=SC2046
     program "$cc" "$out" src/ash_cli.c "$(base_link)" $(target_flags) "$@"
-    ${RUN:-} "$py" -I test/parity.py --sh "$out" --work "build/parity-$kind" --jobs 4 >"$out.log" 2>&1 || rc=$?
+    ${RUN:-} "$py" -I test/parity.py --sh "$out" --work "build/parity-$kind" --jobs 4 ${PARITY:-} >"$out.log" 2>&1 || rc=$?
     if [ "$rc" != 0 ]; then show_log "$out.log"; echo "scripts ($kind): exit code $rc"; return 1; fi
     echo "$kind: $(tail -n 1 "$out.log")"
 }
