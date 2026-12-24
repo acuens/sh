@@ -161,8 +161,8 @@ static const ash_assign *array_arg(const ash_shell *sh, int k) { /* the kth a=(.
 }
 /* export, readonly, local, declare, typeset */
 FN(declare) {
-    static const char LETTERS[] = "airxpfFgn";
-    static const uint16_t FLAG[] = {V_ARRAY, V_INT, V_READONLY, V_EXPORT, 256, 512, 1024, 2048, 4096};
+    ASH_TABLE(char) LETTERS[] = "airxpfFgn";
+    ASH_TABLE(uint16_t) FLAG[] = {V_ARRAY, V_INT, V_READONLY, V_EXPORT, 256, 512, 1024, 2048, 4096};
     enum { PRINT = 256, FNS = 512, FNAMES = 1024, GLOBAL = 2048, NOT = 4096, ATTR = V_ARRAY | V_INT | V_READONLY | V_EXPORT };
     ash_shell *const sh = c->sh;
     const char kind = c->name[0]; /* e r l d t */
@@ -300,11 +300,11 @@ FN(shift) {
     return n > p->n || set_params(c, p->v + n, p->n - (int)n);
 }
 
-static const char OPT[] = "allexport\0braceexpand\0errexit\0errtrace\0functrace\0hashall\0monitor\0noclobber\0noexec\0noglob\0notify\0nounset\0pipefail\0posix\0privileged\0verbose\0xtrace\0";
-static const char OPT_CH[] = "aBeEThmCnfbu..pvx";
-static const uint16_t OPT_BIT[] = {O_ALLEXPORT, 0xffff, O_ERREXIT, 0, 0, 0xffff, 0, O_NOCLOBBER, O_NOEXEC, O_NOGLOB, 0, O_NOUNSET, O_PIPEFAIL, 0, 0, O_VERBOSE, O_XTRACE}; /* 0: known, always off */
-static const char SHOPT[] = "dotglob\0extglob\0failglob\0globstar\0inherit_errexit\0lastpipe\0nocaseglob\0nocasematch\0nullglob\0expand_aliases\0checkwinsize\0histappend\0autocd\0";
-static const uint16_t SHOPT_BIT[] = {S_DOTGLOB, S_EXTGLOB, S_FAILGLOB, S_GLOBSTAR, S_INHERIT, S_LASTPIPE, S_NOCASEGLOB, S_NOCASEMATCH, S_NULLGLOB, S_ALIASES, 0, 0, S_AUTOCD};
+ASH_TABLE(char) OPT[] = "allexport\0braceexpand\0errexit\0errtrace\0functrace\0hashall\0monitor\0noclobber\0noexec\0noglob\0notify\0nounset\0pipefail\0posix\0privileged\0verbose\0xtrace\0";
+ASH_TABLE(char) OPT_CH[] = "aBeEThmCnfbu..pvx";
+ASH_TABLE(uint16_t) OPT_BIT[] = {O_ALLEXPORT, 0xffff, O_ERREXIT, 0, 0, 0xffff, 0, O_NOCLOBBER, O_NOEXEC, O_NOGLOB, 0, O_NOUNSET, O_PIPEFAIL, 0, 0, O_VERBOSE, O_XTRACE}; /* 0: known, always off */
+ASH_TABLE(char) SHOPT[] = "dotglob\0extglob\0failglob\0globstar\0inherit_errexit\0lastpipe\0nocaseglob\0nocasematch\0nullglob\0expand_aliases\0checkwinsize\0histappend\0autocd\0";
+ASH_TABLE(uint16_t) SHOPT_BIT[] = {S_DOTGLOB, S_EXTGLOB, S_FAILGLOB, S_GLOBSTAR, S_INHERIT, S_LASTPIPE, S_NOCASEGLOB, S_NOCASEMATCH, S_NULLGLOB, S_ALIASES, 0, 0, S_AUTOCD};
 
 static int opt_on(const ash_shell *sh, int k) { return OPT_BIT[k] == 0xffff || sh->opts & OPT_BIT[k]; }
 static void show_opt(ash_call *c, const char *cmd, const char *name, int on, int plus) {
@@ -585,7 +585,7 @@ FN(read) {
 
 /* ------------------------------------------------------------------ jobs and signals */
 
-static const char SIG[] = "EXIT\0HUP\0INT\0QUIT\0TERM\0ERR\0USR1\0USR2\0PIPE\0KILL\0";
+ASH_TABLE(char) SIG[] = "EXIT\0HUP\0INT\0QUIT\0TERM\0ERR\0USR1\0USR2\0PIPE\0KILL\0";
 
 int ash_i_trap_no(const char *s) {
     int i;
@@ -613,7 +613,7 @@ static int list_signals(ash_call *c) {
     return 0;
 }
 FN(trap) {
-    static const uint8_t ORDER[] = {T_EXIT, T_HUP, T_INT, T_QUIT, T_USR1, T_USR2, T_PIPE, T_TERM, T_ERR};
+    ASH_TABLE(uint8_t) ORDER[] = {T_EXIT, T_HUP, T_INT, T_QUIT, T_USR1, T_USR2, T_PIPE, T_TERM, T_ERR};
     ash_shell *const sh = c->sh;
     const unsigned o = opts(c, "^-pl");
     const char *act = NULL;
@@ -777,7 +777,7 @@ FN(alias) { /* and unalias */
     return c->st;
 }
 static int tell(ash_call *c, const char *s, int how) { /* how: 'v' command -v, 'V' command -V and type, 't' type -t, 'p' type -p, 'P' type -P */
-    static const char WORDS[] = "if\0then\0else\0elif\0fi\0case\0esac\0for\0while\0until\0do\0done\0in\0function\0time\0{\0}\0!\0[[\0]]\0";
+    ASH_TABLE(char) WORDS[] = "if\0then\0else\0elif\0fi\0case\0esac\0for\0while\0until\0do\0done\0in\0function\0time\0{\0}\0!\0[[\0]]\0";
     ash_shell *const sh = c->sh;
     const ash_item *const f = ash_i_find(&sh->fns, s), *const a = sh->shopts & S_ALIASES ? ash_i_find(&sh->aliases, s) : NULL;
     const int word = ash_i_index(WORDS, s, strlen(s)) >= 0, bi = ash_i_builtin(s) != NULL || ash_i_host_builtin(sh, s) != NULL;
@@ -866,7 +866,7 @@ int ash_i_to_num(const char *s, int64_t *v) {
     return !any || *s ? 1 : over ? 2 : 0;
 }
 
-static const char FLAGS[] = "-0+ #";
+ASH_TABLE(char) FLAGS[] = "-0+ #";
 int ash_i_printf_flag(int c) {
     const char *const p = c ? strchr(FLAGS, c) : NULL;
     return p ? 1 << (p - FLAGS) : 0;
@@ -1009,7 +1009,7 @@ FN(printf) {
 /* ------------------------------------------------------------------ test */
 
 int ash_i_test1(ash_shell *sh, int op, const char *s) {
-    static const char TYPE[] = "fdpbch", *t;
+    ASH_TABLE(char) TYPE[] = "fdpbch", *t;
     ash_stat st;
     int64_t n;
     switch (op) {
@@ -1052,7 +1052,7 @@ int ash_i_test1(ash_shell *sh, int op, const char *s) {
 }
 
 static int op2(const char *op) {
-    static const char OPS[] = "=\0==\0!=\0<\0>\0-eq\0-ne\0-lt\0-le\0-gt\0-ge\0-nt\0-ot\0-ef\0";
+    ASH_TABLE(char) OPS[] = "=\0==\0!=\0<\0>\0-eq\0-ne\0-lt\0-le\0-gt\0-ge\0-nt\0-ot\0-ef\0";
     return ash_i_index(OPS, op, strlen(op));
 }
 /* *err: 1 a is no number, 2 b is none, 3 no such operator */
@@ -1264,7 +1264,7 @@ static const struct names {
     LIST(X)
 #undef X
 };
-static const char USAGE[] =
+ASH_TABLE(char) USAGE[] =
 #define X(id, name, fn, flags, usage) usage "\0"
     LIST(X)
 #undef X

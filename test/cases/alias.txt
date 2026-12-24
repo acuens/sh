@@ -72,3 +72,82 @@ shopt -s globstar
 for p in '**' '**/' '**/f' '**/b/**' 'a/**' 'a/**/' '**/**' '**/**/f' '**/**/**' '**/**/' 'a**' '**f' '**/la/**' '**/la/' 'x/la/**' '**/b/**/f' './**' './**/f' '**/.h' '.h/**' '**/up/**' '*/**/' '**/*' '**/*/' 'a/**/b/**/f' '/tmp/none/**' 'l0/**' 'l0/**/' '**/lf' '**/dead' '**/[b]/' '**/../f' 'a//**' 'nosuch/**' '**/b/up' '**/b/up/'; do echo "$p => " $p; done
 shopt -s dotglob; echo dot **/f; echo dot **
 shopt -s nullglob; echo null **/zz a/**/zz
+### alias: the lines of what it stands for
+shopt -s expand_aliases
+alias a='echo a$LINENO
+echo b$LINENO
+echo c$LINENO'
+a
+echo after $LINENO
+alias i='if true; then echo i$LINENO
+echo j$LINENO
+fi'
+i; echo k$LINENO
+echo l$LINENO
+a; a
+echo m$LINENO
+alias f='g() {
+echo in$LINENO
+}'
+f
+g
+echo n$LINENO
+alias o='echo o$LINENO
+i'
+o
+echo p$LINENO
+alias w='echo "x
+y" w$LINENO
+echo '"'z
+z'"' v$LINENO'
+w
+echo r$LINENO
+alias t='echo '
+alias u='$LINENO
+echo t$LINENO'
+t u
+echo s$LINENO
+alias arr='A=(1
+2
+$LINENO
+)'
+arr; echo ${A[@]} $LINENO
+alias br='echo ${NOPE:-x
+y} $LINENO'
+br
+echo u$LINENO
+alias bt='echo `echo 1
+echo 2` $LINENO'
+bt
+echo v$LINENO
+alias m=$'echo $LINENO\n:\n:\n:\n:'
+m
+nosuch_command
+m; nosuch_command
+echo end $LINENO
+### alias: where a text ends that ends with one
+shopt -s expand_aliases
+x() { printf "$1" >s; (. ./s) 2>&1 | awk 1; echo "= ${PIPESTATUS[0]}"; }
+x ':\n:\ncat <<X'
+x ':\n:\ncat <<X\n'
+x ':\n:\ncat <<X\na'
+x ':\n:\ncat <<X\na\n'
+x ':\ncat <<A <<B\n1\n2\nA\nb\n'
+x ':\ncat <<A <<B\n1\n2\nA\nb'
+x ':\ncat <<A <<B\n1\n2\n'
+x ':\ncat <<A; cat <<B\n1\n2\nA\nb\n'
+x ':\n$(cat <<A\nx\n)\n'
+x ':\nx=$(cat <<A\nx)\n'
+x 'alias e="cat <<X"\ne'
+x 'alias e="cat <<X"\ne\n'
+x 'alias e="cat <<X\n"\ne'
+x 'alias e="cat <<X"\nalias n=""\ne n'
+x 'alias e="cat <<X "\nalias n=""\ne n'
+x 'alias e="cat <<X "\nalias n=""\ne n\n'
+x 'alias e="x\n"\nif e'
+x 'alias e="x\n"\nif e\n'
+x 'alias e="{\n\n"\ne'
+x 'alias e="{\n\n"\ne\n'
+x 'alias e="{ "\nalias n=""\ne n'
+x 'alias e="{ "\nalias n=" "\ne n'
+x 'alias e="{ "\nalias n=" "\ne n\n'

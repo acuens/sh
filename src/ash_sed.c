@@ -80,7 +80,7 @@ static void ends(sed *s) { /* a command must be over */
 }
 static int hex(int ch) { return IS_DIGIT(ch) ? ch - '0' : IS_ALPHA(ch) ? (ch | 32) - 'a' + 10 : 99; }
 static int escape(sed *s) { /* behind a backslash: \a \f \n \r \t \v \cX \dNNN \oNNN \xHH: the byte, and s->at behind it; -1: none of these */
-    static const char F[] = "afnrtv", T[] = "\a\f\n\r\t\v";
+    ASH_TABLE(char) F[] = "afnrtv", T[] = "\a\f\n\r\t\v";
     const char *const p = s->at, *q;
     const int base = *p == 'd' ? 10 : *p == 'o' ? 8 : *p == 'x' ? 16 : 0;
     int v = 0, k = 1;
@@ -115,6 +115,7 @@ static ash_buf *pattern(sed *s, int delim, const char *unterminated) { /* what i
         int byte;
         if (!ch) bad(s, unterminated);
         if (ch == delim) break;
+        if (ch == '[' && ash_i_spend(s->c->sh, strlen(s->at))) ash_i_quit(s->c, 1);
         if (ch == '[' && (end = class_end(s->at - 1)) != NULL) {
             ash_i_putc(b, '[');
             while (s->at < end) {
@@ -241,7 +242,7 @@ static void text_of(sed *s, cmd *c) { /* a, i, c */
     keep(s, c, b);
 }
 static void substitute(sed *s, cmd *c) {
-    static const char OPEN[] = "unterminated `s' command";
+    ASH_TABLE(char) OPEN[] = "unterminated `s' command";
     const int delim = delimiter(s, OPEN);
     ash_buf *const re = pattern(s, delim, OPEN), *const b = ash_i_xbuf(s->c);
     int flags = 0, ch, byte;
@@ -287,7 +288,7 @@ static void substitute(sed *s, cmd *c) {
     if (c->re && c->n > ash_i_re_groups(c->re)) bad(s, ash_i_xfmt(s->c, "invalid reference \\%l on `s' command's RHS", c->n));
 }
 static void map(sed *s, cmd *c) { /* y */
-    static const char OPEN[] = "unterminated `y' command";
+    ASH_TABLE(char) OPEN[] = "unterminated `y' command";
     const int delim = delimiter(s, OPEN);
     ash_buf *const b = ash_i_xbuf(s->c);
     size_t n[2] = {0, 0}, i;
@@ -663,7 +664,7 @@ static void do_map(sed *s, const cmd *c) {
     swap(s);
 }
 static void do_list(sed *s, int64_t wrap) {
-    static const char F[] = "\\\a\b\f\n\r\t\v", T[] = "\\abfnrtv";
+    ASH_TABLE(char) F[] = "\\\a\b\f\n\r\t\v", T[] = "\\abfnrtv";
     ash_buf *const b = s->acc;
     size_t i;
     int64_t col = 0;

@@ -6,7 +6,7 @@
 
 /* ------------------------------------------------------------------ the environment */
 
-static void export(ash_shell *sh, const char *name, const char *v) {
+static void give(ash_shell *sh, const char *name, const char *v) {
     if (v) (void)ash_i_set_quiet(sh, name, v, V_EXPORT);
 }
 static const char *value(ash_shell *sh, const char *name) { /* NULL: not set, or empty */
@@ -33,7 +33,7 @@ static const char *root_of(ash_shell *sh) { /* the portable root, or NULL */
     char *root = NULL;
     size_t n;
     if (s) {
-        if ((s = plain_path(sh, s)) != NULL) export(sh, "ACUENS_ROOT", s);
+        if ((s = plain_path(sh, s)) != NULL) give(sh, "ACUENS_ROOT", s);
         return s;
     }
     if (!ash_i_program(&b) && (root = plain_path(sh, ash_i_str(&b))) != NULL) { /* ROOT/bin/acuens-sh */
@@ -43,8 +43,8 @@ static const char *root_of(ash_shell *sh) { /* the portable root, or NULL */
         else root = NULL;
         if (root && !is(sh, s = ash_i_afmt(sh, "%s/etc/profile", root), 'f') && !is(sh, s = ash_i_afmt(sh, "%s/opt/mingw64/bin", root), 'd')) root = NULL;
         if (root && s) {
-            export(sh, "ACUENS_ROOT", root);
-            export(sh, "SHELL", ash_i_afmt(sh, ASH_WIN ? "%s/bin/acuens-sh.exe" : "%s/bin/acuens-sh", root));
+            give(sh, "ACUENS_ROOT", root);
+            give(sh, "SHELL", ash_i_afmt(sh, ASH_WIN ? "%s/bin/acuens-sh.exe" : "%s/bin/acuens-sh", root));
         }
     }
     ash_i_bfree(&b);
@@ -58,8 +58,8 @@ static void add_path(ash_shell *sh, ash_buf *b, const char *dir) {
     ash_i_puts(b, dir);
 }
 static void environment(ash_shell *sh) {
-    static const char XDG[] = "XDG_CONFIG_HOME\0.config\0XDG_DATA_HOME\0.local/share\0XDG_CACHE_HOME\0.cache\0";
-    static const char MSYS[] = "MSYSTEM\0MSYSTEM_PREFIX\0MSYSTEM_CARCH\0MSYSTEM_CHOST\0MINGW_PREFIX\0MINGW_CHOST\0MSYS2_PATH_TYPE\0LOGINSHELL\0";
+    ASH_TABLE(char) XDG[] = "XDG_CONFIG_HOME\0.config\0XDG_DATA_HOME\0.local/share\0XDG_CACHE_HOME\0.cache\0";
+    ASH_TABLE(char) MSYS[] = "MSYSTEM\0MSYSTEM_PREFIX\0MSYSTEM_CARCH\0MSYSTEM_CHOST\0MINGW_PREFIX\0MINGW_CHOST\0MSYS2_PATH_TYPE\0LOGINSHELL\0";
     const char *const root = root_of(sh), *host, *user, *s, *home;
     const char *const mode = value(sh, "ACUENS_HOME_MODE"), *const keep = value(sh, "ACUENS_KEEP_ENV");
     ash_buf b = {0};
@@ -70,14 +70,14 @@ static void environment(ash_shell *sh) {
         s = root ? ash_i_afmt(sh, "%s/home/", root) : NULL;
         if (s && host && !strncmp(host, s, strlen(s)) && value(sh, "HOST_HOME")) host = value(sh, "HOST_HOME");
     }
-    if (host && (host = plain_path(sh, host)) != NULL) export(sh, "HOST_HOME", host);
+    if (host && (host = plain_path(sh, host)) != NULL) give(sh, "HOST_HOME", host);
     if (!(user = value(sh, "ACUENS_USER")) && !(user = value(sh, "USER")) && !(user = value(sh, "USERNAME")) && (ash_i_login_name(&b) || !*(user = ash_i_str(&b)))) user = "user";
     user = ash_i_keep(sh, user);
-    export(sh, "USER", user);
+    give(sh, "USER", user);
     ash_i_bfree(&b);
     if (!root || sh->stop) return;
     if (mode && !strcmp(mode, "host")) {
-        export(sh, "HOME", host);
+        give(sh, "HOME", host);
     } else {
         if (!(p = ash_i_keep(sh, user))) return;
         for (home = p; *p; p++) /* one folder, whatever it is called */
@@ -85,17 +85,17 @@ static void environment(ash_shell *sh) {
         home = ash_i_afmt(sh, "%s/home/%s", root, home);
         if (!home) return;
         if (ash_i_mkdirs(sh, home, 0700)) home = host;
-        export(sh, "HOME", home);
+        give(sh, "HOME", home);
         for (s = XDG; home && *s; s = ash_i_nth(s, 2))
-            if (!value(sh, s)) export(sh, s, ash_i_afmt(sh, "%s/%s", home, ash_i_nth(s, 1)));
+            if (!value(sh, s)) give(sh, s, ash_i_afmt(sh, "%s/%s", home, ash_i_nth(s, 1)));
         s = ash_i_afmt(sh, "%s/var/tmp", root);
         if (s && !ash_i_mkdirs(sh, s, 0700)) {
-            export(sh, "TMPDIR", s);
+            give(sh, "TMPDIR", s);
             if (ASH_WIN && !ash_i_native(sh, s, &b)) {
                 for (p = b.p; p && *p; p++)
                     if (*p == '/') *p = '\\';
-                export(sh, "TEMP", b.p);
-                export(sh, "TMP", b.p);
+                give(sh, "TEMP", b.p);
+                give(sh, "TMP", b.p);
             }
             ash_i_bfree(&b);
         }
@@ -110,7 +110,7 @@ static void environment(ash_shell *sh) {
         add_path(sh, &b, ash_i_afmt(sh, "%s/System32", win));
         add_path(sh, &b, win);
         if (b.err) ash_i_oom(sh);
-        else export(sh, "PATH", ash_i_str(&b));
+        else give(sh, "PATH", ash_i_str(&b));
         ash_i_bfree(&b);
     }
 }
@@ -207,12 +207,12 @@ ash_exec *ash_i_exec_new(ash_shell *sh, size_t max, int64_t ms) {
     x->sh = sh, x->max = MIN(max, (size_t)ASH_EXEC_OUTPUT_MOST), x->began = ash_i_mono();
     ash_i_mutex_init(&x->m);
     ash_i_cond_init(&x->c);
-    if (ash_i_room(&x->line, 2 * FLUSH)) return ash_i_exec_free(x), NULL;
+    if (ash_i_room(&x->line, 2 * FLUSH)) return ash_i_exec_free(x), (ash_exec *)NULL;
     ash_i_lock(&sh->fam->io_m);
     sh->fam->io.ctx = x, sh->fam->io.write = took, sh->fam->io.read = NULL;
     ash_i_unlock(&sh->fam->io_m);
-    for (i = 1; i < 3; i++) {
-        ash_file *const f = ash_i_file(sh->fam, F_HOST);
+    for (i = !(sh->fd[0] && IS_TTY(sh->fd[0])); i < 3; i++) { /* nobody is at a terminal, and who reads one is not in a group of its own */
+        ash_file *const f = ash_i_file(sh->fam, i ? F_HOST : F_NULL);
         if (!f) break;
         f->host_fd = (int8_t)i;
         ash_i_set_fd(sh, i, f);
@@ -253,7 +253,7 @@ static void text(ash_buf *b, const char *s, size_t n, void (*put)(void *, const 
 }
 /* one line of JSON about what happened, in pieces; st: the exit status so far. The one that counts */
 int ash_i_exec_end(ash_exec *x, int st, void (*put)(void *, const char *, size_t), void *ctx) {
-    static const char NAME[][8] = {"stdout", "stderr"};
+    ASH_TABLE(char) NAME[][8] = {"stdout", "stderr"};
     ash_shell *const sh = x->sh;
     ash_buf b = x->line;
     int i, limited, stopped;

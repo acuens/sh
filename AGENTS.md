@@ -24,7 +24,7 @@ acuens/sh is a POSIX shell with the everyday Bash additions and nearly seventy t
 - **Every loop over input counts**: `ash_i_tick`, or `ash_i_spend` for bytes, so that `max_steps` and `ash_cancel` reach it. Nothing takes
   exponential time, whatever the pattern, the word or the script.
 - **Limits are in the header** and in `test/invariants.json`; the audit compares them.
-- **Zero warnings** with `-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off`: GCC, Clang,
+- **Zero warnings** with `-std=c99 -O2 -Wall -Wextra -Wpedantic -Wc++-compat -Werror -ffp-contract=off`: GCC, Clang,
   `aarch64-w64-mingw32`. C sources are ASCII with LF line ends; `build.sh` runs in Bash 3.2.
 - **Size gates**: at most 415,000 B (Windows GCC), 435,000 (Windows Clang), 400,000 (Linux GCC), 425,000 (Linux
   Clang, macOS). There is little to spare: measure (`./build.sh build`) after every change.

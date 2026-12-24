@@ -17,6 +17,16 @@
 "err": "t.sh: line 9: s: command not found\n",
 "status": 127
 },
+"alias: alias: the lines of what it stands for": {
+"out": "a5\nb5\nc5\nafter 6\ni10\nj10\nk10\nl11\na12\nb12\nc12\na12\nb12\nc12\nm13\nin17\nn19\no22\ni22\nj22\np23\nx\ny w28\nz\nz v28\nr29\n33\nt33\ns34\n1 2 39 39\nx y 42\nu43\n1 2 46\nv47\n49\n51\nend 52\n",
+"err": "t.sh: line 50: nosuch_command: command not found\nt.sh: line 51: nosuch_command: command not found\n",
+"status": 0
+},
+"alias: alias: where a text ends that ends with one": {
+"out": "./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\n= 0\n./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\n= 0\n./s: line 4: warning: here-document at line 3 delimited by end-of-file (wanted `X')\na\n= 0\n./s: line 4: warning: here-document at line 3 delimited by end-of-file (wanted `X')\na\n= 0\n./s: line 6: warning: here-document at line 5 delimited by end-of-file (wanted `B')\nb\n= 0\n./s: line 6: warning: here-document at line 5 delimited by end-of-file (wanted `B')\nb\n= 0\n./s: line 4: warning: here-document at line 2 delimited by end-of-file (wanted `A')\n./s: line 4: warning: here-document at line 4 delimited by end-of-file (wanted `B')\n= 0\n./s: line 6: warning: here-document at line 5 delimited by end-of-file (wanted `B')\n1\n2\nb\n= 0\n./s: line 4: warning: here-document at line 2 delimited by end-of-file (wanted `A')\n./s: line 5: unexpected EOF while looking for matching `)'\n= 2\n./s: line 3: warning: here-document at line 2 delimited by end-of-file (wanted `A')\n./s: line 4: unexpected EOF while looking for matching `)'\n= 2\n./s: line 2: warning: here-document at line 2 delimited by end-of-file (wanted `X')\n= 0\n./s: line 2: warning: here-document at line 2 delimited by end-of-file (wanted `X')\n= 0\n./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\n= 0\n./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\ncat: n: No such file or directory\n= 1\n./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\n= 0\n./s: line 3: warning: here-document at line 3 delimited by end-of-file (wanted `X')\n= 0\n./s: line 4: syntax error: unexpected end of file\n= 2\n./s: line 4: syntax error: unexpected end of file\n= 2\n./s: line 5: syntax error: unexpected end of file\n= 2\n./s: line 5: syntax error: unexpected end of file\n= 2\n./s: line 4: syntax error: unexpected end of file\n= 2\n./s: line 4: syntax error: unexpected end of file\n= 2\n./s: line 4: syntax error: unexpected end of file\n= 2\n",
+"err": "",
+"status": 0
+},
 "alias: alias: where one counts": {
 "out": "LL a b\nx\nhi THERE\nhi echo e\nalias e='echo'\nalias hi='echo hi '\nalias ll='echo LL'\nalias there='THERE'\nalias ll='echo LL'\nalias e='echo'\nst=1\nrec=127\n127\n1\n2\nafter-empty\nc\nLL pipe\nassigned\nsub LL sub2 tick quoted\n7\nLL in-fn z\nloop\none\ntwo\nll is aliased to `echo LL'\nalias\nalias ll='echo LL'\nt.sh: line 22: e: command not found\nt.sh: line 22: e: command not found\nt.sh: line 23: type: ll: not found\n1\n",
 "err": "t.sh: line 6: alias: nosuch: not found\nt.sh: line 23: unalias: ll: not found\nt.sh: line 35: unexpected EOF while looking for matching `''\n",
@@ -29,6 +39,21 @@
 },
 "awk: awk arrays": {
 "out": "B 1\na 2\nb 2\nc 3\nin\nnot\n0 1\npair\n1-2\n0\n4\nq| 2\nann 37 18.5\nbob 4 4.0\ncy 100 100.0\n500 166666500 1 0\na\nb\nB\nc\none\ntwo\nthree\n",
+"err": "",
+"status": 0
+},
+"awk: awk arrays that a function makes": {
+"out": "2:2\n2 30\n2 2\n1 1 0\nxy4 w 4\nxy4xy4 4\n2 2\n2\n6 6\n1 1\n1 1\n1 1\n",
+"err": "",
+"status": 0
+},
+"awk: awk arrays where a number is needed": {
+"out": "2\n2\n",
+"err": "",
+"status": 0
+},
+"awk: awk backslashes in sub and gsub": {
+"out": "x\\by\n4 x\\by\nx\\\\by\nx\\\\by\nx&y\nx\\ay\nx\\&y\nx\\\\ay\nx\\\\&y\n2 [\\a]X[\\a]\n\\X\\\n\\X\\\na\\Xa\\\n\\qa&\\aqX\\qa&\\aq\naa&a\n-\\b-\n\\b\\b\\b\n-\\b-\n\\b\\b\\b\n-\\\\b-\n\\\\b\\\\b\\\\b\n-&-\n&&&\n-\\a-\n\\-\\a\\-\n-\\&-\n\\&\\&\\&\n-\\\\a-\n\\\\-\\\\a\\\\-\n-\\-\n\\\\\\\n-\\-\n\\\\\\\n-a\\-\n-\\a\\-\\\n-a\\\\&b-\na\\\\&ba\\\\&ba\\\\&b\n",
 "err": "",
 "status": 0
 },
@@ -192,6 +217,11 @@
 "err": "",
 "status": 0
 },
+"jq: jq classes of characters": {
+"out": "[[:alpha:].] [\".\",\"a\",\"é\",\"É\",\"d\"]\n[.[:alpha:]] [\".\",\"a\",\"é\",\"É\",\"d\"]\n^[[:alpha:].]$ [\".\",\"a\",\"é\",\"É\",\"d\"]\n[^[:alpha:].] [\"]\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"5\",\"_\",\" \",\"\\n\",\"=\"]\n[^.] [\"a\",\"]\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"5\",\"_\",\" \",\"é\",\"É\",\"\\n\",\"d\",\"=\"]\n[]a] [\"a\",\"]\"]\n[^]a] [\".\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"5\",\"_\",\" \",\"é\",\"É\",\"\\n\",\"d\",\"=\"]\n[]] [\"]\"]\n[^]] [\".\",\"a\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"5\",\"_\",\" \",\"é\",\"É\",\"\\n\",\"d\",\"=\"]\n[].] [\".\",\"]\"]\n[[.] [\".\",\"[\"]\n[[:] [\"[\",\":\"]\n[a[:] [\"a\",\"[\",\":\"]\n[[=a=]] []\n[[.a.]] []\n[[:digit:]-] [\"-\",\"5\"]\n[[:alpha:][:digit:]] [\"a\",\"5\",\"é\",\"É\",\"d\"]\n[\\d.] [\".\",\"5\"]\n[\\w.] [\".\",\"a\",\"5\",\"_\",\"é\",\"É\",\"d\"]\n[^\\w.] [\"]\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\" \",\"\\n\",\"=\"]\n[\\].] [\".\",\"]\"]\n[\\[.] [\".\",\"[\"]\n[\\\\.] [\".\",\"\\\\\"]\n[a\\-z] [\"a\",\"-\"]\n[.-a] [\".\",\"a\",\"]\",\"[\",\":\",\"\\\\\",\"^\",\"5\",\"_\",\"=\"]\n[[:punct:]] [\".\",\"]\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"_\",\"=\"]\n[[:space:].] [\".\",\" \",\"\\n\"]\n[[:nosuch:]] status 5\n[a status 5\n[ status 5\n[] status 5\n[^] status 5\n[[:alpha:] status 5\n(.)[.] []\n\\. [\".\"]\n\\[.\\] []\n[.](?:.)? [\".\"]\na|[.] [\".\",\"a\"]\n[.][.] []\n[[:alpha:].]+$ [\".\",\"a\",\"é\",\"É\",\"d\"]\n[\\n] [\"\\n\"]\n[\\t.] [\".\"]\n[^\\n] [\".\",\"a\",\"]\",\"[\",\":\",\"-\",\"\\\\\",\"^\",\"5\",\"_\",\" \",\"é\",\"É\",\"d\",\"=\"]\n",
+"err": "",
+"status": 0
+},
 "jq: jq color": {
 "out": "\u001b[1;39m{\u001b[0m\n  \u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\n    \u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\n    \u001b[1;39m{}\u001b[0m\n  \u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\n  \u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m{\u001b[0m\n    \u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[]\u001b[0m\n  \u001b[1;39m}\u001b[0m\n\u001b[1;39m}\u001b[0m\n\u001b[1;39m{\u001b[0m\u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m[\u001b[0m\u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\u001b[1;39m{}\u001b[0m\u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m{\u001b[0m\u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m[]\u001b[0m\u001b[1;39m}\u001b[0m\u001b[1;39m}\u001b[0m\n\u001b[1;39m{\u001b[0m\n\t\u001b[1;34m\"a\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m{\u001b[0m\n\t\t\u001b[1;34m\"x\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[]\u001b[0m\n\t\u001b[1;39m}\u001b[0m\u001b[1;39m,\u001b[0m\n\t\u001b[1;34m\"b\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\n\t\t\u001b[0;39m1\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;90mnull\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;39mfalse\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[0;32m\"s\"\u001b[0m\u001b[1;39m,\u001b[0m\n\t\t\u001b[1;39m{}\u001b[0m\n\t\u001b[1;39m]\u001b[0m\n\u001b[1;39m}\u001b[0m\n{\n  \"b\": [\n    1,\n    null,\n    true,\n    false,\n    \"s\",\n    {}\n  ],\n  \"a\": {\n    \"x\": []\n  }\n}\ns\n\u001b[1;39m[]\u001b[0m\n{\"b\":[1,null,true,false,\"s\",{}],\"a\":{\"x\":[]}}\n",
 "err": "",
@@ -272,6 +302,11 @@
 "err": "jq: error (at <stdin>:1): string (\"a\") has no keys\njq: error (at <stdin>:1): boolean (true) has no keys\njq: error (at <stdin>:1): number (5) has no keys\njq: error (at <stdin>:1): boolean (true) has no length\njq: error (at <stdin>:1): Cannot check whether string has a number key\njq: error (at <stdin>:1): Cannot check whether boolean has a number key\njq: error (at <stdin>:1): Cannot check whether number has a number key\n",
 "status": 0
 },
+"jq: jq limit counts numbers": {
+"out": "[1]\n0\n[1,2,3]\n0\n[1]\n0\n[]\n0\n[]\n0\n[1,2]\n0\n[1,2,4]\n0\n[1]\n0\n[1,1,2]\n0\njq: error (at <unknown>): x\n5\n[1]\n0\njq: error (at <unknown>): limit doesn't support negative count\n5\njq: error (at <unknown>): string (\"a\") and number (1) cannot be subtracted\n5\njq: error (at <unknown>): array ([1]) and number (1) cannot be subtracted\n5\njq: error (at <unknown>): object ({}) and number (1) cannot be subtracted\n5\njq: error (at <unknown>): limit doesn't support negative count\n5\njq: error (at <unknown>): limit doesn't support negative count\n5\n[]\n0\n[5]\n[1,2,3]\n0\n3\n0\n",
+"err": "",
+"status": 0
+},
 "jq: jq numbers": {
 "out": "100000000000000000000\n[100000000000000000000]\n{\"a\":100000000000000000000}\n12345678901234567890\n[12345678901234567890]\n{\"a\":12345678901234567890}\n1.000\n[1.000]\n{\"a\":1.000}\n0.10\n[0.10]\n{\"a\":0.10}\n-0\n[-0]\n{\"a\":-0}\n3.0\n[3.0]\n{\"a\":3.0}\n1.5\n[1.5]\n{\"a\":1.5}\n9007199254740993\n[9007199254740993]\n{\"a\":9007199254740993}\n-123456789012345678901\n[-123456789012345678901]\n{\"a\":-123456789012345678901}\n[12345678901234567890,12345678901234567891]\nfalse\ntrue\n[12345678901234567890,12345678901234567891]\n\"[12345678901234567890,12345678901234567891]\"\n4\n2.1\n12345678901234567000\n3.14159\n100\n0.001\n0.1\n0.3333333333333333\n0.6666666666666666\n1000000000000000.5\n-0.14285714285714285\n",
 "err": "",
@@ -304,6 +339,11 @@
 },
 "jq: jq reduce foreach def": {
 "out": "10\n[1,2,3,4]\n[1,3,6,10]\n[[1,1],[2,3],[3,6],[4,10]]\n[2,3,4,5]\n[2,4,6,8]\n3\n[1,2,6,24]\n16\n5\n",
+"err": "",
+"status": 0
+},
+"jq: jq several paths and no value": {
+"out": "{}\n{\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n{\"c\":{\"d\":1}}\n0\n{\"b\":[1,2,3,4],\"c\":{}}\n0\n{\"a\":10,\"b\":[3,4],\"c\":{\"d\":1}}\n0\n{\"a\":10,\"b\":[2,4],\"c\":{\"d\":1}}\n0\n{\"a\":10,\"b\":[3,4],\"c\":{\"d\":1}}\n0\n{\"a\":10,\"b\":[1,2,3,4]}\n0\n5\n{\"a\":10,\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n5\nnull\n0\n{\"a\":10,\"b\":[1,2,3],\"c\":{\"d\":1}}\n0\n{\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n{\"a\":10,\"b\":[2,3],\"c\":{\"d\":1}}\n0\n{\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n{\"a\":10,\"b\":[3,4],\"c\":{\"d\":1}}\n0\n{\"a\":1,\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n{\"a\":12,\"b\":[1,2,3,4],\"c\":{\"d\":1}}\n0\n{\"b\":[2,3,4]}\n0\n",
 "err": "",
 "status": 0
 },
@@ -347,6 +387,11 @@
 "err": "jq: error (at <unknown>): boom\njq: error (at <unknown>) (not a string): {\"a\":1}\njq: error (at <unknown>): a\njq: error (at <unknown>) (not a string): null\n",
 "status": 0
 },
+"jq: jq updates that share": {
+"out": "{\"p\":{\"a\":{\"x\":{\"k\":3},\"y\":{\"k\":3}},\"b\":{\"x\":{\"k\":2},\"y\":{\"k\":2}}}}\n0\n[{\"p\":{\"x\":{\"k\":2},\"y\":{\"k\":1}}},{\"x\":{\"k\":1},\"y\":{\"k\":1}}]\n0\n{\"p\":{\"x\":{\"k\":1},\"y\":{\"k\":1}},\"q\":{\"k\":5}}\n0\n1\n0\n{\"p\":{\"x\":{\"k\":2,\"l\":{\"k\":2}},\"y\":{\"k\":2,\"l\":{\"k\":2}}}}\n0\n[1,2,4]\n0\n[{\"k\":9},{\"k\":1}]\n0\n1\n0\n{\"k\":1}\n0\n1\n8\n0\n{\"k\":1}\n0\n[5,1]\n0\n",
+"err": "",
+"status": 0
+},
 "jq: jq variables": {
 "out": "[1,2,3]\n10\n20\n6\n5\n{\"a\":1,\"k\":\"a\"}\n\"1\"\n\"x \\\"y\\\"\"\n[1,2]\n6\n[\"1\",5]\n3\n2\n\"5\"\n\"5\"\n",
 "err": "",
@@ -374,6 +419,11 @@
 },
 "rg: rg context": {
 "out": "5:5\n6-6\n7-7\n3-3\n4-4\n5:5\n4-4\n5:5\n6-6\n--\n8-8\n9:9\n10-10\n11:11\n12-12\n9\n10\n11\n--\n19\n20\n21\n--\n29\n30\n2\n3\n4\n5\n6\n2\n3\n4\n5\n1:1\n2-2\n--\n8-8\n9:9\n3\n4\n5\n6\ntree/sub/deep/y.txt:TODO later\n--\ntree/test_util.c:// test TODO\n--\ntree/util.c:int util(int a) { return a + 1; } // TODO\n1-apple\n2:an\n2:an\n3-cherry\n4-apple pie\n5:an\n5:an\n7\n8\n9\n1\n",
+"err": "",
+"status": 0
+},
+"rg: rg escapes and names of groups": {
+"out": "f\\x{e9}\nfé\n0\n\\u00e9\né\né\n0\n[\\u{e9}]\né\né\n0\né{2}\n1\né+$\né\n0\n[é]è\néè\n0\n[^é]$\nZ\nb\n\\\nè\n0\n\\\\\n\\\n0\n\\\\$\n\\\n0\n\\-\n-\n0\na\\-b\na-b\n0\n[\\-]\n-\n0\n(?<n>X)YZ\nXYZ\n0\n(?P<n>X)(?<m>Y)\nXY\n0\n(?<_1>b)\nb\nb\n0\n(?<é>b)\nb\nb\n0\n(?<a.b[0]>b)\nb\nb\n0\n(?<n>é)\né\né\n0\n(?i)É\né\né\n0\ncafé\nXYZ\ncafé\nXYZ\n0\nb\\\n0\n",
 "err": "",
 "status": 0
 },
@@ -415,6 +465,11 @@
 "rg: rg options": {
 "out": "2\n2\n2\n2\n2\n2\n4:apple pie\n5-Banana split\n2\napple pie\nBanana split\napple pie\nBanana split\n5:-5\n-5\n4:apple pie\napple pie\n0\na.txt:apple pie\n2\n2\n0\na.txt\n1\n4:apple pie\napple pie\napple pie\na.txt:apple pie\napple pie\n2\na.txt:apple pie\n2\n",
 "err": "rg: ripgrep requires at least one pattern to execute a search\nrg: unrecognized flag --nosuch\nrg: unrecognized flag -y\nrg: invalid CLI arguments: unexpected argument for option '--files': \"1\"\nrg: missing value for flag -e: missing argument for option '-e'\nrg: error parsing flag --color: choice 'foo' is unrecognized\nrg: error parsing flag -A: value is not a valid number: invalid digit found in string\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: nosuch: IO error for operation on nosuch: 系统找不到指定的文件。 (os error 2)\nrg: error parsing glob '[': unclosed character class; missing ']'\n",
+"status": 0
+},
+"rg: rg patterns that break off": {
+"out": "2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n2\n",
+"err": "rg: regex parse error:\n    (?:\\)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:a\\)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:\\\\\\)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:[\\)\n       ^\nerror: unclosed character class\nrg: regex parse error:\n    (?:[a\\)\n       ^\nerror: unclosed character class\nrg: regex parse error:\n    (?:(?<a)\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?<)\n          ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?P<)\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?<>b))\n          ^\nerror: empty capture group name\nrg: regex parse error:\n    (?:(?<1>b))\n          ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?<a b>c))\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?<a-b>c))\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?<a(b)>))\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?)\n        ^\nerror: repetition operator missing expression\nrg: regex parse error:\n    (?:(?P)\n         ^\nerror: unrecognized flag\nrg: regex parse error:\n    (?:\\x)\n         ^\nerror: invalid hexadecimal digit\nrg: regex parse error:\n    (?:\\x{)\n          ^\nerror: invalid hexadecimal digit\nrg: regex parse error:\n    (?:\\x{})\n         ^^\nerror: hexadecimal literal empty\nrg: regex parse error:\n    (?:\\x{d800})\n          ^^^^\nerror: hexadecimal literal is not a Unicode scalar value\nrg: regex parse error:\n    (?:\\x4)\n          ^\nerror: invalid hexadecimal digit\nrg: regex parse error:\n    (?:\\u12)\n           ^\nerror: invalid hexadecimal digit\nrg: regex parse error:\n    (?:\\u{110000})\n          ^^^^^^\nerror: hexadecimal literal is not a Unicode scalar value\nrg: regex parse error:\n    (?:\\é\\)\n       ^^\nerror: unrecognized escape sequence\nrg: regex parse error:\n    (?:(?<a)|(?:>XYZ))\n           ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:(?P<a)|(?:>XYZ))\n            ^\nerror: invalid capture group character\nrg: regex parse error:\n    (?:a\\)|(?:XYZ)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:XYZ\\)\n    ^\nerror: unclosed group\nrg: regex parse error:\n    (?:(?<a)|(?:>XYZ))\n           ^\nerror: invalid capture group character\n",
 "status": 0
 },
 "rg: rg regex": {
@@ -1497,9 +1552,19 @@
 "err": "diff: tree/a.txt: No such file or directory\n",
 "status": 0
 },
+"tools: diff names more than two files": {
+"out": "2\n2\n--- a\n+++ b c\n@@ -1,5 +1,3 @@\n--- p\n+++ q\n--- p\nFiles A and B differ\nFiles A and a.txt are identical\nBinary files A and B differ\n--- A\n+++ B\n--- x\ny\n+++ z\n",
+"err": "diff: too many file label options\ndiff: too many file label options\ndiff: too many file label options\n",
+"status": 0
+},
 "tools: diff of links that lead back": {
 "out": "diff -r a/x/f b/x/f\n1c1\n< 1\n---\n> 2\n2\n",
 "err": "diff: a/x/up: recursive directory loop\n",
+"status": 0
+},
+"tools: diff says what it was asked": {
+"out": "== -r\ndiff -r x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -r x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -xx\ndiff -r -xx x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -r -xx x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r -xx x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -xU\ndiff -r -xU x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -r -xU x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r -xU x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -rx a\ndiff -rx a x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -rx a x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -x a\ndiff -r -x a x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r -x a x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -rxb\ndiff -rxb x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -rxb x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -rxx\ndiff -rxx x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -rxx x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -rxx x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -U1\ndiff -r -U1 x/a y/a\n--- x/a\n+++ y/a\n@@ -1 +1 @@\n-1\n+2\ndiff -r -U1 x/b y/b\n--- x/b\n+++ y/b\n@@ -1 +1 @@\n-1\n+3\ndiff -r -U1 x/xx y/xx\n--- x/xx\n+++ y/xx\n@@ -1 +1 @@\n-1\n+4\n== -r -U 1\ndiff -r -U 1 x/a y/a\n--- x/a\n+++ y/a\n@@ -1 +1 @@\n-1\n+2\ndiff -r -U 1 x/b y/b\n--- x/b\n+++ y/b\n@@ -1 +1 @@\n-1\n+3\ndiff -r -U 1 x/xx y/xx\n--- x/xx\n+++ y/xx\n@@ -1 +1 @@\n-1\n+4\n== -rU 1\ndiff -rU 1 x/a y/a\n--- x/a\n+++ y/a\n@@ -1 +1 @@\n-1\n+2\ndiff -rU 1 x/b y/b\n--- x/b\n+++ y/b\n@@ -1 +1 @@\n-1\n+3\ndiff -rU 1 x/xx y/xx\n--- x/xx\n+++ y/xx\n@@ -1 +1 @@\n-1\n+4\n== -ru -x xx\ndiff -ru -x xx x/a y/a\n--- x/a\n+++ y/a\n@@ -1 +1 @@\n-1\n+2\ndiff -ru -x xx x/b y/b\n--- x/b\n+++ y/b\n@@ -1 +1 @@\n-1\n+3\n== -r --exclude xx\ndiff -r --exclude xx x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -r --exclude xx x/b y/b\n1c1\n< 1\n---\n> 3\n== -r -x b -x xx\ndiff -r -x b -x xx x/a y/a\n1c1\n< 1\n---\n> 2\n== --brief -r\nFiles x/a and y/a differ\nFiles x/b and y/b differ\nFiles x/xx and y/xx differ\n== -Nr\ndiff -Nr x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -Nr x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -Nr x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -xL\ndiff -r -xL x/a y/a\n1c1\n< 1\n---\n> 2\ndiff -r -xL x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r -xL x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -r -xL -x a\ndiff -r -xL -x a x/b y/b\n1c1\n< 1\n---\n> 3\ndiff -r -xL -x a x/xx y/xx\n1c1\n< 1\n---\n> 4\n== -rqx a\nFiles x/b and y/b differ\nFiles x/xx and y/xx differ\ndiff -r x/a y/a\ndiff -r -- x/a y/a\ndiff -r -x a x/b y/b\n",
+"err": "",
 "status": 0
 },
 "tools: diff unified": {

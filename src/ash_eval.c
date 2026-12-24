@@ -12,7 +12,7 @@ static int pure(ash_shell *sh, const ash_node *n, int depth);
 
 int ash_i_oom(ash_shell *sh) {
     if (!sh->stop) {
-        static const char M[] = "acuens-sh: out of memory\n";
+        ASH_TABLE(char) M[] = "acuens-sh: out of memory\n";
         sh->stop = ASH_ERR_NOMEM;
         if (sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], M, sizeof M - 1);
     }
@@ -851,17 +851,17 @@ static int compare(ash_shell *sh, const ash_node *n) {
 }
 /* calls itself for what is in parentheses, and these the parser counts */
 int ash_i_cond(ash_shell *sh, const ash_node *n) {
-    int r, not = 0;
-    for (; n->type == C_NOT; n = n->a) not ^= 1;
+    int r, turn = 0;
+    for (; n->type == C_NOT; n = n->a) turn ^= 1;
     if (ash_i_rest(sh)) return 2;
     if (n->type > C_NOT) {
         r = compare(sh, n);
     } else {
-        const int or = n->type == C_OR;
-        for (n = n->a; (r = ash_i_cond(sh, n)) == or && n->next; n = n->next) {
+        const int any = n->type == C_OR;
+        for (n = n->a; (r = ash_i_cond(sh, n)) == any && n->next; n = n->next) {
         }
     }
-    return r > 1 ? r : r ^ not;
+    return r > 1 ? r : r ^ turn;
 }
 
 static int arith(ash_shell *sh, const ash_word *w, int64_t *v) { /* the text of (( )); 0, or an error */
@@ -989,7 +989,7 @@ static int subshell(ash_shell *sh, const ash_node *n) {
 }
 
 static int timed(ash_shell *sh, const ash_node *n) {
-    static const char NAME[3][5] = {"real", "user", "sys"};
+    ASH_TABLE(char) NAME[3][5] = {"real", "user", "sys"};
     int64_t ns[3];
     ash_buf b = {0};
     const int posix = n->op == 'p';

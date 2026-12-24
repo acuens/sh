@@ -10,7 +10,7 @@
 
 enum { HIST_USUAL = 10000, HIST_MOST = 100000, HIST_ENTRY = 65536, HIST_FILE = 1 << 24, LINE_MOST = 1 << 20, Z_MOST = 2000, Z_FILE = 1 << 24, GIT_UP = 16, FOUND_MOST = 5000, NAMES_MOST = 100000 };
 enum { X_PLAIN, X_CMD, X_BAD, X_STR, X_OPT, X_OP, X_VAR, X_NOTE, X_DIR, X_DIM, X_PICK };
-static const char SGR[][10] = {"\x1b[0m", "\x1b[0;32m", "\x1b[0;31m", "\x1b[0;33m", "\x1b[0;36m", "\x1b[0;35m", "\x1b[0;96m", "\x1b[0;90m", "\x1b[0;1;34m", "\x1b[0;2m", "\x1b[0;7m"};
+ASH_TABLE(char) SGR[][10] = {"\x1b[0m", "\x1b[0;32m", "\x1b[0;31m", "\x1b[0;33m", "\x1b[0;36m", "\x1b[0;35m", "\x1b[0;96m", "\x1b[0;90m", "\x1b[0;1;34m", "\x1b[0;2m", "\x1b[0;7m"};
 enum { K_ESC = 0x100, K_UP, K_DOWN, K_RIGHT, K_LEFT, K_HOME, K_END, K_BACKTAB, K_DEL, K_PASTE, K_WRIGHT, K_WLEFT, K_WDEL, K_WBACK, K_NEWLINE, K_OTHER_KEY };
 #define CTRL(c) ((c) & 31)
 
@@ -206,8 +206,12 @@ static void hist_put(ash_buf *b, const char *s) {
 }
 static void hist_load(ash_edit *e) {
     ash_buf name = {0}, b = {0};
+    hist h = {0};
     const char *const path = hist_file(e->sh, &name);
-    if (path && !load(e->sh, path, HIST_FILE, &b)) hist_parse(&e->h, ash_i_str(&b), b.n, hist_most(e->sh));
+    if (path && !load(e->sh, path, HIST_FILE, &b)) hist_parse(&h, ash_i_str(&b), b.n, hist_most(e->sh));
+    ash_i_lock(&e->m); /* a `history` in the background may be looking; there was nothing in it yet */
+    e->h = h;
+    ash_i_unlock(&e->m);
     ash_i_bfree(&b);
     ash_i_bfree(&name);
 }
@@ -546,7 +550,7 @@ static void tint(lexer *x, size_t from, size_t to, int how) {
     if (x->a && from < to && to <= x->n) memset(x->a + from, how, to - from);
 }
 static void word_end(lexer *x) {
-    static const char KW[] = "if\0then\0else\0elif\0while\0until\0do\0!\0time\0{\0for\0case\0select\0function\0fi\0done\0esac\0}\0[[\0";
+    ASH_TABLE(char) KW[] = "if\0then\0else\0elif\0while\0until\0do\0!\0time\0{\0for\0case\0select\0function\0fi\0done\0esac\0}\0[[\0";
     const char *w;
     size_t n, k = 0;
     int kw;
@@ -806,8 +810,8 @@ static void prompt(ash_edit *e, const char *s, ash_buf *out) {
     ash_i_release(&sh->mem, m);
 }
 static void prompts(ash_edit *e, int more) {
-    static const char SHORT[] = "\\w${ASH_GIT_BRANCH:+ $ASH_GIT_BRANCH} ${ASH_LAST_STATUS:+! }\\$ ";
-    static const char LONG[] = "\\[\\e[1;34m\\]\\w\\[\\e[0m\\]${ASH_GIT_BRANCH:+ \\[\\e[35m\\]$ASH_GIT_BRANCH\\[\\e[0m\\]} \\[\\e[%dm\\]\\$\\[\\e[0m\\] ";
+    ASH_TABLE(char) SHORT[] = "\\w${ASH_GIT_BRANCH:+ $ASH_GIT_BRANCH} ${ASH_LAST_STATUS:+! }\\$ ";
+    ASH_TABLE(char) LONG[] = "\\[\\e[1;34m\\]\\w\\[\\e[0m\\]${ASH_GIT_BRANCH:+ \\[\\e[35m\\]$ASH_GIT_BRANCH\\[\\e[0m\\]} \\[\\e[%dm\\]\\$\\[\\e[0m\\] ";
     ash_shell *const sh = e->sh;
     const char *const ps1 = ash_i_get(sh, "PS1"), *const ps2 = ash_i_get(sh, "PS2"), *const right = ash_i_get(sh, "RPROMPT"), *s;
     ash_buf b = {0};
@@ -1190,7 +1194,7 @@ static size_t last_word(const ash_buf *b, size_t at, int blanks) {
 }
 /* What is pasted is text: no line of it runs before Enter. Newlines and tabs stay, other controls do not. */
 static void paste(ash_edit *e) {
-    static const char END[] = "\x1b[201~";
+    ASH_TABLE(char) END[] = "\x1b[201~";
     ash_buf t = {0};
     size_t i, k, m = 0, n = 0;
     int c;

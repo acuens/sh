@@ -6,10 +6,11 @@
  *   - a name with a "..", a backslash or a drive is refused; on Windows also what Windows takes for a
  *     device, a stream or another name; a / in front is taken off, as GNU tar does;
  *   - every directory on the way is looked at for each member, and one that is a symbolic link is refused,
- *     whoever made it. What has the last name goes away before something new is made: nothing is ever
- *     written through a link, symbolic or hard;
+ *     whoever made it. What has the last name stays until something new is complete beside it, and that
+ *     takes its place: nothing is ever written through a link, symbolic or hard;
  *   - a symbolic link may go up only at its front and not above the top, so that no directory that is
- *     replaced later takes it elsewhere; links that are there are followed to see where it ends;
+ *     replaced later takes it elsewhere; links that are there are followed to see where it ends, and each
+ *     is held to the same;
  *   - a hard link needs a regular file that is reached the same careful way.
  * That refuses one member, and the status is 2 in the end. A header that does not add up, or data that ends
  * early, ends everything. The rest, messages and output, is GNU tar 1.35, and UnZip 6.00 by Info-ZIP.
@@ -25,13 +26,13 @@ enum {
     ROOM = 1 << 17,
     MAX_EXTENDED = 1 << 20, /* bytes of a PAX header, or of a long name */
     MAX_MEMBERS = 1 << 22,  /* headers of an archive that is read */
-    MAX_NAME = 4096,        /* bytes of a name that is unpacked; directories: ASH_MAX_TREE_DEPTH */
+    MAX_NAME = 4095,        /* bytes of a name that is unpacked, and of where a link leads; directories: ASH_MAX_TREE_DEPTH */
     MAX_LINKS = 40,         /* symbolic links one after another */
     CHAINS = 4096
 };
 enum { T_c = 1, T_x = 2, T_t = 4, T_z = 8, T_v = 16, T_a = 32, T_O = 64, T_k = 128, T_m = 256, T_p = 512, T_f = 1024, T_C = 2048, T_ZSTD = 4096, T_NUM = 1 << 15 };
 enum { K_PATH, K_LINK, K_SIZE, K_MTIME, K_UID, K_GID, K_UNAME, K_GNAME, KEYS };
-static const char KEY[] = "path\0linkpath\0size\0mtime\0uid\0gid\0uname\0gname\0";
+ASH_TABLE(char) KEY[] = "path\0linkpath\0size\0mtime\0uid\0gid\0uname\0gname\0";
 
 typedef struct where { /* an operand, and the directory -C had come to */
     const char *name, *dir;
@@ -56,7 +57,7 @@ typedef struct tar {
     where *at;
     size_t pats_n, at_n;
     /* had: what was taken off in front. The rest is of the member that was read; ext: PAX, for all that follows and for the next one */
-    ash_buf path, spare, more, text, names, seen, dirs, shown[2], had[2], name, link, user[2], ext[2][KEYS];
+    ash_buf path, made /* the name for now of what comes to be `path` */, spare, more, text, names, seen, dirs, shown[2], had[2], name, link, user[2], ext[2][KEYS];
     unsigned has[2]; /* it stays behind the buffers: close_all */
     int side;
     char type;   /* as ls shows it; h a link, V a volume's name, S one with holes, ? not known */
@@ -73,6 +74,8 @@ typedef struct tar {
     size_t raw_n, out_at, out_n;
     uint64_t total;
     ash_stat self;
+    struct tar *twin; /* reads the same compressed archive once more, and knows this one: sound */
+    ash_in aside;
     size_t *chain, cut;
     int64_t mtime; /* --mtime */
     int zip, ended;
@@ -88,7 +91,8 @@ static void close_all(void *p) {
     tar *const t = (tar *)p;
     size_t i;
     ash_i_file_unref(t->f);
-    if (t->partial) ash_i_unlink(t->c->sh, ash_i_str(&t->path)); /* half a file is none */
+    ash_i_in_close(&t->aside);
+    if (t->partial) ash_i_unlink(t->c->sh, ash_i_str(&t->made)); /* half a file is none */
     for (i = offsetof(tar, path); i < offsetof(tar, has); i += sizeof(ash_buf)) ash_i_bfree((ash_buf *)(void *)((char *)p + i));
 #ifndef ASH_NO_PACK
     apack_zenc_free(t->ge);
@@ -101,7 +105,7 @@ static void steps(const tar *t, size_t bytes) {
     if (ash_i_tick(t->c->sh, 1) || ash_i_spend(t->c->sh, bytes)) ash_i_quit(t->c, 1);
 }
 static const char *shown(tar *t, const char *s) { /* good for this one and the next */
-    static const char C[] = "\a\b\t\n\v\f\r\\", E[] = "abtnvfr\\";
+    ASH_TABLE(char) C[] = "\a\b\t\n\v\f\r\\", E[] = "abtnvfr\\";
     ash_buf *b;
     size_t n = strlen(s), i;
     const char *p, *q;
@@ -127,12 +131,11 @@ static const char *shown(tar *t, const char *s) { /* good for this one and the n
 /* ------------------------------------------------------------------ messages */
 
 static void finish(tar *t);
+static int close_new(tar *t, int good, unsigned mode, int64_t mtime);
 ASH_NORETURN static void gone(tar *t) {
-    ash_i_file_unref(t->f);
-    t->f = NULL;
-    if (t->partial) ash_i_unlink(t->c->sh, t->path.p);
-    t->partial = 0;
+    if (t->partial) close_new(t, 0, 0, 0);
     finish(t);
+    if (t->twin) finish(t->twin);
     ash_i_err(t->c, "Error is not recoverable: exiting now");
     ash_i_quit(t->c, 2);
 }
@@ -195,6 +198,10 @@ static size_t some(tar *t, const char **p) { /* what is there to read; 0: the en
         *p = in->buf + in->at;
         return in->n - in->at;
     }
+}
+static void open_archive(tar *t) {
+    const int e = ash_i_in_open(t->c, &t->c->in, t->file);
+    if (e) cannot(t, "open", t->file, e), gone(t);
 }
 static void use(tar *t, size_t n) { *(t->zip ? &t->out_at : &t->c->in.at) += n; }
 static size_t take(tar *t, void *to, size_t n) { /* n bytes, or less at the end */
@@ -331,7 +338,7 @@ static int wanted(tar *t, const char *s) { /* it, or a directory it is in, is an
 
 /* ------------------------------------------------------------------ headers that are read */
 
-static const char OUT_OF_RANGE[] = "Damaged header in archive: a number is out of range";
+ASH_TABLE(char) OUT_OF_RANGE[] = "Damaged header in archive: a number is out of range";
 static int64_t number(tar *t, const uint8_t *p, size_t n) { /* octal, or GNU's binary one; blank: 0 */
     int64_t v = 0;
     size_t i = 0;
@@ -550,7 +557,7 @@ static void list(tar *t) {
 /* a part of a name that means something else than a name; before that: the whole name */
 static int unsafe(const char *s) {
 #if ASH_WIN
-    static const char DEVICE[] = "CON\0PRN\0AUX\0NUL\0CONIN$\0CONOUT$\0COM\0LPT\0";
+    ASH_TABLE(char) DEVICE[] = "CON\0PRN\0AUX\0NUL\0CONIN$\0CONOUT$\0COM\0LPT\0";
     char d[8];
     for (; *s; s += part(s), s += *s == '/') {
         const size_t n = part(s), k = strcspn(s, "./ ");
@@ -568,6 +575,28 @@ static int unsafe(const char *s) {
 #else
     return (IS_ALPHA(s[0]) && s[1] == ':') || strchr(s, '\\') != NULL;
 #endif
+}
+/* Before the first thing that is there is replaced, all of a compressed archive is read, for its checksum is at the end: when that
+ * is wrong, or anything on the way, all is over now. From a pipe it can be read once only. */
+static void turn(tar *v) { /* to the other one of two open archives */
+    char *const a = (char *)&v->c->in, *const b = (char *)&v->aside;
+    size_t i;
+    for (i = 0; i < sizeof v->aside; i++) {
+        const char c = a[i];
+        a[i] = b[i], b[i] = c;
+    }
+}
+static void sound(tar *t) {
+    tar *const v = t->twin;
+    const char *p;
+    size_t k;
+    if (!v) return;
+    t->twin = NULL;
+    turn(v);
+    open_archive(v);
+    start(v, t->zip);
+    while ((k = some(v, &p)) != 0) use(v, k);
+    turn(v);
 }
 static int look(tar *t, ash_buf *b, ash_stat *s) { return ash_i_stat(t->c->sh, ash_i_xstr(t->c, b), 0, s); }
 /* t->path: name below t->dir, its directories looked at, and made if make; 0 or E_*. How many parts there are: *parts */
@@ -598,14 +627,36 @@ static int way(tar *t, const char *name, int make, int *parts) {
     ash_i_xstr(t->c, b);
     return 0;
 }
-static int clear(tar *t, int parts) { /* there is to be nothing under that name; 0 or E_* */
+static int spot(tar *t, int parts) { /* t->made: t->path, or a new name beside it when something is there; 0 or E_* */
+    ash_buf *const b = &t->made;
     ash_stat s;
     const int e = look(t, &t->path, &s);
     if (!parts) return E_ISDIR;
-    if (e) return e == E_NOENT ? 0 : e;
-    if (t->o & T_k) return E_EXIST;
-    if (s.type == 'd') return ash_i_rmdir(t->c->sh, t->path.p) ? E_EXIST : 0; /* an empty one goes, as with GNU tar */
-    return ash_i_unlink(t->c->sh, t->path.p);
+    if (e && e != E_NOENT) return e;
+    if (!e && t->o & T_k) return E_EXIST;
+    if (!e) sound(t);
+    b->n = 0;
+    ash_i_put(b, t->path.p, e ? t->path.n : (size_t)(ash_i_base(t->path.p) - t->path.p));
+    if (!e) ash_i_puts(b, ".tar.XXXXXXXX");
+    ash_i_xstr(t->c, b);
+    return e ? 0 : ash_i_mktemp(t->c->sh, ash_i_xdup(t->c, b->p, b->n), 0, 1, b);
+}
+static int settle(tar *t, int dir) { /* t->made is complete, and gets its name; 0 or E_* */
+    ash_shell *const sh = t->c->sh;
+    ash_stat s;
+    int e = 0;
+    if (!strcmp(t->made.p, t->path.p)) return 0;
+    if (!look(t, &t->path, &s) && s.type == 'd' && ash_i_rmdir(sh, t->path.p)) e = E_EXIST; /* an empty one goes, as with GNU tar */
+    if (dir) ash_i_unlink(sh, t->path.p);
+    if (!e) e = ash_i_rename(sh, t->made.p, t->path.p);
+    if (e) ash_i_unlink(sh, t->made.p), ash_i_rmdir(sh, t->made.p);
+    return e;
+}
+static int place(tar *t, int parts, int type, const char *to, unsigned mode) { /* a directory, a symbolic or a hard link; 0 or E_* */
+    ash_shell *const sh = t->c->sh;
+    int e = spot(t, parts);
+    if (!e) e = type == 'd' ? ash_i_mkdir(sh, t->made.p, mode) : type == 'l' ? ash_i_symlink(sh, to, t->made.p) : ash_i_link(sh, to, t->made.p);
+    return e ? e : settle(t, type == 'd');
 }
 /* A symbolic link t->path to `to`: 1 when it would lead out of t->dir, now or once directories are links */
 static int leads_out(tar *t, const char *to) {
@@ -635,7 +686,7 @@ static int leads_out(tar *t, const char *to) {
             if (!look(t, b, &s) && s.type == 'l') { /* go on where that one leads */
                 ash_buf *const x = &t->text;
                 x->n = 0;
-                if (ash_i_readlink(t->c->sh, b->p, x)) return 1;
+                if (has_up(p + n) || ash_i_readlink(t->c->sh, b->p, x)) return 1; /* a .. behind a name: that depends on what the name is */
                 ash_i_putc(x, '/');
                 ash_i_puts(x, p + n);
                 ash_i_xstr(t->c, x);
@@ -676,23 +727,24 @@ static void refuse(tar *t, const char *name, const char *to, const char *why) {
 }
 static int open_new(tar *t, const char *name, unsigned mode) { /* t->f: a new file of that name; 0 or E_* */
     int parts, e = way(t, name, 1, &parts);
-    if (!e) e = clear(t, parts);
-    if (!e) e = ash_i_open(t->c->sh, t->path.p, HOW_WRITE | HOW_CREATE | HOW_EXCL, mode & 0777, &t->f);
+    if (!e) e = spot(t, parts);
+    if (!e) e = ash_i_open(t->c->sh, t->made.p, HOW_WRITE | HOW_CREATE | HOW_EXCL, mode & 0777, &t->f);
     t->partial = !e;
     return e;
 }
-static void close_new(tar *t, int good, unsigned mode, int64_t mtime) {
+static int close_new(tar *t, int good, unsigned mode, int64_t mtime) { /* 0 or E_*; what is not good goes */
     ash_i_file_unref(t->f);
     t->f = NULL, t->partial = 0;
-    if (good) attributes(t, t->path.p, mode, mtime);
-    else ash_i_unlink(t->c->sh, t->path.p);
+    if (!good) return ash_i_unlink(t->c->sh, t->made.p), 0;
+    attributes(t, t->made.p, mode, mtime);
+    return settle(t, 0);
 }
 static int new_dir(tar *t, const char *name, unsigned mode, int64_t mtime, int *made) {
     ash_stat s;
     later d;
     int parts, e = way(t, name, 1, &parts);
     *made = !e && parts && (look(t, &t->path, &s) || s.type != 'd');
-    if (*made && !(e = clear(t, parts))) e = ash_i_mkdir(t->c->sh, t->path.p, (mode & 0777) | 0700);
+    if (*made) e = place(t, parts, 'd', NULL, (mode & 0777) | 0700);
     if (e || (!*made && t->o & T_k)) return e;
     memset(&d, 0, sizeof d);
     d.dir = t->dir, d.mtime = mtime, d.mode = mode, d.n = strlen(name) + 1;
@@ -702,13 +754,12 @@ static int new_dir(tar *t, const char *name, unsigned mode, int64_t mtime, int *
     ash_i_xstr(t->c, &t->dirs);
     return 0;
 }
-static const char OUTSIDE[] = "it leads out of the directory";
+ASH_TABLE(char) OUTSIDE[] = "it leads out of the directory";
 static const char *new_link(tar *t, const char *name, const char *to) { /* a symbolic one: NULL, or why not */
     int parts, e = way(t, name, 1, &parts);
     if (!e && strlen(to) > MAX_NAME) e = E_NAMETOOLONG;
     if (!e && (!*to || leads_out(t, to))) return OUTSIDE;
-    if (!e) e = clear(t, parts);
-    if (!e) e = ash_i_symlink(t->c->sh, to, t->path.p);
+    if (!e) e = place(t, parts, 'l', to, 0);
     if (e == E_NOMEM) ash_i_xoom(t->c);
     return e ? ash_i_errstr(e) : NULL;
 }
@@ -722,7 +773,6 @@ static const char *stripped(const tar *t, const char *s) { /* "": not so many pa
 }
 static void unpack(tar *t) {
     ash_call *const c = t->c;
-    ash_shell *const sh = c->sh;
     const int64_t far = INT64_MAX / NS_IN_S - 1, mtime = (t->sec > far ? far : t->sec < -far ? -far : t->sec) * NS_IN_S + t->nsec;
     const char *name = stripped(t, safer(t, t->name.p, 0)), *to = NULL, *why = NULL;
     ash_stat s, was;
@@ -768,14 +818,14 @@ static void unpack(tar *t) {
             ash_i_xstr(c, &t->names);
             if ((e = way(t, name, 1, &parts)) != 0) break;
             if (!strcmp(t->names.p, t->path.p) || (!look(t, &t->path, &was) && was.dev == s.dev && was.ino == s.ino && s.dev | s.ino)) break; /* it is that file */
-            if (!(e = clear(t, parts))) e = ash_i_link(sh, t->names.p, t->path.p);
+            e = place(t, parts, 'h', t->names.p, 0);
             break;
         case '-': case '?':
             if ((e = open_new(t, name, t->mode)) != 0) break;
             e = data(t, t->f, 0);
-            close_new(t, !e, t->mode, mtime);
             if (e) cannot(t, "write", name, e);
-            return;
+            e = close_new(t, !e, t->mode, mtime);
+            break;
         default: e = E_NOTSUP; break; /* devices and FIFOs are not for an archive to make */
     }
     if (e == E_NOMEM) ash_i_xoom(c);
@@ -786,7 +836,7 @@ static void read_archive(tar *t) {
     const char *p;
     size_t i;
     int e, zip = 0;
-    if ((e = ash_i_in_open(c, &c->in, t->file)) != 0) cannot(t, "open", t->file, e), gone(t);
+    open_archive(t);
     if (IS_TTY(c->in.f)) FATAL(t, "Refusing to read archive contents from terminal (missing -f option?)");
     while (c->in.n < 4 && ash_i_fill(&c->in)) {
     }
@@ -800,6 +850,11 @@ static void read_archive(tar *t) {
         FATAL(t, "%s: not in %s format", shown(t, t->file), p);
     }
     start(t, zip);
+    if (zip && c->in.f->seek && strcmp(t->file, "-")) {
+        t->twin = (tar *)ash_i_xnew(c, sizeof *t);
+        t->twin->c = c, t->twin->o = t->o, t->twin->file = t->file, t->twin->twin = t;
+        ash_i_later(c, close_all, t->twin);
+    }
     while (next(t)) {
         const ash_mark m = ash_i_mark(&c->sh->mem);
         if (wanted(t, safer(t, t->name.p, 0))) t->o & T_t ? list(t) : unpack(t);
@@ -1019,7 +1074,7 @@ static void write_archive(tar *t) {
     size_t i;
     if (!t->at_n) c->bad = 2, ash_i_misuse(c, "Cowardly refusing to create an empty archive");
     for (i = n; t->o & T_a && !zip && i && t->file[i - 1] != '/'; i--) {
-        static const char SUFFIX[] = ".gz\0.tgz\0.taz\0.zst\0.tzst\0.bz2\0.tz2\0.tbz2\0.tbz\0.lz\0.lzma\0.tlz\0.lzo\0.xz\0.txz\0.Z\0.taZ\0";
+        ASH_TABLE(char) SUFFIX[] = ".gz\0.tgz\0.taz\0.zst\0.tzst\0.bz2\0.tz2\0.tbz2\0.tbz\0.lz\0.lzma\0.tlz\0.lzo\0.xz\0.txz\0.Z\0.taZ\0";
         const int k = ash_i_index(SUFFIX, t->file + i - 1, n - i + 1);
         if (k > 4) FATAL(t, "%s: This compression is not supported", shown(t, t->file));
         if (k >= 0) zip = k > 2 ? 2 : 1;
@@ -1061,7 +1116,7 @@ static void operand(tar *t, char *name, const char *dir) {
     t->at[t->at_n++] = w;
 }
 int ash_i_bi_tar_(ash_call *c) {
-    static const char LONG[] = "create=c,extract=x,get=x,list=t,gzip=z,gunzip=z,ungzip=z,verbose=v,auto-compress=a,to-stdout=O,keep-old-files=k,touch=m,preserve-permissions=p,"
+    ASH_TABLE(char) LONG[] = "create=c,extract=x,get=x,list=t,gzip=z,gunzip=z,ungzip=z,verbose=v,auto-compress=a,to-stdout=O,keep-old-files=k,touch=m,preserve-permissions=p,"
                                "same-permissions=p,file=f,directory=C,zstd=\1,strip-components=\2,exclude=\3,numeric-owner=\4,mtime=\5";
     tar *const t = (tar *)ash_i_xnew(c, sizeof *t);
     ash_shell *const sh = c->sh;
@@ -1477,7 +1532,7 @@ again:
     if ((err = open_new(t, name, 0600)) != 0) goto bad;
     if (!z->quiet) ash_i_outf(c, "%s: %-22s  ", method ? "  inflating" : " extracting", shown(t, full));
     why = expand(z, e, NULL);
-    close_new(t, !why, mode, mtime);
+    if ((err = close_new(t, !why, mode, mtime)) != 0) why = ash_i_errstr(err);
     if (why && z->quiet) TELL(z, WRONG, "%-22s  %s", shown(t, full), why);
     else if (why) TELL(z, WRONG, " %s", why);
     else if (!z->quiet) ash_i_outc(c, '\n');

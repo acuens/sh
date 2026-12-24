@@ -42,7 +42,7 @@ MAX_MACOS=425000
 MACOS_MIN=12.0
 GLIBC_MAX=2.34
 DEP=build/_deps/acuens-pack-v1.0.0
-WARN=(-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off -Iinclude -Isrc "-I$DEP/include")
+WARN=(-std=c99 -O2 -Wall -Wextra -Wpedantic -Wc++-compat -Werror -ffp-contract=off -Iinclude -Isrc "-I$DEP/include")
 LIB_SRC=(src/ash_util.c src/ash_vars.c src/ash_parse.c src/ash_arith.c src/ash_glob.c src/ash_expand.c src/ash_eval.c src/ash_pipe.c
     src/ash_os.c src/ash_api.c src/ash_regex.c src/ash_builtins_sh.c src/ash_builtins_sys.c src/ash_builtins_fs.c src/ash_builtins_text.c
     src/ash_builtins_pack.c src/ash_find.c src/ash_sed.c src/ash_diff.c src/ash_rg.c src/ash_jq.c src/ash_awk.c src/ash_tar.c src/ash_edit.c src/ash_start.c src/ash_tool.c

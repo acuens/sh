@@ -19,7 +19,7 @@ void _pei386_runtime_relocator(void) {}
 #include <unistd.h>
 #endif
 
-static const char USAGE[] =
+ASH_TABLE(char) USAGE[] =
     "acuens-sh " ASH_VERSION " - a POSIX shell with its tools built in\n"
     "\n"
     "  acuens-sh [OPTION]... -c COMMAND [NAME [ARGUMENT]...]\n"
@@ -281,20 +281,20 @@ static double run_trial(ash_shell *sh, const char *text, double count, int *bad)
     return count ? best : 1 / (best + 1e-12);
 }
 static int bench(int json) {
-    static const char T[] = /* name, script, unit */
-        "commands\0" "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done\0" "commands/s\0"
-        "subshells\0" "for ((i=0;i<10000;i++)); do (:); done\0" "subshells/s\0"
-        "substitutions\0" "for ((i=0;i<10000;i++)); do x=$(echo a); done\0" "substitutions/s\0"
-        "pipelines\0" "for ((i=0;i<2000;i++)); do echo a | cat | cat; done\0" "pipelines/s\0"
-        "pipe\0" "yes 0123456789abcdef0123456789abcdef | head -c 268435456 | cat | wc -c\0" "MB/s\0"
-        "filter\0" "seq 1 1000000 | grep 7 | sort -rn | uniq | wc -l\0" "lines/s\0"
+    ASH_TABLE(char) T[] = /* name, script, unit */
+        "commands\0" "i=0;while [ $i -lt 100000 ];do i=$((i+1));done\0" "commands/s\0"
+        "subshells\0" "for ((i=0;i<10000;i++));do (:);done\0" "subshells/s\0"
+        "substitutions\0" "for ((i=0;i<10000;i++));do x=$(echo a);done\0" "substitutions/s\0"
+        "pipelines\0" "for ((i=0;i<2000;i++));do echo a|cat|cat;done\0" "pipelines/s\0"
+        "pipe\0" "yes 0123456789abcdef0123456789abcdef|head -c 268435456|cat|wc -c\0" "MB/s\0"
+        "filter\0" "seq 1000000|grep 7|sort -rn|uniq|wc -l\0" "lines/s\0"
         /* from here on in a directory with 1,000 files in 20 others. The first is the gate */
-        "tree\0" "find . -name '*.c' | grep -v test | sort | wc -l\0" "us\0"
+        "tree\0" "find . -name '*.c'|grep -v test|sort|wc -l\0" "us\0"
         "rg\0" "rg -n 'int [a-z]+_9[0-9]*' d*\0" "us\0"
-        "jq\0" "jq -c 'select(.n % 7 == 0) | {id, name: .user.name}' j\0" "us\0"
-        "awk\0" "awk '{n[$1] += $2; c[$1]++} END {for (k in n) print k, n[k] / c[k]}' a\0" "us\0"
-        "tar\0" "tar czf t d1 d2 && mkdir x && tar xzf t -C x && rm -r x\0" "us\0";
-    static const double N[] = {200000, 10000, 10000, 2000, 268.435456, 1000000}; /* of those before the gate */
+        "jq\0" "jq -c 'select(.n%7==0)|{id,name:.user.name}' j\0" "us\0"
+        "awk\0" "awk '{n[$1]+=$2;c[$1]++}END{for(k in n)print k,n[k]/c[k]}' a\0" "us\0"
+        "tar\0" "tar czf t d1 d2&&mkdir x&&tar xzf t -C x&&rm -r x\0" "us\0";
+    ASH_TABLE(double) N[] = {200000, 10000, 10000, 2000, 268.435456, 1000000}; /* of those before the gate */
     enum { TREE = COUNT(N), GATE_US = 15000 };
     const char *name = T, *text, *unit;
     int64_t us = 0;
@@ -313,16 +313,16 @@ static int bench(int json) {
         double v;
         text = name + strlen(name) + 1, unit = text + strlen(text) + 1;
         if (i == TREE)
-            bad |= ash_eval(sh, "d=$(mktemp -d) && [ -d \"$d\" ] && cd \"$d\" && mkdir d{1..20} && for i in {1..20}; do for j in {1..25}; do s=\"int f_$i$j(void) {\n    return $i * $j;\n}\n\"; "
-                            "printf \"$s$s$s$s\" >d$i/f$j.c; printf \"$s\" >d$i/test$j.c; done; done; "
-                            "seq 10000 | sed 's/.*/{\"id\":&,\"n\":&,\"user\":{\"name\":\"user &\",\"tags\":[\"a\",\"b\"]},\"ok\":true}/' >j; seq 100000 | sed 's/.*\\(.\\)$/key\\1 &/' >a", ASH_NTS) != 0;
+            bad |= ash_eval(sh, "d=$(mktemp -d)&&[ -d \"$d\" ]&&cd \"$d\"&&mkdir d{1..20}&&for i in {1..20};do for j in {1..25};do s=\"int f_$i$j(void) {\n    return $i * $j;\n}\n\";"
+                            "printf \"$s$s$s$s\" >d$i/f$j.c;printf \"$s\" >d$i/test$j.c;done;done;"
+                            "seq 10000|sed 's/.*/{\"id\":&,\"n\":&,\"user\":{\"name\":\"user &\",\"tags\":[\"a\",\"b\"]},\"ok\":true}/' >j;seq 100000|sed 's/.*\\(.\\)$/key\\1 &/' >a", ASH_NTS) != 0;
         v = run_trial(sh, text, i < TREE ? N[i] : 0, &bad);
         if (i == TREE) us = (int64_t)v;
         ash_i_fmt(&b, json ? "%s\"%s\":{\"value\":%l,\"unit\":\"%s\"}" : "%s%s: %l %s", json && i ? "," : "", name, (int64_t)v, unit);
         if (!json) ash_i_fmt(&b, i == TREE ? " (at most %d)\n" : "\n", GATE_US);
         m.out_n = m.err_n = 0;
     }
-    if (ash_get_var(sh, "d") && *ash_get_var(sh, "d")) bad |= ash_eval(sh, "cd / && rm -r \"$d\"", ASH_NTS) != 0;
+    if (ash_get_var(sh, "d") && *ash_get_var(sh, "d")) bad |= ash_eval(sh, "cd /&&rm -r \"$d\"", ASH_NTS) != 0;
     if (json) ash_i_fmt(&b, "},\"tree_max_us\":%d,\"gates_met\":%s}\n", GATE_US, us <= GATE_US ? "true" : "false");
     else ash_i_puts(&b, us <= GATE_US ? "all gates met\n" : "gate missed\n");
     ash_set_io(sh, NULL);
@@ -376,7 +376,7 @@ static int run(int argc, char **argv) {
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1] == '-' && argv[i][2]; i++) {
         const char *a = argv[i] + 2;
         if (!strcmp(a, "version")) {
-            static const char V[] = "acuens-sh " ASH_VERSION "\n";
+            ASH_TABLE(char) V[] = "acuens-sh " ASH_VERSION "\n";
             say(1, V, sizeof V - 1);
             return 0;
         }
@@ -410,7 +410,7 @@ static int run(int argc, char **argv) {
         } else if (!strcmp(a, "noprofile")) {
             how |= START_NOPROFILE;
         } else if (strcmp(a, "posix")) {
-            static const char M[] = "acuens-sh: no such option, see --help: ";
+            ASH_TABLE(char) M[] = "acuens-sh: no such option, see --help: ";
             say(2, M, sizeof M - 1);
             say(2, argv[i], strlen(argv[i]));
             say(2, "\n", 1);
@@ -423,7 +423,7 @@ static int run(int argc, char **argv) {
     sh->fam->owner = 1, sh->fam->start = how;
     if (json) x = ash_i_exec_new(sh, (size_t)MIN(most, ASH_EXEC_OUTPUT_MOST), (int64_t)MIN(ms, INT64_MAX));
     else if (sh->fd[0] && IS_TTY(sh->fd[0])) edit = term_new(&t, sh);
-    if (json && !x) return say(2, "acuens-sh: out of memory\n", 25), 2;
+    if (json && !x) return ash_close(sh), say(2, "acuens-sh: out of memory\n", 25), 2;
     g_shell = sh;
     catch_signals();
     ash_i_block_pipe_signal(saved, 1);

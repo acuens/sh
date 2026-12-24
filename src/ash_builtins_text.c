@@ -499,7 +499,7 @@ typedef struct number { /* of any length: the digits in front of the point witho
     int neg, unit;
 } number;
 static number num_of(line l) {
-    static const char U[] = "KMGTPEZY";
+    ASH_TABLE(char) U[] = "KMGTPEZY";
     const char *s = skip_blank(l.s, l.s + l.n), *const e = l.s + l.n, *u;
     number r;
     r.neg = s < e && *s == '-', r.unit = 0;
@@ -575,7 +575,7 @@ FN(sort) {
         const char *const from = p;
         unsigned how = 0;
         ash_i_xgrow(c, &s.k, (size_t)s.n, sizeof *k);
-        k = memset(&s.k[s.n++], 0, sizeof *k);
+        k = (key *)memset(&s.k[s.n++], 0, sizeof *k);
         p = key_part(p, &k->f1, &k->c1, &k->how);
         if (*p == ',') {
             p = key_part(p + 1, &k->f2, &k->c2, &how);
@@ -712,7 +712,7 @@ FN(cut) {
 /* ------------------------------------------------------------------ tr */
 
 static int tr_byte(const char **p) {
-    static const char FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
+    ASH_TABLE(char) FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
     const char *q;
     int ch = (uint8_t)*(*p)++, i;
     if (ch != '\\' || !**p) return ch;

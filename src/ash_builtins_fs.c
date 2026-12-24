@@ -94,7 +94,7 @@ static void walk_all(ash_call *c, void (*fn)(void *, const ash_ent *), void *ctx
 }
 
 void ash_i_modestr(const ash_stat *st, char s[11]) {
-    static const char B[] = "rwxrwxrwx";
+    ASH_TABLE(char) B[] = "rwxrwxrwx";
     int i;
     s[0] = st->type == 'f' ? '-' : st->type ? st->type : '?';
     for (i = 0; i < 9; i++) s[i + 1] = st->mode >> (8 - i) & 1 ? B[i] : '-';
@@ -104,7 +104,7 @@ void ash_i_modestr(const ash_stat *st, char s[11]) {
     s[10] = 0;
 }
 int ash_i_mode(const char *s, unsigned old, int dir, unsigned mask, unsigned *mode) {
-    static const char WHO[] = "ogua", WHAT[] = "xwrXst";
+    ASH_TABLE(char) WHO[] = "ogua", WHAT[] = "xwrXst";
     static const unsigned OF[] = {01007, 02070, 04700, 07777}, BITS[] = {0111, 0222, 0444, 0, 06000, 01000};
     unsigned m = old & 07777;
     const char *q;
@@ -198,7 +198,7 @@ int ash_i_filevercmp(const char *a, size_t an, const char *b, size_t bn) {
 }
 
 int ash_i_mktemp(ash_shell *sh, const char *tmpl, int dir, int dry, ash_buf *out) {
-    static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    ASH_TABLE(char) A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     size_t n = strlen(tmpl), at, k = 0;
     int tries, e = E_EXIST;
     while (n && tmpl[n - 1] != 'X' && tmpl[n - 1] != '/' && !(ASH_WIN && tmpl[n - 1] == '\\')) n--; /* a suffix may follow */
@@ -837,8 +837,8 @@ static void octal(ash_buf *b, unsigned v, int shift) { /* digits of 1 << shift *
     ash_i_putc(b, "0123456789abcdef"[v & ((1u << shift) - 1)]);
 }
 static void stat_fmt(ash_call *c, const char *f, const char *name, const ash_stat *s) {
-    static const char TYPES[] = "fdlpsbc", *const NAMES = "regular file\0directory\0symbolic link\0fifo\0socket\0block special file\0character special file\0";
-    static const uint16_t RAW[] = {0100000, 040000, 0120000, 010000, 0140000, 060000, 020000};
+    ASH_TABLE(char) TYPES[] = "fdlpsbc", *const NAMES = "regular file\0directory\0symbolic link\0fifo\0socket\0block special file\0character special file\0";
+    ASH_TABLE(uint16_t) RAW[] = {0100000, 040000, 0120000, 010000, 0140000, 060000, 020000};
     const int kind = (int)(strchr(TYPES, s->type) - TYPES);
     ash_buf *const v = ash_i_xbuf(c);
     for (; *f; f++) {

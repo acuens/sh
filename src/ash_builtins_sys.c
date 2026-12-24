@@ -372,12 +372,12 @@ FN(xargs) {
 
 /* ------------------------------------------------------------------ date */
 
-static const char WD[] = "Sunday\0Monday\0Tuesday\0Wednesday\0Thursday\0Friday\0Saturday\0";
-static const char MO[] = "January\0February\0March\0April\0May\0June\0July\0August\0September\0October\0November\0December\0";
+ASH_TABLE(char) WD[] = "Sunday\0Monday\0Tuesday\0Wednesday\0Thursday\0Friday\0Saturday\0";
+ASH_TABLE(char) MO[] = "January\0February\0March\0April\0May\0June\0July\0August\0September\0October\0November\0December\0";
 
 void ash_i_date(ash_buf *b, const char *f, const ash_tm *t, int64_t ns) {
-    static const char LONG[] = "FTXRDxrc", *const IS = "%Y-%m-%d\0%H:%M:%S\0%H:%M:%S\0%H:%M\0%m/%d/%y\0%m/%d/%y\0%I:%M:%S %p\0%a %b %e %H:%M:%S %Y\0";
-    static const char NUM[] = "YGCygmdeHkIlMSjquwUWVs", WIDTH[] = "1122222222222231112221";
+    ASH_TABLE(char) LONG[] = "FTXRDxrc", *const IS = "%Y-%m-%d\0%H:%M:%S\0%H:%M:%S\0%H:%M\0%m/%d/%y\0%m/%d/%y\0%I:%M:%S %p\0%a %b %e %H:%M:%S %Y\0";
+    ASH_TABLE(char) NUM[] = "YGCygmdeHkIlMSjquwUWVs", WIDTH[] = "1122222222222231112221";
     const int64_t secs = ns / NS_IN_S - (ns % NS_IN_S < 0), day = ash_i_days(t->year, t->mon, t->day) - (t->wday + 6) % 7 + 3;
     const int mon = (t->wday + 6) % 7, h = (t->hour + 11) % 12 + 1;
     int iso, m, d;
@@ -500,7 +500,7 @@ int ash_i_when(ash_shell *sh, const char *s, int utc, int64_t *out) {
     return 1;
 }
 FN(date) {
-    static const char KIND[] = "dhmsn";
+    ASH_TABLE(char) KIND[] = "dhmsn";
     const unsigned o = ash_i_opts(c, "ud:r:I?R", "utc=u,universal=u,date=d,reference=r,iso-8601=I,rfc-email=R");
     const char *fmt = o & 16 ? "%a, %d %b %Y %H:%M:%S %z" : "%a %b %e %H:%M:%S %Z %Y", *k;
     int64_t ns = c->sh->fam->flags & ASH_SANDBOX ? 0 : ash_i_now();
@@ -529,7 +529,7 @@ FN(date) {
 /* ------------------------------------------------------------------ about this system */
 
 FN(uname) {
-    static const char ORDER[] = "snrvmo";
+    ASH_TABLE(char) ORDER[] = "snrvmo";
     unsigned o = ash_i_opts(c, "snrvmoapi", "all=a,kernel-name=s,nodename=n,kernel-release=r,kernel-version=v,machine=m,operating-system=o,processor=p,hardware-platform=i");
     int i, any = 0;
     if (c->argc) ash_i_misuse(c, "extra operand '%s'", c->argv[0]);
@@ -665,7 +665,7 @@ static char *operand(ash_call *c) {
     return ash_i_xdup(c, s, strlen(s));
 }
 static char *expr(ash_call *c, int level) {
-    static const char OPS[] = "|\0&\0<\0<=\0=\0==\0!=\0>=\0>\0+\0-\0*\0/\0%\0:\0", LEVEL[] = "\1\2\3\3\3\3\3\3\3\4\4\5\5\5\6";
+    ASH_TABLE(char) OPS[] = "|\0&\0<\0<=\0=\0==\0!=\0>=\0>\0+\0-\0*\0/\0%\0:\0", LEVEL[] = "\1\2\3\3\3\3\3\3\3\4\4\5\5\5\6";
     char *a, *b;
     int k, r;
     int64_t p, q, v;

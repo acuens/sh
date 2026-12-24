@@ -180,7 +180,7 @@ void ash_i_out(ash_call *c, const void *p, size_t n) {
 }
 
 int ash_i_color(ash_call *c, const char *when) {
-    static const char WHEN[] = "auto\0tty\0if-tty\0never\0no\0none\0always\0yes\0force\0";
+    ASH_TABLE(char) WHEN[] = "auto\0tty\0if-tty\0never\0no\0none\0always\0yes\0force\0";
     const ash_file *const f = c->to ? c->to : c->sh->fd[1];
     const int k = when ? ash_i_index(WHEN, when, strlen(when)) : 0;
     const char *s;
@@ -214,7 +214,7 @@ int ash_call_error(ash_call *c, const void *p, size_t n) {
  * arguments behind it (0, 1) it took; -1: it uses arg up. */
 static int option(ash_call *c, const char *spec, int ch, char *arg, char *next, const char *name) {
     unsigned bit = 1, group = 0, hit = 0;
-    int slot = 0, at = 0, how = 0, took = 0;
+    int slot = 0, at = 0, how = 0, took = 0, two = 0;
     for (; *spec; spec++) {
         if (*spec == '(' || *spec == ')') {
             if (*spec == ')' && hit & group) c->o &= ~group;
@@ -222,7 +222,7 @@ static int option(ash_call *c, const char *spec, int ch, char *arg, char *next, 
         } else if (strchr(":+@?", *spec)) {
             slot++;
         } else if (*spec != '^' && *spec != '-') {
-            if (*spec == ch) hit = bit, how = spec[1], at = slot;
+            if (*spec == ch) hit = bit, how = spec[1], at = slot, two = how == '+' && spec[2] == how;
             group |= bit, bit <<= 1;
         }
     }
@@ -242,7 +242,9 @@ static int option(ash_call *c, const char *spec, int ch, char *arg, char *next, 
         if (b->p[b->n - 1] == '\n') b->p[--b->n] = 0;
         arg = b->p, at--;
     }
-    if (how != ':' && how != '?' && c->oa[at]) {
+    if (two) {
+        if (c->oa[at] && c->oa[++at]) ash_i_die(c, "too many file label options"); /* the only one of this kind */
+    } else if (how != ':' && how != '?' && c->oa[at]) {
         ash_buf *b = ash_i_xbuf(c);
         ash_i_fmt(b, "%s\n%s", c->oa[at], arg);
         arg = ash_i_xstr(c, b);
@@ -253,7 +255,7 @@ static int option(ash_call *c, const char *spec, int ch, char *arg, char *next, 
 static int long_option(ash_call *c, const char *spec, const char *l, char *a, char *next) {
     char *eq = strchr(a, '=');
     const size_t n = eq ? (size_t)(eq - a) : strlen(a);
-    int found = 0, ch = 0;
+    int found = 0, ch = 0, took;
     if (eq) *eq++ = 0;
     while (*l) { /* a whole name, or the only one that starts so */
         const char *e = l;
@@ -274,7 +276,9 @@ static int long_option(ash_call *c, const char *spec, const char *l, char *a, ch
         ash_i_quit(c, 0);
     }
     if (found > 1) ash_i_misuse(c, "option '--%s' is ambiguous", a);
-    return option(c, spec, ch, eq, next, a) > 0;
+    took = option(c, spec, ch, eq, next, a) > 0;
+    if (eq) eq[-1] = '=';
+    return took;
 }
 unsigned ash_i_opts(ash_call *c, const char *spec, const char *longs) {
     char **v = c->argv;
@@ -410,7 +414,7 @@ static void unref(void *f) { ash_i_file_unref((ash_file *)f); }
 ash_file *ash_i_xopen(ash_call *c, const char *path, int how) {
     ash_file *f = NULL;
     const int e = ash_i_open(c->sh, path, how, 0666, &f);
-    if (e) return ash_i_err(c, "%s: %e", path, e), NULL;
+    if (e) return ash_i_err(c, "%s: %e", path, e), (ash_file *)NULL;
     ash_i_later(c, unref, f);
     return f;
 }

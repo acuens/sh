@@ -287,7 +287,7 @@ static int code_of(const uint16_t (*t)[2], unsigned e) { /* what the system call
 /* ================================================================== Windows */
 
 static int werr(DWORD e) {
-    static const uint16_t T[][2] = {
+    ASH_TABLE(uint16_t) T[][2] = {
         {ERROR_FILE_NOT_FOUND, E_NOENT}, {ERROR_PATH_NOT_FOUND, E_NOENT}, {ERROR_INVALID_DRIVE, E_NOENT}, {ERROR_BAD_NETPATH, E_NOENT},
         {ERROR_BAD_NET_NAME, E_NOENT}, {ERROR_INVALID_NAME, E_NOENT}, {ERROR_BAD_PATHNAME, E_NOENT}, {ERROR_NOT_READY, E_NOENT},
         {ERROR_MOD_NOT_FOUND, E_NOENT}, {ERROR_ACCESS_DENIED, E_ACCES}, {ERROR_CANNOT_MAKE, E_ACCES}, {ERROR_SHARING_VIOLATION, E_BUSY},
@@ -367,7 +367,7 @@ static FILETIME to_filetime(int64_t ns) {
 }
 
 /* .exe 0, .com 1, .cmd 2, .bat 3: these run by themselves; .sh 4, .py 5; -1 */
-static const char EXT[] = ".exe\0.com\0.cmd\0.bat\0.sh\0.py\0";
+ASH_TABLE(char) EXT[] = ".exe\0.com\0.cmd\0.bat\0.sh\0.py\0";
 static int ext_of(const char *path) {
     const char *const e = strrchr(ash_i_base(path), '.');
     char t[4];
@@ -622,7 +622,7 @@ out:
     return e;
 }
 int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
-    union {
+    union point {
         uint8_t b[16384];
         uint16_t h[8192];
         uint32_t w[4096];
@@ -631,7 +631,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
     DWORD got = 0;
     int e = open_there(sh, path, 0, FILE_FLAG_OPEN_REPARSE_POINT, &h);
     if (e) return e;
-    if (!(u = ash_i_alloc(sizeof *u))) {
+    if (!(u = (union point *)ash_i_alloc(sizeof *u))) {
         CloseHandle(h);
         return ash_i_oom(sh), E_NOMEM;
     }
@@ -1335,7 +1335,7 @@ static void mask_lock(int alone) {
 static void mask_unlock(int alone) { (void)A_ADD(&g_mask_users, alone ? 1 : -1); }
 
 static int perr(int e) {
-    static const uint16_t T[][2] = {
+    ASH_TABLE(uint16_t) T[][2] = {
         {EPERM, E_PERM}, {ENOENT, E_NOENT}, {EINTR, E_INTR}, {EBADF, E_BADF}, {EAGAIN, E_AGAIN}, {ENOMEM, E_NOMEM}, {EACCES, E_ACCES}, {EBUSY, E_BUSY},
         {EEXIST, E_EXIST}, {EXDEV, E_XDEV}, {ENOTDIR, E_NOTDIR}, {EISDIR, E_ISDIR}, {EINVAL, E_INVAL}, {EMFILE, E_MFILE}, {ENFILE, E_MFILE},
         {ETXTBSY, E_TXTBSY}, {EFBIG, E_FBIG}, {ENOSPC, E_NOSPC}, {ESPIPE, E_SPIPE}, {EROFS, E_ROFS}, {EMLINK, E_MLINK}, {EPIPE, E_PIPE},
@@ -1720,7 +1720,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     if (!e && posix_spawn_file_actions_addchdir_np(&fa, sh->cwd)) e = E_NOMEM;
     sigemptyset(&none);
     posix_spawnattr_setsigmask(&at, &none);
-    p->own_group = (A_GET(&sh->fam->own_groups) || !sh->fam->owner) && !(sh->fd[0] && IS_TTY(sh->fd[0])); /* a terminal is read only by its own group */
+    p->own_group = A_GET(&sh->fam->keep) || ((A_GET(&sh->fam->own_groups) || !sh->fam->owner) && !(sh->fd[0] && IS_TTY(sh->fd[0]))); /* a terminal is read only by its own group */
     if (p->own_group) {
         fl |= POSIX_SPAWN_SETPGROUP;
         posix_spawnattr_setpgroup(&at, 0);
@@ -2131,9 +2131,9 @@ int ash_i_untm(ash_shell *sh, const ash_tm *tm, int utc, int64_t *ns) {
 }
 
 #if ASH_WIN
-static const uint8_t SIGNO[T_COUNT] = {0, 1, 2, 3, 15, 0, 10, 12, 13};
+ASH_TABLE(uint8_t) SIGNO[T_COUNT] = {0, 1, 2, 3, 15, 0, 10, 12, 13};
 #else
-static const uint8_t SIGNO[T_COUNT] = {0, SIGHUP, SIGINT, SIGQUIT, SIGTERM, 0, SIGUSR1, SIGUSR2, SIGPIPE};
+ASH_TABLE(uint8_t) SIGNO[T_COUNT] = {0, SIGHUP, SIGINT, SIGQUIT, SIGTERM, 0, SIGUSR1, SIGUSR2, SIGPIPE};
 #endif
 int ash_i_signo(int t) { return SIGNO[t]; }
 

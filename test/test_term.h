@@ -319,6 +319,78 @@ static void at_home(void) {
 /* ------------------------------------------------------------------ what the program does before and after */
 
 static void put_all(void *ctx, const char *s, size_t n) { ash_i_put((ash_buf *)ctx, s, n); }
+static void program(void) {
+    static vt t;
+    static const char *const ENV_[] = {"PATH=/none", "HOME=/none", "HISTFILE=hist", "PS1=$ ", NULL};
+    ash_opts o = opts_of(0);
+    ash_shell *sh;
+    ash_term e;
+    ash_edit *ed;
+    ash_buf b = {0};
+    int64_t before, after;
+    int i;
+    /* --exec-json: nobody is at the terminal that standard input is, whoever wants to read it; a file it stays */
+    for (i = 0; i < 2; i++) {
+        ash_exec *x;
+        if (!CHECK(!ash_open(&sh, &o) && !ash_eval(sh, "echo line >f; exec <f", ASH_NTS))) return;
+        A_SET(&sh->fd[0]->tty, i);
+        x = ash_i_exec_new(sh, 100, 60000);
+        if (CHECK(x != NULL)) {
+            CHECK(sh->fd[0] && sh->fd[0]->kind == (i ? F_NULL : F_OS) && !IS_TTY(sh->fd[0]));
+            CHECK(A_GET(&sh->fam->keep) && A_GET(&sh->fam->own_groups) == 1); /* what is started then can be ended with all that it starts */
+            b.n = 0;
+            CHECK(ash_i_exec_end(x, ash_eval(sh, "read x; echo \"$? $x\"; cat", ASH_NTS), put_all, &b) == 0);
+            CHECK(strstr(ash_i_str(&b), i ? "\"stdout\":\"1 \\n\"" : "\"stdout\":\"0 line\\n\"") != NULL);
+            CHECK(!ash_set_io(sh, NULL));
+            ash_i_exec_free(x);
+        }
+        CHECK(!ash_eval(sh, "exec <&-; rm f", ASH_NTS));
+        ash_close(sh);
+    }
+    ash_i_bfree(&b);
+    /* no memory for it, first or last: the program says so (twice here), and gives back all it took */
+    for (i = 0; i < 2; i++) {
+        static const char *const NONE_[] = {NULL};
+        char a[4][16] = {"acuens-sh", "--exec-json", "--timeout=60000", "-c"}, c[] = "echo never", *v[6] = {a[0], a[1], a[2], a[3], c, NULL};
+        int64_t calls, opened, all;
+        ash_exec *x;
+        ash_opts_init(&o);
+        o.arg0 = a[0], o.allow = NONE_;
+        ash_i_alloc_stats(&before, &calls);
+        if (!CHECK(!ash_open(&sh, &o))) return;
+        ash_i_alloc_stats(NULL, &opened);
+        CHECK((x = ash_i_exec_new(sh, ASH_EXEC_OUTPUT, 60000)) != NULL);
+        ash_i_alloc_stats(NULL, &all);
+        ash_i_exec_end(x, 0, put_all, &b);
+        ash_i_bfree(&b);
+        CHECK(!ash_set_io(sh, NULL));
+        ash_i_exec_free(x);
+        ash_close(sh);
+        ash_i_alloc_stats(&after, NULL);
+        CHECK(after == before && all > opened);
+        ash_i_alloc_fail_at((i ? all - 1 : opened) - calls);
+        CHECK(cli_run(5, v) == 2);
+        ash_i_alloc_fail_at(-1);
+        ash_i_alloc_stats(&after, NULL);
+        CHECK(after == before);
+    }
+    /* a job looks at the history while it is read from its file */
+    o = opts_of(0), o.env = ENV_;
+    if (!CHECK(!ash_open(&sh, &o))) return;
+    memset(&t, 0, sizeof t);
+    t.cols = 80, t.rows = 5, t.how = '.', t.in = "echo\r", t.n = 5, t.sh = sh;
+    e.ctx = &t, e.key = vt_key, e.show = vt_show, e.size = vt_size, e.raw = vt_raw;
+    if (CHECK((ed = ash_i_edit_new(sh, &e)) != NULL)) {
+        CHECK(!ash_eval(sh, "for ((i = 0; i < 9000; i++)); do echo echo $i; done >hist; while ! [ -e end ]; do history 1 >n; done & while ! [ -e n ]; do :; done", ASH_NTS));
+        CHECK(ash_i_edit_line(sh, ed, &b, 0) == 1 && !strcmp(ash_i_str(&b), "echo\n"));
+        CHECK(!ash_eval(sh, ": >end; wait; history 2 >n; [ \"$(<n)\" = $' 9000  echo 8999\\n 9001  echo' ]; i=$?; rm end n; (exit $i)", ASH_NTS));
+        ash_i_edit_line(sh, ed, NULL, -1);
+        ash_i_edit_free(ed);
+        CHECK(!ash_eval(sh, "rm hist", ASH_NTS));
+    }
+    ash_i_bfree(&b);
+    ash_close(sh);
+}
 static int64_t scene(int i, const char *const *env) { /* how many blocks of memory it asked for */
     static const char K0[] = "alias e='echo '\rcd t\re {a,b}\r\"x y\r\"\recho '\x1b[A" UP DOWN "\x15" "ec\t x al\t\t\r" "\x12" "ec \x12\r" "z sub\rz -l\rz -c\r\x1b[200~echo a\rcd ..\x1b[201~\rt/sub\rhistory 3\r";
     static const char K1[] = "for i in \xe4\xb8\xad 'a b'; do echo \"$i ${HOME} $(echo x | cat)\" >f; done # c\recho $i\x1b\r\xc3\xa9\x01\x05\x0b\x19\x1b" "b\x1b" "d" UP "\x0c" "history -c\recho \t\t\x07\x03" "un\tx=y z\r";

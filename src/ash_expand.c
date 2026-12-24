@@ -88,8 +88,8 @@ static int64_t num(ex *x, const ash_word *w) {
 /* ------------------------------------------------------------------ what a name stands for */
 
 static const char *flags(ash_shell *sh) { /* $- */
-    static const char F[] = "aefhinuvxBCc";
-    static const uint16_t BIT[] = {O_ALLEXPORT, O_ERREXIT, O_NOGLOB, 0, 0, O_NOEXEC, O_NOUNSET, O_VERBOSE, O_XTRACE, 0, O_NOCLOBBER, 0};
+    ASH_TABLE(char) F[] = "aefhinuvxBCc";
+    ASH_TABLE(uint16_t) BIT[] = {O_ALLEXPORT, O_ERREXIT, O_NOGLOB, 0, 0, O_NOEXEC, O_NOUNSET, O_VERBOSE, O_XTRACE, 0, O_NOCLOBBER, 0};
     char *o = sh->num;
     int i;
     for (i = 0; F[i]; i++)
@@ -177,6 +177,7 @@ static void changed(ex *x, const how *h, const char *s, int attr) {
     const int op = h->op, end = op == '%' || op == 'R' || op == 'E';
     size_t i, l, from = 0;
     if (op) spend(x, n);
+    x->b.n = 0;
     switch (op) {
         case '#': case 'L': case 'B': case '%': case 'R': case 'E':
             l = (size_t)ash_i_match_part(x->sh, h->pat, s, n, end, op != '#' && op != '%', &x->b);
@@ -451,7 +452,7 @@ int ash_i_add(ash_shell *sh, ash_list *l, char *s) {
 }
 
 #define AT ((char *)(uintptr_t)SPECIAL[ONE]) /* in the list of an array: the next one is an index */
-static const char SPECIAL[][16] = {"*?[]\\-!^", ".[]()*+?{}^$|\\", "&\\", "", ""}; /* PATTERN, ... VALUE */
+ASH_TABLE(char) SPECIAL[][16] = {"*?[]\\-!^", ".[]()*+?{}^$|\\", "&\\", "", ""}; /* PATTERN, ... VALUE */
 
 /* the text in x->b, with a backslash where the word was quoted and one of these is */
 static const char *marked(ex *x, size_t n, const char *special) {
@@ -471,7 +472,7 @@ static void field(ex *x, size_t n, ash_list *l) { /* the first n bytes of the te
     ash_shell *const sh = x->sh;
     if (!(sh->opts & O_NOGLOB)) {
         const char *const pat = marked(x, n, SPECIAL[PATTERN]);
-        if (ash_i_has_glob(pat)) {
+        if (ash_i_has_glob(x->sh, pat)) {
             const int r = ash_i_glob(sh, pat, l);
             if (r < 0) lost(x);
             if (r) return;
@@ -664,7 +665,7 @@ failed: /* it ends the line, and a script under set -e */
 /* ------------------------------------------------------------------ quoting, escapes */
 
 void ash_i_quote(ash_buf *b, const char *s, int how) {
-    static const char E[] = "\a\b\t\n\v\f\r\033", L[] = "abtnvfrE";
+    ASH_TABLE(char) E[] = "\a\b\t\n\v\f\r\033", L[] = "abtnvfrE";
     const char *p, *q;
     int meta = !*s, odd = 0;
     for (p = s; *p; p++) {
@@ -699,7 +700,7 @@ int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode) {
         int c = s[i++], k, max;
         uint32_t v = 0;
         const char *e;
-        static const char FROM[] = "abeEfnrtv\\", TO[] = "\a\b\033\033\f\n\r\t\v\\";
+        ASH_TABLE(char) FROM[] = "abeEfnrtv\\", TO[] = "\a\b\033\033\f\n\r\t\v\\";
         if (c != '\\' || i >= n) {
             ash_i_putc(b, c);
             continue;

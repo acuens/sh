@@ -253,7 +253,7 @@ ALLOWED = {
     "src/ash_tar.c": {"ash_internal.h", "acuens_pack.h"},
     "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h", "mach-o/dyld.h"} | POSIX,
     "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "poll.h", "signal.h", "sys/ioctl.h", "termios.h", "unistd.h", "windows.h"},
-    "test/test_sh.c": {"ash_internal.h", "test_term.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
+    "test/test_sh.c": {"ash_internal.h", "../src/ash_cli.c", "test_term.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
     "test/embed_test.c": {"acuens_sh.h", "stdio.h", "string.h"},
     "test/fuzz_entry.c": {"ash_internal.h", "stdlib.h"},
 }
@@ -342,7 +342,7 @@ def audit_source(root):
         n += 1
         check(not re.search(pat, sh), "source: build.sh uses %s (Bash 3.2 / hygiene)" % what)
     check(sh.startswith("#!/usr/bin/env bash") and "set -euo pipefail" in sh, "source: build.sh header")
-    check("-std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -ffp-contract=off" in sh and "-march=native" not in sh, "source: build.sh warning flags")
+    check("-std=c99 -O2 -Wall -Wextra -Wpedantic -Wc++-compat -Werror -ffp-contract=off" in sh and "-march=native" not in sh, "source: build.sh warning flags")
     check("-fsanitize=undefined -fsanitize-trap=all" in sh and "-fsanitize=address,undefined" in sh and "detect_leaks=1:abort_on_error=1" in sh and
           "-fsanitize=thread" in sh and "aarch64-w64-mingw32" in sh and "arm64-apple-macos" in sh and "#include <windows.h>" in sh and "-DASH_NO_PACK" in sh,
           "source: build.sh sanitizers, the build without acuens/pack and ARM64 checks")

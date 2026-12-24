@@ -64,7 +64,7 @@ export local declare alias shopt getopts jobs kill wait z history ...`).
 
 ## Results as JSON
 
-`acuens-sh --exec-json -c '...'` prints one line and nothing else; stdin still goes to the commands:
+`acuens-sh --exec-json -c '...'` prints one line and nothing else; stdin still goes to the commands, unless it is a terminal: then they find it empty:
 
 ```json
 {"schema":"acuens-sh-exec/1","exit_code":0,"timed_out":false,"step_limited":false,"cancelled":false,"duration_ms":3,"cwd":"/work","stdout":"a\n","stderr":"","stdout_bytes":2,"stderr_bytes":0,"stdout_truncated":false,"stderr_truncated":false}

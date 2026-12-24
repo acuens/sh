@@ -13,7 +13,7 @@ enum { MAX_LEVELS = 64, MAX_RULES = 4096, MAX_IGNORE = 256 << 10, MAX_GLOB = 409
 
 /* the letter, what it takes (- nothing, # a number, % a size, = a text), the long name; below space: no letter */
 enum { O_FILES = 1, O_WITHOUT, O_MATCHES, O_JSON, O_TYPES, O_HEADING, O_FLAT, O_ALL, O_NOVCS, O_NOUP, O_ANYWHERE, O_COLOR, O_SIZE, O_SORT, O_MUTE, O_COLUMN, O_BINARY, O_NOTHING, O_SLASH };
-static const char OPTS[] =
+ASH_TABLE(char) OPTS[] =
     "e=regexp\0" "f=file\0" "i-ignore-case\0" "s-case-sensitive\0" "S-smart-case\0" "F-fixed-strings\0" "w-word-regexp\0"
     "x-line-regexp\0" "v-invert-match\0" "n-line-number\0" "N-no-line-number\0" "H-with-filename\0" "I-no-filename\0"
     "l-files-with-matches\0" "\2-files-without-match\0" "c-count\0" "\3-count-matches\0" "\4-json\0" "o-only-matching\0"
@@ -22,9 +22,9 @@ static const char OPTS[] =
     "a-text\0" "\10-no-ignore\0" "\11-no-ignore-vcs\0" "\12-no-ignore-parent\0" "\13-no-require-git\0" "u-unrestricted\0"
     "\21-binary\0" "L-follow\0" "\6-heading\0" "\7-no-heading\0" "p-pretty\0" "\20-column\0" "\17-no-messages\0" "\16=sort\0"
     "j#threads\0" "\22-no-config\0" "\23=path-separator\0" "h-help\0" "V-version\0";
-static const char GROUPS[] = "isS\0" "nN\0" "HI\0" "lc\2\3\4\0" "wx\0" "\6\7\0"; /* of each the last one counts */
+ASH_TABLE(char) GROUPS[] = "isS\0" "nN\0" "HI\0" "lc\2\3\4\0" "wx\0" "\6\7\0"; /* of each the last one counts */
 
-static const char TYPES[] = /* as --type-list shows them */
+ASH_TABLE(char) TYPES[] = /* as --type-list shows them */
     "c: *.[chH], *.[chH].in, *.cats\0"
     "cpp: *.[ChH], *.[ChH].in, *.[ch]pp, *.[ch]pp.in, *.[ch]xx, *.[ch]xx.in, *.cc, *.cc.in, *.hh, *.hh.in, *.inl\0"
     "css: *.css, *.scss\0" "go: *.go\0" "h: *.h, *.hh, *.hpp\0" "html: *.ejs, *.htm, *.html\0"
@@ -58,7 +58,7 @@ typedef struct needle { /* a fixed text */
 } needle;
 typedef struct kind {
     const char *t;
-    int not;
+    int but; /* all but this one: -T */
 } kind;
 
 typedef struct rg { /* what is used most comes first: its offsets are short */
@@ -119,7 +119,7 @@ static int wild(rg *g, const rule *r, const char *s, const char *e) {
     const char *star = NULL, *from = NULL, *deep = NULL, *dir = NULL; /* to try again: behind the last one of each, and where in s */
     for (;;) {
         const char k = *p;
-        spend(g, k == '[' ? 64 : 8);
+        spend(g, k == '[' ? strlen(p) : 8);
         if (k == W_ALL || (!k && s == e)) return 1;
         if (k == W_STAR) {
             star = ++p, from = s;
@@ -224,7 +224,7 @@ static const char *braces(rg *g, rules *rs, rule how, const char *s, const char 
         if (*open == '}') return "unopened alternate group; missing '{'";
         if ((why = element(&open, e)) != NULL) return why;
     }
-    if (open >= e) return add_rule(g, rs, how, s, e), NULL;
+    if (open >= e) return add_rule(g, rs, how, s, e), (const char *)NULL;
     if (depth > MAX_BRACES) return "too many alternate groups";
     for (i = open;;) {
         if (i >= e) return "unclosed alternate group; missing '}'";
@@ -308,7 +308,7 @@ static void load(rg *g, rules *rs, const char *dir, size_t n, const char *name) 
     in->at = in->n;
     ash_i_in_close(in);
 }
-static const char IGNORE[] = ".rgignore\0.ignore\0.gitignore\0.git\0.git/info/exclude\0";
+ASH_TABLE(char) IGNORE[] = ".rgignore\0.ignore\0.gitignore\0.git\0.git/info/exclude\0";
 /* l: dir[0..n), whose names are v[0..k), or have to be tried; l becomes the innermost one */
 static void enter(rg *g, level *l, const char *dir, size_t n, ash_ent *const *v, size_t k) {
     size_t i;
@@ -374,7 +374,7 @@ static int left_out(rg *g, int is_dir) { /* what c->path names */
     if (!is_dir && g->kinds_n) {
         for (i = g->kinds_n; i > 0 && !of_kind(g, g->kinds[i - 1].t, base); i--) {
         }
-        if (i ? g->kinds[i - 1].not : g->chosen) return 1;
+        if (i ? g->kinds[i - 1].but : g->chosen) return 1;
         keep |= i > 0;
     }
     return *base == '.' && !keep && !ON('.');
@@ -389,17 +389,21 @@ static void letter(rg *g, uint32_t c) { /* for -S */
     g->upper |= low != c, g->letters |= low != c || ash_i_upper(c) != c;
 }
 static const char *escape(rg *g, const char *s, ash_buf *b, int set) { /* s behind \; where it goes on */
-    static const char ESC[] = "a\af\fn\nr\rt\tv\v", HEX[] = "0123456789abcdef";
-    const char k = *s++, *q;
-    uint32_t v = (uint8_t)k;
+    ASH_TABLE(char) ESC[] = "a\af\fn\nr\rt\tv\v", HEX[] = "0123456789abcdef";
+    const int k = (uint8_t)*s++;
+    const char *q;
+    uint32_t v = (uint32_t)k;
+    if (!k) bad_re(g, "incomplete escape sequence");
     if (k == 'x' || k == 'u' || k == 'U') { /* \x41 \u0041 \x{41} */
         const int brace = *s == '{', most = brace ? 6 : k == 'x' ? 2 : k == 'u' ? 4 : 8;
         int i = 0;
         for (v = 0, s += brace; i < most && *s && (q = strchr(HEX, TO_LOWER(*s))) != NULL; i++, s++) v = v * 16 + (uint32_t)(q - HEX);
-        if (!i || (brace ? *s++ != '}' : i < most) || v > 0x10ffff) bad_re(g, "invalid hexadecimal escape");
+        if (!i || (brace ? *s++ != '}' : i < most) || v > 0x10ffff || v >> 11 == 0xd800 >> 11) bad_re(g, "invalid hexadecimal escape");
     } else if (IS_LOWER(k) && (q = strchr(ESC, k)) != NULL) {
         v = (uint8_t)q[1];
-    } else if (IS_ALNUM(k) || k <= 0) {
+    } else if (k > 127) { /* all of it stands for itself */
+        s--, v = ash_i_char(&s, strchr(s, 0));
+    } else if (IS_ALNUM(k)) {
         bad_re(g, IS_DIGIT(k) ? "backreferences are not supported" : "unrecognized escape sequence");
     }
     letter(g, v);
@@ -426,9 +430,13 @@ static void translate(rg *g, ash_buf *b) {
         } else if (ch == '\\') {
             s = escape(g, s + 1, b, set != NULL);
         } else if (ch == '(' && next == '?' && !set) {
-            q = s + 2 + (s[2] == 'P');
-            q = *q == '<' && q[1] != '=' && q[1] != '!' ? strchr(q, '>') : *q == ':' ? q : NULL;
-            if (!q) bad_re(g, "look-around is not supported, flags only as (?i) in front");
+            q = s + 2;
+            if (*q != ':') { /* a name: letters and _, behind the first one also digits and . [ ]; it ends in this line */
+                const char *const name = q += 1 + (*q == 'P');
+                if (q[-1] != '<' || *q == '=' || *q == '!') bad_re(g, "look-around is not supported, flags only as (?i) in front");
+                while (IS_NAME(*q) || (uint8_t)*q > 127 || (*q && q > name && strchr(".[]", *q))) q++;
+                if (*q != '>' || q == name || IS_DIGIT(*name)) bad_re(g, "invalid name of a group");
+            }
             ash_i_putc(b, ch);
             s = q + 1;
         } else {
@@ -524,7 +532,7 @@ static int again(rg *g, const char *s, size_t n, ptrdiff_t *cap) {
 
 /* ------------------------------------------------------------------ what is shown */
 
-static const char NAME[] = "35", NUMBER[] = "32", MARK[] = "36", HIT[] = "1;31";
+ASH_TABLE(char) NAME[] = "35", NUMBER[] = "32", MARK[] = "36", HIT[] = "1;31";
 #define PAINT(g, how, s, n) ash_i_paint((g)->c, (g)->color ? (how) : NULL, s, n)
 
 static void number(rg *g, size_t to) { /* g->line: of the line that begins there */
@@ -900,7 +908,7 @@ static void given(rg *g, const char *opt, char *arg, const char *as) { /* one of
             }
             if (!*s) ash_i_die(c, "unrecognized file type: %s", arg);
             ash_i_xgrow(c, &g->kinds, g->kinds_n, sizeof *g->kinds);
-            g->kinds[g->kinds_n].t = s, g->kinds[g->kinds_n++].not = ch == 'T';
+            g->kinds[g->kinds_n].t = s, g->kinds[g->kinds_n++].but = ch == 'T';
             g->chosen |= ch == 't';
             break;
         case 'p': ON('n') = ON(O_HEADING) = 1, ON('N') = ON(O_FLAT) = 0, g->when = "always"; break;

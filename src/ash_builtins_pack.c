@@ -63,7 +63,7 @@ static const char *shown(ash_call *c, const char *s, int mark) { /* a name with 
 }
 /* HASH  name, HASH *name, \HASH  name with escapes, NAME (name) = HASH: 1 with hash and name cut out of s */
 static int entry(char *s, size_t n, const char *tag, char **hash, char **name) {
-    static const char HEX[] = "0123456789abcdefABCDEF";
+    ASH_TABLE(char) HEX[] = "0123456789abcdefABCDEF";
     const size_t t = strlen(tag);
     char *p, *o;
     int escaped;

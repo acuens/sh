@@ -33,10 +33,13 @@
 #define ASH_COLD __attribute__((noinline, cold))
 #define ASH_NOINLINE __attribute__((noinline))
 #define ASH_NORETURN __attribute__((noreturn))
+/* a table, as short as it is: without this, each of 16 bytes and more is put at a multiple of 16 */
+#define ASH_TABLE(type) static const __attribute__((aligned(sizeof(type)))) type
 #else
 #define ASH_COLD
 #define ASH_NOINLINE
 #define ASH_NORETURN
+#define ASH_TABLE(type) static const type
 #endif
 
 #define A_INC(p) ((void)__atomic_add_fetch(p, 1, __ATOMIC_RELAXED))
@@ -619,7 +622,7 @@ int ash_i_match_n(ash_shell *sh, const char *pat, const char *s, size_t n, int f
 /* the longest (or the shortest) part of s[0..n) at its front (or its end) that matches: its length, or -1.
  * Every character is read once, however many * there are. b: room for the pattern. */
 ptrdiff_t ash_i_match_part(ash_shell *sh, const char *pat, const char *s, size_t n, int end, int longest, ash_buf *b);
-int ash_i_has_glob(const char *pat);
+int ash_i_has_glob(ash_shell *sh, const char *pat);
 int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l); /* matches appended; how many, or -1 */
 void ash_i_unescape(char *pat);
 uint32_t ash_i_escape(const char **s, const char *e, int *plain); /* awk: what is behind a \\ ; *plain: only the character itself */

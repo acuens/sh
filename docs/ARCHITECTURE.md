@@ -102,7 +102,7 @@ the terminal; what a prompt shows of them is not expanded. Between two lines the
 started expects that, and only the bytes of the one line are taken from it.
 
 Aliases are put into the text while it is read, as POSIX describes it: the lexer goes on in the text of the alias, remembers which are open, and
-the line numbers stay those of the file.
+the line numbers stay those of the file: all that an alias stands for is on the line of its name, however many it has itself.
 
 ## awk, jq, rg
 
@@ -114,16 +114,22 @@ like are series written here, so there is no libm and every system prints the sa
 `jq` has results that come one by one from anywhere in an expression. What is still to be done with one is a chain of
 cells that never change, so going back for the next is taking up an older chain: neither the program nor the data make
 C recurse beyond 64 levels. Values never change either, except where nobody else can see it (appending, `|=`). When
-twice as much is there as was in use, a collector copies what can still be reached.
+twice as much is there as was in use, a collector copies what can still be reached. The part of `jq` that is written in
+`jq` calls a few functions in C that believe what they are given; their names begin with `_`, and to a program they are
+not known. Reading a program counts as steps, like running it, and a chain of any operator is read in a loop.
 
 `rg` first looks for texts one of which every match must have, and runs the regular expression only on lines with one;
 an ignore file is a list of patterns, the last one that matches decides.
 
 ## Archives nobody checked
 
-`tar` and `unzip` look at each directory on the way to a member and refuse one that is a link; what has the last name is removed
-before something new is made there. A symbolic link may go up only at its front and not above the top. So nothing is written, linked or
-removed outside, whatever order the members come in. Members of a ZIP that share data (a bomb) are refused.
+`tar` and `unzip` look at each directory on the way to a member and refuse one that is a link. What has the last name already
+stays: the new file, or link, is made beside it under a name for now, and takes its place in one step once all of it is there and
+the checksum of the member is right. A tar archive that is compressed has its checksum at the very end; so before the first thing is replaced
+all of the archive is read once more to see that it is sound. That needs a file: from a pipe it is read once, and what was
+replaced before the damage shows stays replaced. A symbolic link may go up only at its front and not above the top, nor may one
+that it leads through, and it is 4095 bytes at most. So nothing is written, linked or removed outside, whatever order the
+members come in. Members of a ZIP that share data (a bomb) are refused.
 
 ## Words
 
@@ -167,7 +173,7 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 377 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/cases/*.txt` | 390 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
 | `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, restricted shells, arguments, shells side by side, what threads share while they are stopped, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/test_term.h` | part of it: the line editor on a terminal in memory, start-up files, `--exec-json` |

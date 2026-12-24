@@ -181,7 +181,7 @@ typedef struct frame {
 } frame;
 
 enum { V_NF, V_NR, V_FNR, V_RSTART, V_RLENGTH, V_FS, V_OFS, V_ORS, V_RS, V_SUBSEP, V_CONVFMT, V_OFMT, V_ENVIRON, V_ARGC, V_ARGV, V_FILENAME, V_LAST };
-static const char VARS[] = "NF\0NR\0FNR\0RSTART\0RLENGTH\0FS\0OFS\0ORS\0RS\0SUBSEP\0CONVFMT\0OFMT\0ENVIRON\0ARGC\0ARGV\0FILENAME\0";
+ASH_TABLE(char) VARS[] = "NF\0NR\0FNR\0RSTART\0RLENGTH\0FS\0OFS\0ORS\0RS\0SUBSEP\0CONVFMT\0OFMT\0ENVIRON\0ARGC\0ARGV\0FILENAME\0";
 
 typedef struct big { /* in front of all memory */
     struct big *prev, *next;
@@ -405,7 +405,7 @@ static str *own(awk *a, val *v) { /* it becomes text, for as long as v is there 
 static int low_byte(double d) { return size_of(d) < 0x1p62 ? (int)((int64_t)d & 255) : 0; }
 static void format(awk *a, ash_buf *b, const str *f, val *v, int n) {
     enum { K_D = 2, K_O = 4, K_F = 8, K_G = 10 };
-    static const char KINDS[] = "csdiouxXfFgGeEaA";
+    ASH_TABLE(char) KINDS[] = "csdiouxXfFgGeEaA";
     const char *s = f->s, *const e = s + f->n;
     ash_buf *const t = &a->spec;
     val *const end = v + n;
@@ -518,17 +518,21 @@ static void grow(awk *a, arr *r, size_t cap) {
     if (r->slot) give(a, r->slot);
     r->slot = slot, r->cap = cap;
 }
-static arr *array(awk *a, val *v) { /* the array a variable is; it becomes one when it was not used yet */
+static val *meant(awk *a, val *v) { /* the variable that v is, or that it stands for; v is the array when that became one */
     val *w = v;
     while (w->t == T_REF) w = w->u.i < 0 ? a->st + ~w->u.i : a->g + w->u.i;
+    if (v != w && w->t == T_ARR) w->u.a->refs++, *v = *w;
+    return w;
+}
+static arr *array(awk *a, val *v) { /* the array a variable is; it becomes one when it was not used yet */
+    val *const w = meant(a, v);
     if (!w->t) {
         w->u.a = (arr *)grab(a, sizeof *w->u.a), w->t = T_ARR;
         w->u.a->refs = 1;
         grow(a, w->u.a, 8);
     }
     if (w->t != T_ARR) bad(a, "a variable with a value is used as an array");
-    if (v != w) w->u.a->refs++, *v = *w;
-    return w->u.a;
+    return meant(a, v), w->u.a;
 }
 static elem **find(awk *a, const arr *r, val *key) { /* where it is, or would be */
     str *const k = own(a, key);
@@ -648,7 +652,7 @@ static val *at_name(awk *a, const ins *i) { return (i->k & 1 ? a->fp : a->g) + i
 static arr *the_array(awk *a, const ins *i) { return array(a, at_name(a, i)); }
 static val *simple_name(awk *a, const ins *i) {
     val *const w = at_name(a, i);
-    if (w->t == T_ARR) bad(a, "an array is used as a variable");
+    if (meant(a, w)->t == T_ARR) bad(a, "an array is used as a variable");
     return w;
 }
 static const val *look(awk *a, const ins *i, val *key) {
@@ -759,28 +763,28 @@ static int system_(awk *a, const str *cmd) {
 }
 static stream *stream_of(awk *a, val *name, int kind) { /* ->f is NULL for standard output, ->in.f when it cannot be opened */
     ash_shell *const sh = a->c->sh;
-    const int class = kind == IO_APPEND ? IO_FILE : kind;
+    const int as = kind == IO_APPEND ? IO_FILE : kind;
     str *const n = own(a, name);
     stream **at, *s;
     int e = 0;
     for (at = &a->io; (s = *at) != NULL; at = &s->next) {
-        if (s->kind != class || !is_same(s->name, n)) continue;
+        if (s->kind != as || !is_same(s->name, n)) continue;
         *at = s->next, s->next = a->io, a->io = s; /* the last one used is the first */
         return s;
     }
     s = (stream *)grab(a, sizeof *s);
-    s->name = n, n->refs++, s->kind = class, s->next = a->io, a->io = s;
-    if (class <= IO_READ && class != IO_PIPE) {
+    s->name = n, n->refs++, s->kind = as, s->next = a->io, a->io = s;
+    if (as <= IO_READ && as != IO_PIPE) {
         const ash_mark m = ash_i_mark(&sh->mem);
         if (!n->n) e = E_NOENT;
-        else if (class == IO_READ) e = ash_i_in_open(a->c, &s->in, n->s);
+        else if (as == IO_READ) e = ash_i_in_open(a->c, &s->in, n->s);
         else if (strcmp(n->s, "-")) e = ash_i_open(sh, n->s, HOW_WRITE | HOW_CREATE | (kind == IO_APPEND ? HOW_APPEND : HOW_TRUNC), 0666, &s->f);
-        if (class == IO_READ && e != E_NOMEM) e = 0; /* it is said by getline */
+        if (as == IO_READ && e != E_NOMEM) e = 0; /* it is said by getline */
         if (s->f == sh->fd[1]) ash_i_file_unref(s->f), s->f = NULL;
         ash_i_release(&sh->mem, m);
     } else {
         ash_shell *const b = shell(a, n->s);
-        const int fd = class != IO_PIPE;
+        const int fd = as != IO_PIPE;
         ash_file *f[2], *const keep = b->fd[fd];
         char *v[3];
         if (!(e = ash_i_ospipe(sh, &f[0], &f[1]))) {
@@ -933,12 +937,12 @@ enum {
     F_LENGTH, F_SUBSTR, F_INDEX, F_SPLIT, F_SUB, F_GSUB, F_MATCH, F_TOLOWER, F_TOUPPER, F_SPRINTF, F_INT, F_SQRT, F_EXP, F_LOG, F_SIN, F_COS, F_ATAN2, F_RAND, F_SRAND, F_CLOSE, F_FFLUSH,
     F_SYSTEM
 };
-static const char WORDS[] =
+ASH_TABLE(char) WORDS[] =
     "BEGIN\0END\0function\0if\0else\0while\0for\0do\0break\0continue\0next\0nextfile\0exit\0return\0delete\0in\0getline\0print\0printf\0"
     "length\0substr\0index\0split\0sub\0gsub\0match\0tolower\0toupper\0sprintf\0int\0sqrt\0exp\0log\0sin\0cos\0atan2\0rand\0srand\0close\0fflush\0system\0";
-static const char ARGS[] = "\1\x23\x22\x23\x23\x23\x22\x11\x11\x1f\x11\x11\x11\x11\x11\x11\x22\0\1\x11\1\x11"; /* how many: at least, at most */
+ASH_TABLE(char) ARGS[] = "\1\x23\x22\x23\x23\x23\x22\x11\x11\x1f\x11\x11\x11\x11\x11\x11\x22\0\1\x11\1\x11"; /* how many: at least, at most */
 /* levels: 0 ?:  1 ||  2 &&  3 in  4 ~  5 <  6 concatenation, | getline  7 + -  8 * / %  9 ^ */
-static const uint8_t BIN[][5] = { /* the token, its level, that of what follows; the instruction */
+ASH_TABLE(uint8_t) BIN[][5] = { /* the token, its level, that of what follows; the instruction */
     {'^', 9, 9, I_ARITH, '^'},  {'*', 8, 9, I_ARITH, '*'},  {'/', 8, 9, I_ARITH, '/'},  {'%', 8, 9, I_ARITH, '%'},  {'+', 7, 8, I_ARITH, '+'}, {'-', 7, 8, I_ARITH, '-'},
     {'<', 5, 6, I_CMP, 1},      {TK_LE, 5, 6, I_CMP, 3},    {TK_EQ, 5, 6, I_CMP, 2},    {TK_GE, 5, 6, I_CMP, 6},    {'>', 5, 6, I_CMP, 4},     {TK_NE, 5, 6, I_CMP, 5},
     {'~', 4, 5, I_MATCH, 1},    {TK_NOMATCH, 4, 5, I_MATCH, 0}, {TK_AND, 2, 3, I_IF, 2}, {TK_OR, 1, 2, I_IF, 3},    {0, 0, 0, 0, 0}};
@@ -950,7 +954,7 @@ static ASH_NORETURN void syntax(awk *a) {
 }
 static int is(const awk *a, const char *set) { return strchr(set, a->tok) != NULL; }
 static void next(awk *a) {
-    static const char OPS[] = "**=\0^=\0+=\0-=\0*=\0/=\0%=\0==\0!=\0<=\0>=\0++\0--\0&&\0||\0!~\0>>\0**\0", TOKS[] = "GGGGGGGNOLMHIJKPQ^";
+    ASH_TABLE(char) OPS[] = "**=\0^=\0+=\0-=\0*=\0/=\0%=\0==\0!=\0<=\0>=\0++\0--\0&&\0||\0!~\0>>\0**\0", TOKS[] = "GGGGGGGNOLMHIJKPQ^";
     const char *s = a->s, *q = OPS;
     double d;
     int i = 0;
@@ -1054,6 +1058,7 @@ static void regex(awk *a) { /* the token is a / (or /=) where a value should be 
     const char *const s = a->t + 1, *const e = s + strcspn(s, "\n"), *q = s, *t;
     for (; q < e && *q != '/'; q++) {
         t = q + 1;
+        if (*q == '[') spend(a, (size_t)(e - q));
         if (*q == '[' && ash_i_bracket(&t, e, 'a', M_ESC) >= 0) q = t - 1;
         else if (*q == '\\') q++;
     }
@@ -1534,7 +1539,11 @@ static str *join(awk *a, val *v, int n, const str *sep, const val *home) { /* ho
     size_t all = first;
     char *p;
     int i;
-    for (i = 1; i < n; i++) all += own(a, &v[i])->n + gap;
+    for (i = 1; i < n; i++) {
+        const size_t k = own(a, &v[i])->n + gap;
+        if (k > SIZE_MAX / 2 - all) bad(a, "too much data in memory");
+        all += k;
+    }
     if (grows && ((big *)(void *)s - 1)->n > offsetof(str, s) + all) {
         s->refs++, s->hash = 0, s->len = 0;
     } else {
@@ -1566,11 +1575,11 @@ static double substitute(awk *a, const ins *i, val *v) { /* v: the pattern, the 
             n++;
             ash_i_put(b, s->s + at, start - at);
             for (k = 0; k < by->n; k++) {
-                for (m = 0; by->s[k] == '\\'; k++, m++) {
-                }
-                if (by->s[k] != '&') m *= 2; /* \& is one, \\& a \ and what was found; else they are what they are */
-                for (; m > 1; m -= 2) ash_i_putc(b, '\\');
-                if (by->s[k] == '&' && !m) ash_i_put(b, s->s + start, end - start);
+                int all;
+                for (m = 0; by->s[k] == '\\'; k++) m++;
+                all = by->s[k] == '&' && !(m & 1); /* as in POSIX: \\ is a \, \& an &; a \ before anything else is one, too */
+                for (m += by->s[k] != '&'; m > 1; m -= 2) ash_i_putc(b, '\\');
+                if (all) ash_i_put(b, s->s + start, end - start);
                 else if (k < by->n) ash_i_putc(b, by->s[k]);
             }
             spend(a, by->n + 32);
@@ -1750,6 +1759,7 @@ static int run(awk *a, int part) { /* all of the stack from sp on is empty, befo
                 break;
             case I_ARG:
                 w = at_name(a, i);
+                meant(a, w);
                 if (w->t == T_ARR) w->u.a->refs++, *sp = *w;
                 else if (w->t == T_REF) *sp = *w;
                 else if (!w->t && (i->k || i->a >= V_LAST)) sp->u.i = i->k ? ~(w - a->st) : i->a, sp->t = T_REF;
@@ -1879,7 +1889,7 @@ static void end(void *p) { /* however it came to an end */
 }
 
 FN(awk) {
-    static const char START[] = " \0 \0\n\0\n\0\034\0%.6g\0%.6g"; /* FS and what follows it */
+    ASH_TABLE(char) START[] = " \0 \0\n\0\n\0\034\0%.6g\0%.6g"; /* FS and what follows it */
     awk *const a = (awk *)ash_i_xnew(c, sizeof *a);
     char **const v = c->argv, **env, **const preset = (char **)ash_i_xnew(c, (size_t)(c->argc + 1) * sizeof *preset);
     ash_buf *const text = ash_i_xbuf(c);

@@ -4,7 +4,7 @@
 #define FN(name) int ash_i_bi_##name##_(ash_call *c)
 
 /* first those with an argument */
-static const char NAMES[] = "-name\0-iname\0-path\0-ipath\0-wholename\0-regex\0-iregex\0-type\0-size\0-mtime\0-mmin\0-newer\0-newermt\0-perm\0-maxdepth\0-mindepth\0-regextype\0"
+ASH_TABLE(char) NAMES[] = "-name\0-iname\0-path\0-ipath\0-wholename\0-regex\0-iregex\0-type\0-size\0-mtime\0-mmin\0-newer\0-newermt\0-perm\0-maxdepth\0-mindepth\0-regextype\0"
                             "-readable\0-writable\0-executable\0-empty\0-true\0-false\0-prune\0-quit\0-print\0-print0\0-delete\0-depth\0-xdev\0-exec\0-execdir\0";
 enum {
     P_NAME, P_INAME, P_PATH, P_IPATH, P_WHOLENAME, P_REGEX, P_IREGEX, P_TYPE, P_SIZE, P_MTIME, P_MMIN, P_NEWER, P_NEWERMT, P_PERM, P_MAXDEPTH, P_MINDEPTH, P_REGEXTYPE,
@@ -48,8 +48,8 @@ static pred *make(find *f, int type) {
     return p;
 }
 static pred *parse(find *f, int level) { /* 0: , 1: -o 2: -a, written or not 3: one of them */
-    static const char SEP[] = ",\0,\0-o\0-or\0-a\0-and\0", UNITS[] = "bcwkMG";
-    static const int32_t UNIT[] = {512, 1, 2, 1024, 1048576, 1073741824};
+    ASH_TABLE(char) SEP[] = ",\0,\0-o\0-or\0-a\0-and\0", UNITS[] = "bcwkMG";
+    ASH_TABLE(int32_t) UNIT[] = {512, 1, 2, 1024, 1048576, 1073741824};
     ash_call *const c = f->c;
     pred *p, *a;
     const char *o, *s, *u;

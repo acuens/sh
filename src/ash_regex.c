@@ -10,7 +10,7 @@
 
 const uint32_t ash_i_re_max_steps = 4000000;
 
-enum { MAX_NEST = 200, MAX_REPEAT = 0x7fff, MAX_PROG = 20000, NONE = -1 };
+enum { MAX_NEST = 200, MAX_REPEAT = 0x7fff, MAX_PROG = 20000, MAX_MOVED = 16000000 /* instructions, by repeat() in all */, NONE = -1 };
 enum { I_CHAR, I_ANY, I_SET, I_SAVE, I_SPLIT, I_LOOP, I_MOVED, I_JMP, I_ASSERT, I_BACK, I_MATCH };
 enum { A_WBEG, A_WEND, A_WB, A_NWB, A_START, A_END, A_BOL, A_EOL, A_NOWBEFORE, A_NOWAFTER }; /* odd: the end of what the one before begins */
 enum { P_WORD = 1, P_NL = 2, P_EDGE = 4 }; /* a neighbour: a word character, a newline, nothing at all */
@@ -41,7 +41,7 @@ struct ash_re {
 typedef struct pars {
     ash_re *re;
     const char *s, *e, *err;
-    int ere, lenient, depth, base, done; /* done: groups that are complete, a bit each */
+    int ere, lenient, depth, base, done, moved; /* done: groups that are complete, a bit each */
     size_t limit;
 } pars;
 
@@ -49,7 +49,7 @@ static void bad(pars *p, const char *why) { /* the first one counts; and nothing
     if (!p->err) p->err = why;
     p->s = p->e;
 }
-static const char BIG[] = "Regular expression too big", CONTENT[] = "Invalid content of \\{\\}";
+ASH_TABLE(char) BIG[] = "Regular expression too big", CONTENT[] = "Invalid content of \\{\\}";
 static int size(pars *p) { return (int)(p->re->prog.n / sizeof(inst)); }
 static int add(pars *p, const void *code, size_t n) { /* where it is */
     const int at = size(p);
@@ -64,7 +64,7 @@ static int emit(pars *p, int op, int a) {
 }
 static int set_flags(const ash_re *re) { return (re->flags & RE_ICASE ? M_NOCASE : 0) | (re->flags & RE_RUST ? M_RUST : 0) | (re->flags & RE_ESC ? M_ESC : 0); }
 static void bracket(pars *p, const char *s, const char *e) { /* s behind [ */
-    static const char WHY[] = "Unmatched [, [^, [:, [., or [=\0Invalid character class name\0Invalid collation character\0Invalid range end\0";
+    ASH_TABLE(char) WHY[] = "Unmatched [, [^, [:, [., or [=\0Invalid character class name\0Invalid collation character\0Invalid range end\0";
     const int how = set_flags(p->re);
     const char *q = s;
     set t;
@@ -116,6 +116,7 @@ static void repeat(pars *p, int atom, int min, int max, int lazy) {
         bad(p, BIG);
         return;
     }
+    if ((p->moved += n) > MAX_MOVED) bad(p, BIG); /* x***: each of them moves all of x */
     if (ash_i_put(b, PROG(re) + atom, (size_t)n * sizeof(inst))) bad(p, "out of memory");
     re->prog.n = (size_t)atom * sizeof(inst);
     if (lazy) { /* a fork goes on first; what it jumps over is one more time */
@@ -149,7 +150,7 @@ static void repeat(pars *p, int atom, int min, int max, int lazy) {
 
 static void alternatives(pars *p);
 static void branch(pars *p) {
-    static const char SPECIAL[] = "<>bB`'wWsS", TEXT[] = "[:alnum:]_]\0^[:alnum:]_]\0[:space:]]\0^[:space:]]\0";
+    ASH_TABLE(char) SPECIAL[] = "<>bB`'wWsS", TEXT[] = "[:alnum:]_]\0^[:alnum:]_]\0[:space:]]\0^[:space:]]\0";
     const char *const from = p->s, *q;
     int atom = NONE; /* what * would repeat */
     while (p->s < p->e) {
@@ -306,11 +307,13 @@ static int ways(ash_re *re, int i, int end, void (*fn)(void *ctx, const char *s,
     const inst *const p = PROG(re);
     ash_buf *const b = &re->body; /* fn may not come back */
     size_t from = 0, best = 0, best_n = 0;
-    int all = 2, free = 0; /* free: what is in front of it may be jumped over */
-    for (; p[i].op == I_ASSERT; i++) all = 1;
-    if (p[i].op == I_SPLIT && p[i].a > 1 && p[i + p[i].a - 1].op == I_JMP && p[i + p[i].a - 1].a > 0) {
-        const int to = i + p[i].a - 1, a = ways(re, i + 1, to, fn, ctx), z = a > 0 ? ways(re, to + 1, end, fn, ctx) : a;
-        return MIN(all, MIN(a, z));
+    int all = 2, free = 0, to; /* free: what is in front of it may be jumped over */
+    for (;; i = to + 1) {
+        for (; p[i].op == I_ASSERT; i++) all = 1;
+        to = i + p[i].a - 1;
+        if (p[i].op != I_SPLIT || p[i].a <= 1 || p[to].op != I_JMP || p[to].a <= 0) break;
+        if ((free = ways(re, i + 1, to, fn, ctx)) < 1) return free;
+        all = MIN(all, free), free = 0;
     }
     for (b->n = 0; i <= end; i++) {
         if (i < end && p[i].op == I_SAVE) continue;

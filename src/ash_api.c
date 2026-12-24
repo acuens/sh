@@ -50,8 +50,8 @@ int ash_i_defaults(ash_shell *sh) {
     return ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
 }
 static int variables(ash_shell *sh) {
-    static const char DYN[] = "RANDOM\0SECONDS\0LINENO\0EPOCHSECONDS\0BASH_SUBSHELL\0";
-    static const char VER[] = "3\0" "2\0" "57\0" "1\0acuens\0acuens-sh\0";
+    ASH_TABLE(char) DYN[] = "RANDOM\0SECONDS\0LINENO\0EPOCHSECONDS\0BASH_SUBSHELL\0";
+    ASH_TABLE(char) VER[] = "3\0" "2\0" "57\0" "1\0acuens\0acuens-sh\0";
     int i = 0;
     ash_buf b = {0};
     int64_t level = 0;

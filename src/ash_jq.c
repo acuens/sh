@@ -12,7 +12,7 @@ enum { DEEP = 64, WIDE = 256 /* what the parser may recurse */, LONGEST = 0x7fff
 
 /* ------------------------------------------------------------------ values */
 
-enum { Y_NULL, Y_FALSE, Y_TRUE, Y_NUM, Y_STR, Y_ARR, Y_OBJ /* in the order of sort */, Y_MOVED };
+enum { Y_NULL, Y_FALSE, Y_TRUE, Y_NUM, Y_STR, Y_ARR, Y_OBJ /* in the order of sort */, Y_GONE /* no value: here is something to be deleted */, Y_MOVED };
 
 typedef struct hold { /* in front of bytes, elements or pairs */
     struct hold *moved; /* where the collector put it */
@@ -70,9 +70,10 @@ typedef struct jq {
 
 static const hold EMPTY[2] = {{NULL, 1, 0, 0, 0}}; /* more than there is: nobody adds to this one */
 #define ONE_OF(t, deep) {t, 0, deep, 1, 0, {(hold *)(uintptr_t)EMPTY}}
-static const value SOME[] = {ONE_OF(Y_NULL, 0), ONE_OF(Y_FALSE, 0), ONE_OF(Y_TRUE, 0), ONE_OF(Y_NUM, 0), ONE_OF(Y_STR, 0), ONE_OF(Y_ARR, 1), ONE_OF(Y_OBJ, 1)};
+static const value SOME[] = {ONE_OF(Y_NULL, 0), ONE_OF(Y_FALSE, 0), ONE_OF(Y_TRUE, 0), {Y_NUM, 0, 0, 1, 0, {NULL}} /* 0 */, ONE_OF(Y_STR, 0), ONE_OF(Y_ARR, 1), ONE_OF(Y_OBJ, 1), ONE_OF(Y_GONE, 0)};
 #define NUL SOME
-#define NONE(t) (SOME + (t)) /* the empty one */
+#define NONE(t) (SOME + (t)) /* the empty one, or 0 */
+#define GONE NONE(Y_GONE) /* set_path puts it there, sweep takes it away: no filter runs in between */
 
 ASH_NORETURN static void too_much(jq *j) {
     j->c->bad = 5;
@@ -131,13 +132,13 @@ static val made(jq *j, const ash_buf *b) {
 }
 
 /* v with room for more behind it: in place when nothing has been put there, other values with the same hold do not see it.
- * more 0: to be changed, in place if it is of owner */
+ * more 0: to be changed. owner: then the hold is one of this owner, and changed in place if it was */
 static value *extend(jq *j, val v, size_t more, size_t each, uint32_t owner) {
     hold *h = v->u.h;
     const size_t n = v->n;
     value *const r = of(j, v->t, n + more, h);
     if (n + more > LONGEST) too_much(j);
-    if (h->used != n || h->cap - n < more || (v->fixed && j->at != &j->code) || (!more && (!owner || h->owner != owner))) {
+    if (h->used != n || h->cap - n < more || (v->fixed && j->at != &j->code) || (owner ? h->owner != owner : !more)) {
         r->u.h = fresh(j, n, n ? (n + more) + (n + more) / 2 : more, each);
         memcpy(DATA(r->u.h), DATA(h), n * each);
         r->u.h->owner = owner;
@@ -342,7 +343,7 @@ static val json(jq *j, val v) {
     return made(j, j->tmp);
 }
 
-static const char KINDS[] = "null\0boolean\0boolean\0number\0string\0array\0object";
+ASH_TABLE(char) KINDS[] = "null\0boolean\0boolean\0number\0string\0array\0object";
 ASH_NORETURN static void throw_it(jq *j, val v) { /* for try, or for the user */
     j->err = v;
     if (!j->live) j->c->bad = 5, ash_i_die(j->c, "error: %s", plain(j, TEXT(v), v->n));
@@ -404,7 +405,6 @@ static void enter(hold *h, val k, val v, uint32_t hash) {
     while (t[i & m]) i++;
     t[i & m] = h->used;
 }
-#define GONE NONE(Y_NUM) /* where something is to be deleted */
 static hold *copy(jq *j, val o, size_t room) { /* the pairs of o that are not GONE */
     size_t cap = 4;
     uint32_t i;
@@ -418,14 +418,14 @@ static hold *copy(jq *j, val o, size_t room) { /* the pairs of o that are not GO
     spend(j, room);
     return h;
 }
-/* o with k: v. own: a hold with this owner is changed in place */
+/* o with k: v. own: the hold is one of this owner then, and changed in place if it was */
 static val put(jq *j, val o, val k, val v, uint32_t own) {
     const pair *const q = find(j, o, k);
     const size_t i = q ? (size_t)(q - PAIR(o)) : 0;
     value *const r = of(j, Y_OBJ, o->n + !q, o->u.h);
     hold *h = o->u.h;
     r->deep = o->deep;
-    if (q ? !own || h->owner != own : h->used != o->n || h->cap == o->n || (o->fixed && j->at != &j->code)) r->u.h = h = copy(j, o, r->n), h->owner = own;
+    if ((own ? h->owner != own : q != NULL) || (!q && (h->used != o->n || h->cap == o->n || (o->fixed && j->at != &j->code)))) r->u.h = h = copy(j, o, r->n), h->owner = own;
     if (q) PAIR(r)[i].v = v;
     else enter(h, k, v, hash_of(k));
     return deeper(j, r, v);
@@ -472,6 +472,13 @@ static double spot(val t, val k) { /* the place in t that a number says */
     const double d = entire(real(k));
     return d < 0 ? d + t->n : d;
 }
+static void shared(jq *j, val v) { /* nothing in it is changed in place any more. What an update owns is in what it owns, too */
+    uint32_t i;
+    if (v->t < Y_ARR || !v->u.h->owner) return;
+    v->u.h->owner = 0;
+    spend(j, v->n);
+    for (i = 0; i < v->n; i++) shared(j, v->t == Y_ARR ? ELEM(v)[i] : PAIR(v)[i].v);
+}
 static val get(jq *j, val t, val k) { /* t[k] */
     const int in = t->t, by = k->t;
     size_t a, b;
@@ -485,15 +492,20 @@ static val get(jq *j, val t, val k) { /* t[k] */
     a = slice(j, t, k, &b);
     spend(j, t->n);
     if (in == Y_STR) return b = skip(TEXT(t), t->n, b), a = skip(TEXT(t), t->n, a), str(j, TEXT(t) + a, b - a);
-    for (k = t, t = NONE(Y_ARR); a < b; a++) t = push(j, t, ELEM(k)[a]);
+    for (k = t, t = NONE(Y_ARR); a < b; a++) shared(j, ELEM(k)[a]), t = push(j, t, ELEM(k)[a]);
     return t;
 }
+static int is_of(val v, uint32_t own) { return v->t > Y_STR && v->u.h->owner == own; }
 static val set(jq *j, val t, val k, val v, uint32_t own) { /* t with v at k; GONE is not put where nothing was */
+    const int all = is_of(v, own) || is_of(t, own); /* else what is only added needs no owner, and no copy */
     size_t a, b, n = t->n;
     const int by = k->t;
     value *r;
     if (v == GONE && !t->t) return t;
-    if (by == Y_STR && (t->t == Y_OBJ || !t->t)) return t = t->t ? t : NONE(Y_OBJ), v == GONE && !find(j, t, k) ? t : put(j, t, k, v, own);
+    if (by == Y_STR && (t->t == Y_OBJ || !t->t)) {
+        const int there = find(j, t = t->t ? t : NONE(Y_OBJ), k) != NULL;
+        return v == GONE && !there ? t : put(j, t, k, v, all || there ? own : 0);
+    }
     if (t->t && t->t != Y_ARR) raise(j, "Cannot index \3 with \2", t, k);
     if (by == Y_NUM) {
         const double d = spot(t, k);
@@ -504,34 +516,31 @@ static val set(jq *j, val t, val k, val v, uint32_t own) { /* t with v at k; GON
         if (v != GONE) raise(j, "Cannot update \3 with \2", t, k);
         a = slice(j, t, k, &b);
     }
-    r = extend(j, t->t ? t : NONE(Y_ARR), b > n ? b - n : 0, sizeof v, own);
+    r = extend(j, t->t ? t : NONE(Y_ARR), b > n ? b - n : 0, sizeof v, all || a < n ? own : 0);
     while (n < a) ELEM(r)[n++] = NUL;
     while (a < b) ELEM(r)[a++] = v;
     return deeper(j, r, v);
 }
-static void shared(val v) { /* not to be changed in place any more */
-    if (v->t > Y_STR && !v->fixed) v->u.h->owner = 0;
-}
-/* own: the holds that belong to it are changed in place, as long as all above are so, too */
+/* own: the holds that belong to it are changed in place */
 static val set_path(jq *j, val t, val p, uint32_t i, val v, uint32_t own) {
     val x;
-    if (i == p->n) return shared(v), v;
+    if (i == p->n) return v;
     if (t == GONE) return t;
+    if (v == GONE && i + 1 == p->n && t->t && t->t < Y_ARR) refuse(j, "Cannot delete fields from \3", t);
     x = get(j, t, ELEM(p)[i]);
-    if (t->t < Y_ARR || t->u.h->owner != own) shared(x); /* t will be copied: then so must be what is in it */
     if (v == GONE && i + 1 < p->n && !x->t) return t;
     return set(j, t, ELEM(p)[i], set_path(j, x, p, i + 1, v, own), own);
 }
 static val get_path(jq *j, val t, val p) {
     uint32_t i;
     if (p->t != Y_ARR || p->n > WIDE /* slices do not go down */) refuse(j, "Path must be specified as an array", p);
-    for (i = 0; t != GONE && i < p->n; i++) t = get(j, t, ELEM(p)[i]);
+    for (i = 0; i < p->n; i++) t = get(j, t, ELEM(p)[i]);
     return t;
 }
 static val sweep(jq *j, val v, uint32_t own) { /* less what is GONE, which only what is of own can have */
     value *r;
     uint32_t i, n = 0;
-    if (v->t < Y_ARR || v->u.h->owner != own) return v;
+    if (!is_of(v, own)) return v;
     r = of(j, v->t, 0, v->u.h), r->deep = v->deep;
     for (i = 0; i < v->n; i++) {
         val *const at = v->t == Y_ARR ? ELEM(v) + i : &PAIR(v)[i].v, x = sweep(j, *at, own);
@@ -547,7 +556,7 @@ static val sweep(jq *j, val v, uint32_t own) { /* less what is GONE, which only 
 
 /* ------------------------------------------------------------------ reading JSON */
 
-static val bad(jq *j, const char *why) { return j->why = why, NULL; }
+static val bad(jq *j, const char *why) { return j->why = why, (val)NULL; }
 static uint32_t hex(const char **s, const char *e) { /* four digits; or more than any character */
     uint32_t c = 0;
     int k;
@@ -591,7 +600,7 @@ static val string(jq *j, const char *s, size_t n, int json) {
 static val outside(jq *j, const char *s, size_t n) { return string(j, s, n, 0); }
 
 static int among(const char *set, int c) { return c && strchr(set, c) != NULL; }
-static const char SPACES[] = " \t\r\n", APART[] = " \t\r\n\",:[]{}";
+ASH_TABLE(char) SPACES[] = " \t\r\n", APART[] = " \t\r\n\",:[]{}";
 static int gap(jq *j) { /* what is next behind white space; 0: nothing */
     while (j->p < j->e && among(SPACES, *j->p)) j->p++;
     return j->p < j->e ? *j->p : 0;
@@ -678,10 +687,10 @@ enum { IS_VAR = -1 };
 #define AS_TEXT(id, s, t) s "\0"
 #define AS_TYPE(id, s, t) t
 enum { NATIVES(AS_ENUM) F_FORMAT, F_OP /* those in OPS follow */ };
-static const char NAMES[] = NATIVES(AS_TEXT), TYPES[] = NATIVES(AS_TYPE) " ";
+ASH_TABLE(char) NAMES[] = NATIVES(AS_TEXT), TYPES[] = NATIVES(AS_TYPE) " ";
 
-/* and in its own language: the name with the number of arguments, then what follows it behind def; no text of C99 is longer than 4095 bytes */
-static const char LIB[] =
+/* and in its own language, where names with _ are known that a program does not know: the name with the number of arguments, then what follows it behind def; no text of C99 is longer than 4095 bytes */
+ASH_TABLE(char) LIB[] =
     "map1\0(f):[.[]|f];\0" "select1\0(f):if f then . else empty end;\0" "values0\0:select(.!=null);\0" "not0\0:if . then false else true end;\0"
     "recurse0\0:recurse(.[]?);\0" "recurse1\0(f):def r:.,(f|r);r;\0" "error0\0:error(.);\0" "env0\0:$ENV;\0"
     "add0\0:add(.[]);\0" "add1\0(f):reduce f as $x(null;.+$x);\0"
@@ -697,7 +706,7 @@ static const char LIB[] =
     "min_by1\0(f):sort_by(f)|.[0];\0" "max_by1\0(f):sort_by(f)|last;\0" "min0\0:sort|.[0];\0" "max0\0:sort|last;\0" "unique0\0:[_group(.)[]|.[0]];\0"
     "any0\0:any(.);\0" "any1\0(f):[first(.[]|f|select(.))]!=[];\0" "all0\0:all(.);\0" "all1\0(f):any(f|not)|not;\0"
     "first0\0:.[0];\0" "last0\0:.[-1];\0" "first1\0(f):limit(1;f);\0" "last1\0(f):reduce f as $x([];[$x])|.[];\0"
-    "limit2\0($n;f):if $n>0 then _limit(f;$n)else empty end;\0"
+    "limit2\0($n;f):if $n>0 then _limit(f;$n)elif $n==0 then empty else error(\"limit doesn't support negative count\")end;\0"
     "range1\0($n):range(0;$n);\0" "range2\0($a;$b):def r:if $b-.>0 then .,(.+1|r)else empty end;$a|r;\0"
     "inputs0\0:def r:input|.,r;try r catch if .==\"break\"then empty else error end;\0"
     "ltrimstr1\0($x):if startswith($x)then .[$x|length:]else . end;\0" "rtrimstr1\0($x):if endswith($x)then .[:length-($x|length)]else . end;\0"
@@ -709,13 +718,13 @@ typedef struct prog { /* a text that is parsed */
     jq *j;
     const char *text, *s, *t; /* how far it is read, the token (without the $, . or @ in front of a name) */
     size_t n;                 /* of the token */
-    int k, at, deep, wide;    /* the kind of the token; how many variables there are; levels */
+    int k, at, deep, wide, lib; /* the kind of the token; how many variables there are; levels; it is of LIB */
     name *names;
 } prog;
 /* a token: a character, or */
 enum { K_NUM = 256, K_FIELD, K_VAR, K_FORMAT, K_OPS };
-static const char OPS[] = "//=\0==\0!=\0<=\0>=\0//\0|=\0+=\0-=\0*=\0/=\0%=\0..\0|\0,\0=\0<\0>\0+\0-\0*\0/\0%\0";
-static const char WORDS[] = "and\0or\0def\0if\0then\0elif\0else\0end\0as\0reduce\0foreach\0try\0catch\0label\0import\0include\0__loc__\0";
+ASH_TABLE(char) OPS[] = "//=\0==\0!=\0<=\0>=\0//\0|=\0+=\0-=\0*=\0/=\0%=\0..\0|\0,\0=\0<\0>\0+\0-\0*\0/\0%\0";
+ASH_TABLE(char) WORDS[] = "and\0or\0def\0if\0then\0elif\0else\0end\0as\0reduce\0foreach\0try\0catch\0label\0import\0include\0__loc__\0";
 enum { K_ALT = K_OPS + 5, K_UPDATE, K_PLUS_IS, K_DOTS = K_OPS + 12, K_PIPE, K_COMMA, K_IS, K_PLUS = K_IS + 3, K_MINUS, K_AND = K_MINUS + 4, K_OR, K_DEF, K_IF,
        K_THEN, K_ELIF, K_ELSE, K_END, K_AS, K_REDUCE, K_FOREACH, K_TRY, K_CATCH, K_NAME = K_CATCH + 5 };
 
@@ -731,7 +740,7 @@ static void deeper_in(prog *p) {
     if (++p->wide > WIDE || p->deep > DEEP) wrong(p, "Exceeds depth limit", 0);
 }
 static void next(prog *p) {
-    static const char SIGNS[] = ".$@";
+    ASH_TABLE(char) SIGNS[] = ".$@";
     const char *s = p->s, *q;
     int i = K_OPS;
     while (IS_SPACE(*s) || *s == '#') s += *s == '#' ? strcspn(s, "\n") : 1;
@@ -750,6 +759,7 @@ static void next(prog *p) {
         if (!*q) i = (uint8_t)*s;
         s += *q ? strlen(q) : *s != 0;
     }
+    spend(p->j, (size_t)(s - p->s) + 64);
     p->k = i, p->s = s, p->n = (size_t)(s - p->t);
 }
 static void expect(prog *p, int k) {
@@ -782,7 +792,7 @@ static name *known(prog *p, int args, int at) { /* the token is the name of some
 static int named(const char *s, size_t n, const char *t, size_t m) { return n == m && !memcmp(s, t, n); }
 static const name *whose(const prog *p, const char *s, size_t n, int args) {
     const name *x = p->names;
-    while (x && (x->args != args || !named(x->s, x->n, s, n))) x = x->up;
+    for (; x && (x->args != args || !named(x->s, x->n, s, n)); x = x->up) spend(p->j, 8);
     return x;
 }
 
@@ -842,7 +852,7 @@ static const def *library(jq *j, const char *s, size_t n, int args) {
     while (f && f->s != l) f = f->next;
     if (f) return f;
     memset(&p, 0, sizeof p);
-    p.j = j, p.text = p.t = l, p.n = n, p.k = K_NAME, p.s = ash_i_nth(LIB, i + 1);
+    p.lib = 1, p.j = j, p.text = p.t = l, p.n = n, p.k = K_NAME, p.s = ash_i_nth(LIB, i + 1);
     return define(&p, 1);
 }
 static node *to_def(prog *p, const def *f, const node *args) {
@@ -867,6 +877,7 @@ static node *call(prog *p) { /* a name, and what may be in ( ) */
         need(p, ')');
     }
     if ((x = whose(p, at.t, at.n, args)) != NULL) return x->f ? to_def(p, x->f, first) : of_var(p, Q_PARAM, x->at);
+    if (*at.t == '_' && !p->lib) wrong(&at, "%s/%d is not defined", args); /* what is C takes the word of LIB for its arguments */
     if ((f = library(p->j, at.t, at.n, args)) != NULL) return to_def(p, f, first);
     if (args > 1) second = first->b->a;
     if (args) first = first->a;
@@ -1082,15 +1093,18 @@ static node *operand(prog *p) {
     return a;
 }
 static node *expr(prog *p, int min) { /* operators that bind as tight as min */
-    static const char LEVEL[] = "\4\7\7\7\7\3\4\4\4\4\4\4\0\1\2\4\7\7\x8\x8\x9\x9\x9\6\5", OP[] = {0, Q_PIPE, Q_COMMA, Q_ALT, Q_UPDATE};
-    node *a = operand(p);
+    ASH_TABLE(char) LEVEL[] = "\4\7\7\7\7\3\4\4\4\4\4\4\0\1\2\4\7\7\x8\x8\x9\x9\x9\6\5", OP[] = {0, Q_PIPE, Q_COMMA, Q_ALT, Q_UPDATE};
+    node *a = operand(p), *last = NULL; /* last: the last // of a // b // c, which is a // (b // c) */
     for (;;) {
         const int k = p->k, q = k >= K_OPS && k <= K_OR ? LEVEL[k - K_OPS] : 0;
         const node *b;
         if (q < min || !q) return a;
         next(p);
-        b = expr(p, q + (q != 3));
-        if (k >= K_AND) {
+        b = expr(p, q + 1);
+        if (last && k == K_ALT) {
+            node *const t = mk(p, Q_ALT, last->b, b);
+            last->b = t, last = t;
+        } else if (k >= K_AND) {
             const node *const yes = constant(p, truth(1)), *const no = constant(p, truth(0));
             node *const t = mk(p, Q_IF, b, yes);
             t->c = no;
@@ -1099,6 +1113,7 @@ static node *expr(prog *p, int min) { /* operators that bind as tight as min */
             a = calls(p, F_OP + k - K_OPS, a, b);
         } else if (q < 4 || k == K_UPDATE) {
             a = mk(p, OP[q], a, b);
+            if (k == K_ALT) last = a;
         } else { /* what there is and the new value are in an array */
             node *const id = mk(p, Q_ID, NULL, NULL), *const y = index_of(p, id, constant(p, num(p->j, 1)));
             node *x = index_of(p, id, constant(p, num(p->j, 0)));
@@ -1191,7 +1206,7 @@ static val by_order(jq *j, int group, val v, val k) { /* sorts v by the keys k *
     const val *from = NULL, **p;
     val r = NONE(Y_ARR), g = r;
     uint32_t i;
-    if (v->t != Y_ARR) refuse(j, "\1 cannot be sorted, as it is not an array", v);
+    if (v->t != Y_ARR || k->t != Y_ARR || k->n != v->n) refuse(j, "\1 cannot be sorted, as it is not an array", v);
     p = (const val **)take(j, ((size_t)k->n + 1) * sizeof *p);
     for (i = 0; i < k->n; i++) p[i] = ELEM(k) + i;
     sort(j, (const void **)p, k->n, by_value);
@@ -1219,10 +1234,10 @@ static int contains(jq *j, val a, val b) {
 
 static val format(jq *j, val v, val name) { /* @name */
     enum { TEXT_, JSON_, URI, BASE64, HTML, CSV, TSV, SH };
-    static const char FORMATS[] = "text\0json\0uri\0base64\0html\0csv\0tsv\0sh\0",
+    ASH_TABLE(char) FORMATS[] = "text\0json\0uri\0base64\0html\0csv\0tsv\0sh\0",
                       A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     /* what stands for a character */
-    static const char FOR[] = "<&lt;\0>&gt;\0&&amp;\0'&apos;\0\"&quot;\0\0" "\"\"\"\0\0" "\t\\t\0\n\\n\0\r\\r\0\\\\\\\0\0" "''\\''\0";
+    ASH_TABLE(char) FOR[] = "<&lt;\0>&gt;\0&&amp;\0'&apos;\0\"&quot;\0\0" "\"\"\"\0\0" "\t\\t\0\n\\n\0\r\\r\0\\\\\\\0\0" "''\\''\0";
     const int f = ash_i_index(FORMATS, TEXT(name), name->n), c = f == CSV ? '"' : f == SH ? '\'' : 0;
     ash_buf *const b = j->b;
     const char *map = FOR, *q;
@@ -1265,24 +1280,27 @@ static val format(jq *j, val v, val name) { /* @name */
 }
 static const char *translate(ash_buf *b, const char *s, const char *e) { /* to what the engine knows; NULL, or what it cannot do */
     const char *q, *const unknown = "unsupported \\ or (?";
-    int in = 0;
     while (s < e) {
         const char c = *s++;
         if (c == '\\' && s < e) {
             const char k = *s++;
-            if (among("dDsSwW", k)) ash_i_fmt(b, in ? "\\%c" : "[\\%c]", k);
+            if (among("dDsSwW", k)) ash_i_fmt(b, "[\\%c]", k);
             else if ((q = second("n\nt\tr\r", k)) != NULL) ash_i_putc(b, *q);
-            else if (IS_ALNUM(k) && (in || !(q = second("bbBBA`z'Z'", k)))) return unknown;
+            else if (IS_ALNUM(k) && !(q = second("bbBBA`z'Z'", k))) return unknown;
             else ash_i_fmt(b, "\\%c", IS_ALNUM(k) ? *q : k);
             continue;
         }
-        if (c == '.' && !in) ash_i_puts(b, "[^\n]");
+        if (c == '.') ash_i_puts(b, "[^\n]");
         else ash_i_putc(b, c);
-        if (c == '(' && !in && *s == '?') {
+        if (c == '[') { /* as it is */
+            q = s;
+            if (ash_i_bracket(&s, e, 'a', M_RUST | M_ESC) < 0) s = e;
+            ash_i_put(b, q, (size_t)(s - q));
+        }
+        if (c == '(' && *s == '?') {
             if (*++s != ':') return unknown;
             s++;
         }
-        in = c == '[' || (in && c != ']');
     }
     return NULL;
 }
@@ -1296,7 +1314,7 @@ static val test(jq *j, val v, val re, val flags) {
         j->re = NULL, j->b->n = 0, j->pat = re->u.h, j->icase = icase;
         why = plain(j, TEXT(re), re->n), why = translate(j->b, why, why + re->n);
         check(j, j->b);
-        if (!why) j->re = ash_i_re_new(ash_i_str(j->b), j->b->n, RE_ERE | RE_RUST | RE_NOSUB | icase, &why);
+        if (!why) j->re = ash_i_re_new(ash_i_str(j->b), j->b->n, RE_ERE | RE_RUST | RE_ESC | RE_NOSUB | icase, &why);
         if (!j->re) refuse(j, "Regex failure: \1", text(j, why));
     }
     k = ash_i_re_exec(j->re, TEXT(v), v->n, 0, NULL);
@@ -1518,10 +1536,7 @@ go: /* s->n is evaluated for s->v */
         goto go;
     }
     case Q_IF: part(j, Q_TEST, n->a); goto go;
-    case Q_LIMIT: {
-        const double d = real(out(s->e, n->b->i)->v);
-        s->i = d < LONGEST ? (int)d : LONGEST;
-    } /* FALLTHROUGH */
+    case Q_LIMIT: s->x = out(s->e, n->b->i)->v; /* FALLTHROUGH */
     case Q_TRY: within(j, n->op, s->k); goto first;
     case Q_ALT: s->i = 0, within(j, Q_ALT, s->k); goto first;
     case Q_ARRAY:
@@ -1539,7 +1554,7 @@ go: /* s->n is evaluated for s->v */
     case Q_REDUCE: case Q_FOREACH: to_do(j, Q_NEW), s->n = n->b; goto go;
     case Q_PATH: to_do(j, Q_PATH), s->p = link(j, NULL, NULL); goto first;
     default: /* Q_UPDATE: each path of n->a in s->v gets a new value */
-        s->i = (int)++j->owner;
+        s->i = (int)++j->owner, s->x = NONE(Y_ARR); /* x: the paths that get no value */
         within(j, Q_ONE, NULL);
         s->p = link(j, NULL, NULL);
     }
@@ -1584,7 +1599,8 @@ ret: /* s->v is a result, s->k knows for what */
         o->to->i = 1;
         goto ret;
     case Q_LIMIT:
-        if (!--o->to->i) s->to = o->to->k;
+        o = o->to, o->x = y = arith(j, 1, o->x, num(j, 1));
+        if (real(y) <= 0) s->to = o->k;
         goto ret;
     case Q_ARRAY: o->to->v = push(j, o->to->v, x); goto back;
     case Q_NAME:
@@ -1615,14 +1631,13 @@ ret: /* s->v is a result, s->k knows for what */
     case Q_ONE: /* one of the paths of an update */
         s->x = keys_of(j), o = o->to;
         s->v = get_path(j, o->v, s->x);
-        shared(s->v); /* no longer ours alone */
+        shared(j, s->v); /* no longer ours alone */
         s->k = NULL;
         within(j, Q_FIRST, NULL);
         s->to->e = s->k->e = o, s->p = NULL, s->n = n->b;
         goto go;
     default: /* Q_FIRST: its new value; there is no second one */
         s->to = o->to->k, y = o->x, o = o->e;
-    store:
         o->v = set_path(j, o->v, y, 0, x, (uint32_t)o->i);
     }
 
@@ -1644,11 +1659,12 @@ back: /* the next result of the last that may have one */
         goto step;
     }
     case Q_ARRAY: case Q_REDUCE: goto ret;
-    case Q_FIRST: /* no new value: it will be deleted */
-        y = o->x, x = GONE, o = o->e;
-        goto store;
+    case Q_FIRST: /* no new value: it will be deleted, when all others have theirs */
+        o->e->x = push(j, o->e->x, o->x);
+        goto back;
     case Q_ONE:
-        s->v = o->v == GONE ? NUL : sweep(j, o->v, (uint32_t)o->i);
+        for (x = o->v, y = o->x, s->i = 0; s->i < (int)y->n; s->i++) x = set_path(j, x, ELEM(y)[s->i], 0, GONE, (uint32_t)o->i);
+        s->v = x == GONE ? NUL : sweep(j, x, (uint32_t)o->i);
         goto ret;
     default: goto back;
     }

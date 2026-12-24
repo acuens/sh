@@ -176,3 +176,9 @@ printf x >x; : >e; for i in 'r nosuch' 'r e' 'R nosuch' 'R e' 'R x' '$R x' '3r x
 diff --color=always a.txt noeol; diff -u --color=always --label a --label b a.txt noeol; diff -u --color=always --label a --label b noeol a.txt; diff -u --color --label a --label b dup a.txt; diff --color=auto dup a.txt; diff --color=never dup a.txt; diff -q --color=always dup a.txt; diff --color=always a.txt a.txt; echo $?; grep --color an a.txt; grep --color=auto -n an a.txt noeol; grep --colour=never -c an a.txt; grep --color=always zzz a.txt; echo $?; NO_COLOR=1 grep --color=auto an a.txt; ls --color=auto tree; ls --color=never -F tree
 ### printf rounds to the even digit
 printf "%.0f %.0f %.0f %.1f %.2f %.0e %.3g\n" 0.5 1.5 2.5 0.25 1.125 25 1.125
+### diff names more than two files
+diff -L a -L b -L c a.txt n.txt; echo $?; diff --label a --label=b --label c a.txt n.txt; echo $?; diff -u -La -Lb -Lc a.txt n.txt | head -n 3; diff -u -La -L 'b c' a.txt noeol | head -n 3; diff -u --label=p --label q a.txt noeol | head -n 2; diff -u -L p a.txt noeol | head -n 1; diff -q -LA -LB a.txt n.txt; diff -s -LA a.txt a.txt; diff -LA -LB bin n.txt; diff -uLA -LB a.txt noeol | head -n 2
+diff -u -L "$(printf 'x\ny')" -L z a.txt noeol | head -n 3
+### diff says what it was asked
+mkdir x y; echo 1 >x/a; echo 2 >y/a; echo 1 >x/b; echo 3 >y/b; ln x/a x/xx; echo 4 >y/xx
+for o in -r '-r -xx' '-r -xU' '-rx a' '-r -x a' '-rxb' '-rxx' '-r -U1' '-r -U 1' '-rU 1' '-ru -x xx' '-r --exclude xx' '-r -x b -x xx' '--brief -r' '-Nr' '-r -xL' '-r -xL -x a' '-rqx a'; do echo "== $o"; diff $o x y | sed '/^[-+][-+][-+] /s/\t.*//'; done; diff x y -r | head -n 1; diff -r -- x y | head -n 1; diff -r x y -x a | head -n 1

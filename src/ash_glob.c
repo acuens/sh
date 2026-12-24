@@ -7,7 +7,7 @@
 
 /* a letter in its other case; what has none stays as it is */
 static uint32_t fold(uint32_t c, int up) {
-    static const int16_t R[][3] = {{'A', 26, 32}, {0xc0, 23, 32}, {0xd8, 7, 32}, {0x391, 17, 32}, {0x3a3, 7, 32}, {0x410, 32, 32}, {0x400, 16, 80}, {0x178, 1, 0xff - 0x178},
+    ASH_TABLE(int16_t) R[][3] = {{'A', 26, 32}, {0xc0, 23, 32}, {0xd8, 7, 32}, {0x391, 17, 32}, {0x3a3, 7, 32}, {0x410, 32, 32}, {0x400, 16, 80}, {0x178, 1, 0xff - 0x178},
                                    {0x100, 56, 1}, {0x14a, 46, 1}, {0x139, 16, 1}, {0x179, 6, 1}}; /* by 1: pairs */
     size_t i;
     for (i = 0; i < COUNT(R); i++) {
@@ -36,7 +36,7 @@ unsigned ash_i_kind(uint32_t c) {
     return c < 0xc0 || c == 0xd7 || c == 0xf7 || (c >= 0x2010 && c < 0x2e80) || (c > 0x3000 && c < 0x3021) ? K_PUNCT : K_LETTER;
 }
 int ash_i_class(const char *name, size_t n, uint32_t c) {
-    static const uint16_t MASK[] = {
+    ASH_TABLE(uint16_t) MASK[] = {
         K_UPPER | K_LOWER | K_LETTER, K_DIGIT, K_ALNUM, K_UPPER, K_LOWER, K_SPACE, K_BLANK | K_TAB, K_PUNCT, K_ALNUM | K_PUNCT | K_BLANK | K_OTHER,
         K_ALNUM | K_PUNCT | K_OTHER, K_CNTRL | K_TAB | K_LINE, K_DIGIT | K_HEX};
     const int i = ash_i_index("alpha\0digit\0alnum\0upper\0lower\0space\0blank\0punct\0print\0graph\0cntrl\0xdigit\0", name, n);
@@ -44,7 +44,7 @@ int ash_i_class(const char *name, size_t n, uint32_t c) {
 }
 
 uint32_t ash_i_escape(const char **s, const char *e, int *plain) {
-    static const char FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
+    ASH_TABLE(char) FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
     const int ch = (uint8_t)**s, base = ch == 'x' ? 16 : 8;
     const char *const p = ch ? strchr(FROM, ch) : NULL, *q = *s + (ch == 'x'), *const from = q;
     uint32_t v = 0;
@@ -65,18 +65,19 @@ uint32_t ash_i_escape(const char **s, const char *e, int *plain) {
     *plain = 1;
     return ash_i_char(s, e);
 }
-/* p behind [: whether c is in it (0, 1), and where it ends; below 0: it is wrong */
+/* p behind [: whether c is in it (0, 1), and where it ends; below 0: it is wrong. M_RUST and M_ESC together are what jq has: of
+ * [: . = only the name of a class is more than its characters */
 int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
     const char *p = *at, *q;
-    const int glob = how & M_GLOB, neg = p < e && (*p == '^' || (glob && *p == '!'));
+    const int glob = how & M_GLOB, jq = how & M_RUST && how & M_ESC, neg = p < e && (*p == '^' || (glob && *p == '!'));
     const uint32_t lo = how & M_NOCASE ? ash_i_lower(c) : c, up = how & M_NOCASE ? ash_i_upper(c) : c;
-    int in = 0, k;
+    int in = 0, k, open = 0; /* open: a bit for each of : . = that nothing ends */
     for (p += neg, q = p;;) {
         uint32_t v[2];
         int n = 0;
         if (p >= e) return -1;
         if (*p == ']' && p != q) break;
-        if (how & M_RUST && *p == '\\' && p + 1 < e && IS_ALPHA(p[1])) { /* \d \s \w and their opposites; \n is in no line */
+        if (how & M_RUST && *p == '\\' && p + 1 < e && IS_ALPHA(p[1]) && (!jq || strchr("dDsSwW", p[1]))) { /* \d \s \w and their opposites; \n is in no line */
             k = (p[1] | 32) == 'd' ? K_DIGIT : (p[1] | 32) == 's' ? K_SPACE : (p[1] | 32) == 'w' ? K_ALNUM : 0;
             in |= !(ash_i_kind(c) & (unsigned)k || (k == K_ALNUM && c == '_')) == IS_UPPER(p[1]);
             p += 2;
@@ -85,22 +86,22 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
         do {
             const char kind = p + 1 < e && *p == '[' ? p[1] : 0;
             q = NULL;
-            if (kind == ':' || kind == '.' || kind == '=') {
-                for (q = p + 2; q + 1 < e && (*q != kind || q[1] != ']'); q++) {
+            if ((kind == ':' || (!jq && (kind == '.' || kind == '='))) && !(open >> (kind & 7) & 1)) {
+                for (q = p + 2; q + 1 < e && (*q != kind || q[1] != ']') && (!jq || IS_ALPHA(*q)); q++) {
                 }
-                if (q + 1 >= e) {
-                    if (!glob) return -1;
-                    q = NULL;
+                if (q + 1 >= e || *q != kind || q[1] != ']') {
+                    if (!glob && !jq) return -1;
+                    q = NULL, open |= !jq << (kind & 7);
                 }
             }
             if (q && kind == ':') {
                 p += 2;
                 k = ash_i_class(p, (size_t)(q - p), c);
                 if (k < 0 && !glob) return -2;
-                if (how & M_RUST && c > 127) k = 0; /* these are of ASCII alone */
+                if (how & M_RUST && !jq && c > 127) k = 0; /* these are of ASCII alone */
                 else if (k > 0 || ash_i_class(p, (size_t)(q - p), lo) > 0 || ash_i_class(p, (size_t)(q - p), up) > 0) in = 1;
                 p = q + 2;
-                if (n || (p + 1 < e && *p == '-' && p[1] != ']')) return -4;
+                if (n || (!jq && p + 1 < e && *p == '-' && p[1] != ']')) return -4;
                 v[0] = 1, v[1] = 0, n = 2;
                 break;
             }
@@ -111,10 +112,11 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
                 p = q + 2;
             } else {
                 const int esc = *p == '\\' && p + 1 < e;
-                if (esc && how & M_RUST && IS_ALPHA(p[1])) return -4;
                 if (esc && how & (M_GLOB | M_RUST | M_ESC)) p++;
-                if (esc && how & M_ESC) v[n] = ash_i_escape(&p, e, &k);
+                k = esc && how & M_RUST;
+                if (esc && how & M_ESC) v[n] = ash_i_escape(&p, e, &k), k = k && jq;
                 else v[n] = ash_i_char(&p, e);
+                if (k && v[n] < 128 && IS_ALNUM(v[n])) return -4;
             }
         } while (!n++ && p + 1 < e && *p == '-' && p[1] != ']' && p++);
         if (n == 1) v[1] = v[0];
@@ -124,19 +126,14 @@ int ash_i_bracket(const char **at, const char *e, uint32_t c, int how) {
     *at = p + 1;
     return in != neg;
 }
-static uint32_t pat_char(const char **p) {
-    if (**p == '\\' && (*p)[1]) ++*p;
-    return ash_i_char(p, strchr(*p, 0));
-}
-
-/* the item at *p, anything but a *: whether it takes c. *p is behind it then. */
-static int one(const char **p, uint32_t c, int nocase) {
+/* the item at *p, anything but a *, in a pattern up to e: whether it takes c. *p is behind it then. */
+static int one(const char **p, const char *e, uint32_t c, int nocase) {
     const char *q = *p + 1;
-    int ok = **p == '?' ? 1 : **p == '[' ? ash_i_bracket(&q, strchr(q, 0), c, nocase | M_GLOB) : -1;
+    int ok = **p == '?' ? 1 : **p == '[' ? ash_i_bracket(&q, e, c, nocase | M_GLOB) : -1;
     if (ok < 0) {
         uint32_t d;
-        q = *p;
-        d = pat_char(&q);
+        q -= **p != '\\' || q == e;
+        d = ash_i_char(&q, e);
         ok = c == d || (nocase && ash_i_lower(c) == ash_i_lower(d));
     }
     *p = q;
@@ -144,8 +141,8 @@ static int one(const char **p, uint32_t c, int nocase) {
 }
 
 int ash_i_match_n(ash_shell *sh, const char *p, const char *s, size_t n, int flags) {
-    const char *const e = s + n, *star = NULL, *from = NULL;
-    unsigned rounds = 0;
+    const char *const e = s + n, *const end = strchr(p, 0), *star = NULL, *from = NULL;
+    size_t work = 0;
     if (flags & M_PERIOD && n && *s == '.' && *p != '.' && !(*p == '\\' && p[1] == '.')) return 0;
     while (s < e) {
         const char *q = p, *t = s;
@@ -155,8 +152,12 @@ int ash_i_match_n(ash_shell *sh, const char *p, const char *s, size_t n, int fla
             star = p, from = s;
             continue;
         }
-        if (!(++rounds & 4095) && ash_i_spend(sh, 1024)) return 0;
-        if (*p && one(&q, ash_i_char(&t, e), flags & M_NOCASE)) {
+        work += *p == '[' ? (size_t)(end - p) : 1;
+        if (work > 4095) {
+            if (ash_i_spend(sh, work >> 2)) return 0;
+            work = 0;
+        }
+        if (*p && one(&q, end, ash_i_char(&t, e), flags & M_NOCASE)) {
             p = q, s = t;
         } else if (star) {
             p = star;
@@ -172,26 +173,29 @@ int ash_i_match_n(ash_shell *sh, const char *p, const char *s, size_t n, int fla
 int ash_i_match(ash_shell *sh, const char *p, const char *s, int flags) { return ash_i_match_n(sh, p, s, strlen(s), flags); }
 
 typedef struct item {
-    const char *at;
+    const char *at, *end;
     int on; /* the items in front of this one (seen from the end: behind it) match what was read */
 } item;
+/* b: what p consists of, for the next call with the same p; empty in the first one */
 ptrdiff_t ash_i_match_part(ash_shell *sh, const char *p, const char *s, size_t n, int end, int longest, ash_buf *b) {
-    item x = {NULL, 1}, *v;
-    size_t m = 0, k, i = end ? n : 0, work = 0;
+    const char *const e = strchr(p, 0);
+    item x, *v;
+    size_t m, k, i = end ? n : 0;
     ptrdiff_t best = -1;
     int live = 1;
-    b->n = 0;
-    do {
-        x.at = p;
-        ash_i_put(b, &x, sizeof x);
-        x.on = 0, m++;
-        if (*p == '*') while (p[1] == '*') p++;
-        if (*p) one(&p, 0, 0);
-    } while (*x.at);
+    if (!b->n) {
+        do {
+            if (*p == '[' && ash_i_spend(sh, (size_t)(e - p))) return -1;
+            x.at = p;
+            one(&p, e, 0, 0);
+            x.end = p;
+            ash_i_put(b, &x, sizeof x);
+        } while (*x.at);
+    }
     if (b->err) return -1;
     v = (item *)(void *)b->p;
-    m--;
-    for (k = 0; k < m && *v[end ? m - 1 - k : k].at == '*'; k++) v[k + 1].on = 1;
+    m = b->n / sizeof x - 1;
+    for (k = 0; k <= m; k++) v[k].on = !k || (v[k - 1].on && *v[end ? m - k : k - 1].at == '*');
     for (;;) {
         const size_t from = i;
         const char *t;
@@ -202,18 +206,16 @@ ptrdiff_t ash_i_match_part(ash_shell *sh, const char *p, const char *s, size_t n
             if (!longest) break;
         }
         if (!live || i == (end ? 0 : n)) break;
-        if ((work += m + 1) > 4096) {
-            if (ash_i_spend(sh, work >> 2)) return -1;
-            work = 0;
-        }
+        if (ash_i_spend(sh, (size_t)(e - v->at) / 4 + 1)) return -1;
         if (end) i = ash_i_back(s, i);
         t = s + i;
         c = ash_i_char(&t, s + (end ? from : n));
         if (!end) i = (size_t)(t - s);
         for (v[0].on = live = 0, k = 0; k < m; k++) {
-            const char *q = v[end ? m - 1 - k : k].at;
+            const item *const it = v + (end ? m - 1 - k : k);
+            const char *q = it->at;
             const int old = v[k + 1].on;
-            v[k + 1].on = *q == '*' ? v[k].on || old : was && one(&q, c, 0);
+            v[k + 1].on = *q == '*' ? v[k].on || old : was && one(&q, it->end, c, 0);
             live |= v[k + 1].on;
             was = old;
         }
@@ -221,8 +223,9 @@ ptrdiff_t ash_i_match_part(ash_shell *sh, const char *p, const char *s, size_t n
     return best;
 }
 
-int ash_i_has_glob(const char *p) {
+int ash_i_has_glob(ash_shell *sh, const char *p) {
     for (; *p; p++) {
+        if (*p == '[' && ash_i_spend(sh, strlen(p))) break;
         const char *q = p + 1;
         if (*p == '*' || *p == '?' || (*p == '[' && ash_i_bracket(&q, strchr(q, 0), 'a', M_GLOB) >= 0)) return 1;
         if (*p == '\\' && !*++p) break;
@@ -309,7 +312,7 @@ static void step(walk *w, const char *pat) {
         return;
     }
     pat += n, w->depth++;
-    glob = ash_i_has_glob(comp);
+    glob = ash_i_has_glob(w->sh, comp);
     deep = w->sh->shopts & S_GLOBSTAR && !strcmp(comp, "**");
     while (deep && !strncmp(pat, "/**", 3) && (!pat[3] || pat[3] == '/')) pat += 3; /* the same as one */
     if (!glob) {

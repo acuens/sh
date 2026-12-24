@@ -343,7 +343,7 @@ static void files(dif *d, int in_dir) { /* what d->f names */
     ash_call *const c = d->c;
     const unsigned o = c->o;
     side *const f = d->f;
-    const char *const a = f[0].name, *const b = f[1].name, *say = "Files %s and %s differ\n";
+    const char *const a = f[0].label ? f[0].label : f[0].name, *const b = f[1].label ? f[1].label : f[1].name, *say = "Files %s and %s differ\n";
     int w, e, bad = 0, same = f[0].st.ino && f[0].st.dev == f[1].st.dev && f[0].st.ino == f[1].st.ino && !f[0].gone && !f[1].gone;
     hunk *h;
     size_t n = 0, i;
@@ -367,7 +367,7 @@ static void files(dif *d, int in_dir) { /* what d->f names */
         return;
     }
     h = solve(d, &n);
-    if (in_dir) ash_i_outf(c, "diff%s %s %s\n", d->args, f[0].label ? f[0].label : a, f[1].label ? f[1].label : b);
+    if (in_dir) ash_i_outf(c, "diff%s %s %s\n", d->args, a, b);
     if (o & D_UNIFIED) unified(d, h, n);
     for (i = 0; !(o & D_UNIFIED) && i < n; i++) normal(d, &h[i]);
 }
@@ -416,7 +416,7 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
             const int o = i[0] == n[0] ? 1 : i[1] == n[1] ? -1 : strcmp(v[0][i[0]]->name, v[1][i[1]]->name);
             const char *const base = o <= 0 ? v[0][i[0]]->name : v[1][i[1]]->name;
             i[0] += o <= 0, i[1] += o >= 0;
-            if (ash_i_listed(c, c->oa[2], base, 0)) continue;
+            if (ash_i_listed(c, c->oa[4], base, 0)) continue;
             if (o && !(c->o & D_N)) {
                 ash_i_outf(c, "Only in %s: %s\n", name[o > 0], base);
                 differ(c);
@@ -432,17 +432,14 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
 int ash_i_bi_diff_(ash_call *c) {
     dif *const d = (dif *)ash_i_xnew(c, sizeof *d);
     ash_buf *const args = ash_i_xbuf(c);
-    char *a, **v;
-    int i, gone = 0;
+    char **const all = (char **)ash_i_xnew(c, (size_t)c->argc * sizeof *all), **const v = c->argv;
+    int i, k = 0, gone = 0;
+    const int argc = c->argc;
     int64_t n = 3;
     ash_stat st[2];
-    for (i = 1; i < c->argc && strcmp(a = c->argv[i], "--"); i++) { /* before they are taken out */
-        if (a[0] != '-' || !a[1]) continue;
-        ash_i_fmt(args, " %s", a);
-        if ((!strcmp(a, "--label") || !strcmp(a, "--exclude") || (a[1] != '-' && strchr("xUL", a[strlen(a) - 1]))) && i + 1 < c->argc) ash_i_fmt(args, " %s", c->argv[++i]);
-    }
+    memcpy(all, v, (size_t)argc * sizeof *all);
     c->bad = 2;
-    ash_i_opts(c, "uU:\1?qsrNaL+x+d\3?",
+    ash_i_opts(c, "uU:\1?qsrNaL++x+d\3?",
                "unified=\1,brief=q,report-identical-files=s,recursive=r,new-file=N,"
                "text=a,label=L,exclude=x,minimal=d,color=\3,normal=d");
     if (c->oa[1] && *c->oa[1]) c->oa[0] = c->oa[1];
@@ -450,15 +447,14 @@ int ash_i_bi_diff_(ash_call *c) {
     if (c->o & (D_u | D_U)) c->o |= D_UNIFIED;
     if (c->argc < 2) ash_i_misuse(c, c->argc ? "missing operand after '%s'" : "missing operand after 'diff'", c->argv[0]);
     if (c->argc > 2) ash_i_misuse(c, "extra operand '%s'", c->argv[2]);
-    d->color = ash_i_color(c, c->oa[4] && !*c->oa[4] ? NULL : c->oa[4]);
+    for (i = 1; i < argc; i++) { /* what is no option is left */
+        if (k < c->argc && all[i] == v[k]) k++;
+        else ash_i_fmt(args, " %s", all[i]);
+    }
+    d->color = ash_i_color(c, c->oa[5] && !*c->oa[5] ? NULL : c->oa[5]);
     d->c = c, d->context = (size_t)MIN(n, INT32_MAX), d->args = ash_i_xstr(c, args);
     d->f[0].text = ash_i_xbuf(c), d->f[1].text = ash_i_xbuf(c);
-    if ((a = c->oa[2]) != NULL) {
-        d->f[0].label = a;
-        if ((a = strchr(a, '\n')) != NULL) *a++ = 0, d->f[1].label = a;
-    }
-    c->oa[2] = c->oa[3];
-    v = c->argv;
+    d->f[0].label = c->oa[2], d->f[1].label = c->oa[3];
     for (i = 0; i < 2; i++)
         if (!strcmp(v[i], "-") || ash_i_stat(c->sh, v[i], 1, &st[i])) st[i].type = 0;
     for (i = 0; i < 2; i++) {

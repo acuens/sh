@@ -10,7 +10,7 @@ enum { K_EOF, K_NL, K_WORD, K_AND, K_OR, K_AMP, K_SEMI, K_DSEMI, K_SEMIAMP, K_DS
 enum { W_WORD, W_RE, W_DQ, W_HERE, W_ARG, W_PAT, W_SUBSTR, W_INDEX, W_ARITH, W_ARITH1 };
 enum { MAX_BRACE = 100000, MAX_BRACE_ATOMS = 1 << 22, MAX_WASTE = 1 << 22 };
 /* reserved words: those that begin a command, those that end a list, the others */
-static const char WORDS[] = "{\0if\0for\0case\0while\0until\0[[\0function\0then\0elif\0else\0fi\0do\0done\0esac\0}\0!\0]]\0in\0time\0-p\0";
+ASH_TABLE(char) WORDS[] = "{\0if\0for\0case\0while\0until\0[[\0function\0then\0elif\0else\0fi\0do\0done\0esac\0}\0!\0]]\0in\0time\0-p\0";
 enum { R_LBRACE, R_IF, R_FOR, R_CASE, R_WHILE, R_UNTIL, R_COND, R_FUNCTION, R_THEN, R_ELIF, R_ELSE, R_FI, R_DO, R_DONE, R_ESAC, R_RBRACE, R_NOT, R_CONDEND, R_INTO, R_TIME, R_POSIX };
 
 #define AT(k) at(p, k)
@@ -62,10 +62,20 @@ static ASH_NORETURN void at_end(ash_parser *p, int line, int close) {
     fail(p);
 }
 static const char *adup(ash_parser *p, const char *s, size_t n);
+static int ends(const ash_parser *p) { /* 1: the text ends with a line. When it ends with an alias it does not, whatever that stands for */
+    const ash_shell *const sh = p->sh;
+    return p->n && (sh->act_n == p->act0 || sh->act[p->act0].rest) && p->s[p->n - 1] == '\n';
+}
+/* A line ends at i. All that an alias stands for is on the line of its name: the text of the outermost one ends where as
+ * many bytes are left as there were behind it. */
+static void line_end(ash_parser *p, size_t i) {
+    const ash_shell *const sh = p->sh;
+    p->line += sh->act_n == p->act0 || p->n - i <= sh->act[p->act0].rest;
+}
 static ASH_NORETURN void unexpected(ash_parser *p) {
     size_t a = p->tok_at, e = a;
     const char *s;
-    if (p->tok == K_EOF) at_end(p, p->line + !(p->n && p->s[p->n - 1] == '\n'), 0); /* as if it were on a line of its own */
+    if (p->tok == K_EOF) at_end(p, p->line + !ends(p), 0); /* as if it were on a line of its own */
     while (e < p->n && p->s[e] != '\n') e++;
     tell(p, p->tok_line, "syntax error near unexpected token `%s'", p->tok == K_NL ? "newline" : adup(p, p->s + p->tok_at, p->i - p->tok_at));
     for (s = source(p, 0, e); a && s[a - 1] != '\n'; a--) {
@@ -183,7 +193,7 @@ static void backtick(ash_parser *p, build *b, int q, int dq) {
         int c = AT(p->i);
         if (p->i >= p->n) at_end(p, k.line, '`');
         if (c == '`') break;
-        if (c == '\n') p->line++;
+        if (c == '\n') line_end(p, p->i);
         if (c == '\\') {
             const int d = AT(p->i + 1);
             if (d == '`' || d == '\\' || d == '$' || (dq && d == '"')) c = d, p->i++;
@@ -297,7 +307,7 @@ static void braces(ash_parser *p, build *b, int q) {
             if (p->i >= p->n) at_end(p, line, '}');
             if (c == '{') depth++;
             if (c == '}') depth--;
-            if (c == '\n') p->line++;
+            if (c == '\n') line_end(p, p->i);
         }
         t->op = '!', t->idx = NULL;
         t->s = source(p, from, p->i);
@@ -313,7 +323,7 @@ static void quoted(ash_parser *p, build *b, int how) {
     for (; AT(p->i) != '\'' || p->i >= p->n; p->i++) {
         if (p->i >= p->n) at_end(p, line, '\'');
         if (how && s[p->i] == '\\' && p->i + 1 < p->n) p->i++;
-        if (s[p->i] == '\n') p->line++;
+        if (s[p->i] == '\n') line_end(p, p->i);
     }
     lit(p, b, "", 0, 1);
     if (how) {
@@ -357,7 +367,7 @@ static void dollar(ash_parser *p, build *b, int q, int mode) {
 static int is_meta(int c) { return in(" \t\n|&;()<>", c); }
 
 static ash_word *word(ash_parser *p, int mode, int q) {
-    static const char STOP[][12] = {" \t\n|&;()<>", " \t\n)", "\"", "", "}", "}/", "}:", "]", ")", ";)"}, CLOSE[] = "  \" }}}]))", OPEN[] = " (    ([((", TAKES[] = "0010100121";
+    ASH_TABLE(char) STOP[][12] = {" \t\n|&;()<>", " \t\n)", "\"", "", "}", "}/", "}:", "]", ")", ";)"}, CLOSE[] = "  \" }}}]))", OPEN[] = " (    ([((", TAKES[] = "0010100121";
     build b;
     int depth = 0, tern = 0;
     const int line = p->line, isarith = mode >= W_ARITH, open = OPEN[mode];
@@ -395,7 +405,7 @@ static ash_word *word(ash_parser *p, int mode, int q) {
         if (c == '\\') {
             p->i += 1 + (j < p->n);
             if (j >= p->n) lit(p, &b, "\\", 1, q);
-            else if (d == '\n') p->line++;
+            else if (d == '\n') line_end(p, j);
             else if (q && !(d == '$' || d == '`' || d == '\\' || (d == '"' && mode != W_HERE) || (d == '}' && mode == W_ARG))) lit(p, &b, s + j - 1, 2, 1);
             else if (mode == W_RE && (IS_ALNUM(d) || d == '<' || d == '>')) lit(p, &b, s + j - 1, 2, 0);
             else lit(p, &b, s + j, 1, 1);
@@ -415,7 +425,7 @@ static ash_word *word(ash_parser *p, int mode, int q) {
         } else {
             for (; IS_NAME(AT(j)) || (uint8_t)AT(j) >= 128 || AT(j) == '.' || AT(j) == '-'; j++) {
             }
-            if (c == '\n') p->line++;
+            if (c == '\n') line_end(p, p->i);
             if (c == '{' && mode == W_WORD) p->brace = 1;
             lit(p, &b, s + p->i, j - p->i, q);
             p->i = j;
@@ -557,11 +567,11 @@ static ash_word **add_word(ash_parser *p, ash_word **end, ash_word *w, int may_b
 
 static void read_here(ash_parser *p) {
     ash_redir *h;
-    for (h = p->here; h; h = h->later) {
+    int at = p->tok_line; /* where the command is, or what ended the one before */
+    for (h = p->here; h; h = h->later, at = p->line - 1) {
         ash_buf *const b = &p->prog->text;
         const size_t from = b->n, len = strlen(h->end);
-        int found = 0;
-        const int line = p->line, open = p->n && p->s[p->n - 1] != '\n';
+        int found = 0, open = 0; /* open: the last line has no end */
         ash_parser k = *p;
         while (p->i < p->n && !found) {
             size_t e = p->i, s = p->i, i;
@@ -571,19 +581,19 @@ static void read_here(ash_parser *p) {
                 for (i = e; i > s && p->s[i - 1] == '\\'; i--) {
                 }
                 if (((e - i) & 1) == 0) break;
-                p->line++;
+                line_end(p, e);
             }
             while (h->strip && s < e && p->s[s] == '\t') s++;
             found = e - s == len && !memcmp(p->s + s, h->end, len);
-            if (!found) ash_i_put(b, p->s + s, e - s), ash_i_putc(b, '\n');
+            if (!found) ash_i_put(b, p->s + s, e - s), ash_i_putc(b, '\n'), open = e >= p->n;
             p->i = e + (e < p->n);
-            if (e < p->n) p->line++;
+            if (e < p->n) line_end(p, e);
         }
         if (b->err) nomem(p);
         if (!found) {
-            if (p->quiet) at_end(p, line, 0);
-            tell(p, MAX(p->line - !open, 1), "warning: here-document at line %d delimited by end-of-file (wanted `%s')", MAX(line - 1, 1), h->end);
-            if (b->n > from && open) b->n--;
+            if (p->quiet) at_end(p, at, 0);
+            tell(p, p->line - ends(p), "warning: here-document at line %d delimited by end-of-file (wanted `%s')", at, h->end);
+            b->n -= (size_t)open;
         }
         k.s = adup(p, ash_i_str(b) + from, k.n = b->n - from);
         inner(&k);
@@ -620,7 +630,7 @@ static size_t subscript(ash_parser *p, size_t i) {
 static int blanks(ash_parser *p) { /* what comes behind them */
     for (;; p->i++) {
         const int c = AT(p->i), d = AT(p->i + 1);
-        if (c == '\\' && d == '\n') p->i++, p->line++;
+        if (c == '\\' && d == '\n') line_end(p, ++p->i);
         else if (c == '#')
             while (p->i + 1 < p->n && AT(p->i + 1) != '\n') p->i++;
         else if (c != ' ' && c != '\t' && !(c == '\r' && d == '\n')) return c;
@@ -652,7 +662,7 @@ static int assignment(ash_parser *p) {
         if (p->i >= p->n) at_end(p, line, ')');
         if (c == ')') break;
         if (c == '\n') {
-            p->i++, p->line++;
+            line_end(p, p->i++);
             continue;
         }
         if (c == '[' && (k = subscript(p, p->i)) != 0 && AT(k + 1) == '=') p->i++, x = word(p, W_INDEX, 0), p->i++;
@@ -670,9 +680,9 @@ static int assignment(ash_parser *p) {
 }
 
 static void next(ash_parser *p) {
-    static const char OPS[] = "&&\0&>>\0&>\0&\0||\0|&\0|\0;;&\0;;\0;&\0;\0(\0)\0<<<\0<<\0<&\0<>\0<\0>>\0>&\0>|\0>\0";
+    ASH_TABLE(char) OPS[] = "&&\0&>>\0&>\0&\0||\0|&\0|\0;;&\0;;\0;&\0;\0(\0)\0<<<\0<<\0<&\0<>\0<\0>>\0>&\0>|\0>\0";
     enum { RED = 32 };
-    static const uint8_t WHAT[] = {K_AND, RED + R_BOTHAPPEND, RED + R_BOTH, K_AMP, K_OR, K_PIPEAMP, K_PIPE, K_DSEMIAMP, K_DSEMI, K_SEMIAMP, K_SEMI, K_LP, K_RP,
+    ASH_TABLE(uint8_t) WHAT[] = {K_AND, RED + R_BOTHAPPEND, RED + R_BOTH, K_AMP, K_OR, K_PIPEAMP, K_PIPE, K_DSEMIAMP, K_DSEMI, K_SEMIAMP, K_SEMI, K_LP, K_RP,
                                    RED + R_HERESTR, RED + R_HERE, RED + R_DUPIN, RED + R_RDWR, RED + R_IN, RED + R_APPEND, RED + R_DUPOUT, RED + R_CLOBBER, RED + R_OUT};
     const char *o = OPS;
     int c, k;
@@ -683,7 +693,7 @@ static void next(ash_parser *p) {
     p->tok_at = j = p->i, p->tok_line = p->line, p->tok = K_WORD;
     if (j >= p->n || c == '\n') {
         p->tok = j >= p->n ? K_EOF : K_NL;
-        if (p->tok == K_NL) p->i++, p->line++;
+        if (p->tok == K_NL) line_end(p, p->i++);
         if (p->here) read_here(p);
         return;
     }
@@ -748,7 +758,7 @@ static int alias(ash_parser *p) {
     ash_shell *const sh = p->sh;
     const size_t at = p->tok_at, rest = p->n - p->i, end = p->prev_end;
     const ash_item *a;
-    size_t m, have, i;
+    size_t m, have;
     char *s;
     int k;
     if (!sh->aliases.n || !(sh->shopts & S_ALIASES) || p->tok != K_WORD || p->kw >= 0 || p->as || !p->word->lit) return 0;
@@ -781,7 +791,6 @@ static int alias(ash_parser *p) {
     }
     memcpy(p->own + (have - m), a->val, m);
     p->s = p->own + (have - m - at), p->i = at, p->n = at + m + rest;
-    for (i = 0; i < m; i++) p->line -= a->val[i] == '\n';
     if (m && (a->val[m - 1] == ' ' || a->val[m - 1] == '\t')) p->blank = 1, p->next_at = rest;
     next(p);
     p->prev_end = end;
@@ -883,7 +892,7 @@ static ash_node *simple(ash_parser *p) {
 
 /* [[ ... ]]: 0: a || b ..., 1: a && b ..., in a list however many there are; 2: one */
 static ash_node *cond(ash_parser *p, int level) {
-    static const char OPS[] = "=\0==\0!=\0=~\0-eq\0-ne\0-lt\0-le\0-gt\0-ge\0-nt\0-ot\0-ef\0";
+    ASH_TABLE(char) OPS[] = "=\0==\0!=\0=~\0-eq\0-ne\0-lt\0-le\0-gt\0-ge\0-nt\0-ot\0-ef\0";
     ash_node *n, *m;
     const char *l;
     int k;
@@ -897,12 +906,12 @@ static ash_node *cond(ash_parser *p, int level) {
     }
     newlines(p);
     if (p->tok == K_LP || p->kw == R_NOT) {
-        const int not = p->tok != K_LP;
+        const int turn = p->tok != K_LP;
         next(p);
         enter(p);
-        n = cond(p, not ? 2 : 0);
+        n = cond(p, turn ? 2 : 0);
         p->depth--;
-        if (not) {
+        if (turn) {
             m = node(p, C_NOT), m->a = n;
             return m;
         }
@@ -1006,7 +1015,7 @@ static void case_of(ash_parser *p, ash_node *n) {
 }
 
 static ash_node *compound(ash_parser *p) {
-    static const uint8_t TYPE[] = {N_GROUP, N_IF, N_FOR, N_CASE, N_WHILE, N_UNTIL, N_COND, N_FUNC};
+    ASH_TABLE(uint8_t) TYPE[] = {N_GROUP, N_IF, N_FOR, N_CASE, N_WHILE, N_UNTIL, N_COND, N_FUNC};
     const int kw = p->kw;
     const size_t from = p->tok_at;
     ash_node *const n = node(p, kw < 0 ? N_SUBSHELL : TYPE[kw]), *m;

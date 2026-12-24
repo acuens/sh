@@ -20,6 +20,13 @@
 #include <unistd.h>
 #endif
 
+/* the program: what it does when there is not enough of something */
+#define main cli_main
+#define run cli_run
+#include "../src/ash_cli.c"
+#undef main
+#undef run
+
 static int g_checks, g_bad;
 static const char *g_part = "";
 static const char *g_self;
@@ -302,9 +309,7 @@ static void hostile(void) {
                 CHECK(ash_eval(sh, "[[ $2 =~ $1 ]]", ASH_NTS) == 1);
                 best = MIN(best, ms_since(t));
             }
-#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
-            CHECK(best < (n == 50 ? 5 : 250));
-#endif
+            CHECK(best < (n == 50 ? 5 : 250) * SLOW);
             CHECK(ash_eval(sh, "echo \"$2\" | grep -E -- \"$1\"", ASH_NTS) == 1);
             CHECK(ash_eval(sh, "echo \"$2\" | sed -E \"s/$1/x/;t e;q;:e;q3\"", ASH_NTS) == 0);
         }
@@ -323,6 +328,70 @@ static void hostile(void) {
     CHECK(ash_eval(sh, "echo \"$2\" | grep '\\(a*\\)*\\(a*\\)*\\1\\2b'", ASH_NTS) > 0);
     CHECK(ms_since(t) < 20000 * SLOW);
     ash_close(sh);
+}
+
+/* A hundred thousand of something in a row: an answer or an error, never the end of the stack, which is that of a stage of a
+ * pipeline here. And to read them counts. */
+static void long_programs(void) {
+    static const struct {
+        const char *tool, *before, *each, *after, *out;
+    } MANY[] = {
+        {"jq -nf p", "null", "//null", "//7", "7\n0\n"}, {"jq -nf p", "0", "//0", "", "0\n0\n"}, {"jq -nf p", "1", "|.", "", "1\n0\n"}, {"jq -nf p", "[1", ",1", "]|length", "100001\n0\n"},
+        {"jq -nf p", "1", "+1", "", "100001\n0\n"}, {"jq -nf p", "1", " and 1", "", "true\n0\n"}, {"jq -nf p", ".", "[0]", "", "null\n0\n"}, {"jq -nf p", ".a", "?", "", "null\n0\n"}, {"jq -nf p", "", "def f:1;", "f", "1\n0\n"},
+        {"jq -nf p", "if 1 then 2", " elif 1 then 1", " end", "2\n0\n"}, {"jq -nf p", "0", "//(0", "", "3\n"}, {"jq -nf p", "", "(", "", "3\n"}, {"jq -nf p", "", "[", "", "3\n"}, {"jq -nf p", "", "{a:", "", "3\n"}, {"jq -nf p", "", "-", "1", "3\n"},
+        {"jq -nf p", "", "try ", "1", "3\n"}, {"jq -nf p", "", "if 1 then ", "", "3\n"}, {"jq -nf p", "", "1 as $x|", "1", "3\n"}, {"jq -nf p", "", "def f:", "", "3\n"}, {"jq -nf p", "", "reduce 1 as $x(0;", "", "3\n"}, {"jq -nf p", "", ".[", "", "3\n"},
+        {"jq -nf p", "", "\"\\(", "", "3\n"}, {"jq -nf p", ".", "|=(.", "", "3\n"}, {"jq -nf p", "", "map(", "", "3\n"},
+        {"awk -f p", "BEGIN { print length(1", " 1", ") }", "100001\n0\n"}, {"awk -f p", "BEGIN { print 1", "+1", " }", "100001\n0\n"}, {"awk -f p", "BEGIN { print 1", "&&1", " }", "1\n0\n"}, {"awk -f p", "", ";", "BEGIN { print 1 }", "1\n0\n"},
+        {"awk -f p", "BEGIN { x = ", "(", "", "2\n"}, {"awk -f p", "BEGIN { x = ", "-", "1 }", "2\n"}, {"awk -f p", "BEGIN { x = ", "!", "1 }", "2\n"}, {"awk -f p", "BEGIN { x = ", "2^", "1 }", "2\n"}, {"awk -f p", "BEGIN { ", "x = ", "1 }", "2\n"},
+        {"awk -f p", "BEGIN { x = ", "1?1:", "1 }", "2\n"}, {"awk -f p", "BEGIN ", "{", "", "2\n"}, {"awk -f p", "BEGIN { ", "if (1); else ", "; }", "2\n"}, {"awk -f p", "BEGIN { ", "while (0) ", "; }", "2\n"}, {"awk -f p", "BEGIN { x = ", "$", "1 }", "2\n"},
+        {"awk -f p", "BEGIN { x", "[x", "", "2\n"}, {"awk -f p", "BEGIN { ", "getline <", "\"x\" }", "2\n"}, {"awk -f p", "BEGIN { x = ", "length(", "", "2\n"}, {"awk -f p", "BEGIN { x ~ /a", "*", "/ }", "2\n"}, {"awk -f p", "BEGIN { x ~ /", "(a|", "/ }", "2\n"},
+        {"grep -cEf p p", "a", "|a", "", "1\n0\n"}, {"grep -cEf p p", "a", "*", "", "2\n"}, {"grep -cEf p p", "", "(", "", "2\n"}, {"grep -cEf p p", "", "(a|", "", "2\n"},
+        {"rg -cf p p", "a", "|a", "", "1\n0\n"}, {"rg -cf p p", "a", "*", "", "2\n"}, {"rg -cf p p", "", "(", "", "2\n"}, {"rg -cf p p", "", "(?:a|", "", "2\n"}};
+    enum { TIMES = 100000 };
+    char *const s = (char *)malloc(20 * TIMES + 100), *e, script[200];
+    size_t i, k;
+    ash_opts o = opts_of(0);
+    if (!CHECK(s != NULL)) return;
+    for (i = 0; i < COUNT(MANY); i++) {
+        const size_t n = strlen(MANY[i].each);
+        const int64_t t = ash_i_mono();
+        run_t r;
+        e = s + sprintf(s, "%s", MANY[i].before);
+        for (k = 0; k < TIMES; k++, e += n) memcpy(e, MANY[i].each, n);
+        strcpy(e, MANY[i].after);
+        IS(run(0, "cat >p", s), 0, "");
+        snprintf(script, sizeof script, "%s 2>/dev/null | cat; echo ${PIPESTATUS[0]}", MANY[i].tool);
+        r = run(0, script, NULL);
+        if (!CHECK(r.st == 0 && !strcmp(out_of(&r), MANY[i].out) && ms_since(t) < 5000 * SLOW)) printf("%s: %s%s...: %d, %.100s, %d ms\n", MANY[i].tool, MANY[i].before, MANY[i].each, r.st, out_of(&r), (int)ms_since(t));
+        ash_mem_free(&r.m);
+        if (strlen(MANY[i].out) == 2) continue; /* they end where they are too deep */
+        o.max_steps = 100;
+        snprintf(script, sizeof script, "%s", MANY[i].tool);
+        IS(run_with(&o, script, NULL), ASH_ERR_LIMIT, NULL);
+        if (*MANY[i].tool != 'j') continue;
+        o.max_steps = 5000; /* reading what is wrong only at its end counts as well: it takes fewer to read the file */
+        strcpy(e, ")");
+        IS(run(0, "cat >p", s), 0, "");
+        IS(run_with(&o, script, NULL), ASH_ERR_LIMIT, NULL);
+    }
+    free(s);
+    /* many a [ that nothing ends: what looks for the end of each of them counts, and ends */
+    for (i = 0; i < 3; i++) {
+        static const char *const OPEN[] = {"$v", "[${v//[[][[]/[:}", "${v//[[]/[\\\\]}"}; /* [[[[  [[:[:  [\][\] */
+        static const char *const LOOK[] = {"case $v in *$c) ;; esac", "[[ $v == *$c*x ]]", ": ${v//$c/}", ": ${v##*$c}", ": ${v%%$c*}", ": $c", "sed \"/$c/p\"", "sed \"s/$c/x/\"", "awk \"BEGIN { x ~ /$c/ }\"", "find . -name \"$c\"", "rg --files -g \"$c\""};
+        for (k = 0; k < COUNT(LOOK); k++) {
+            const int64_t t = ash_i_mono();
+            run_t r;
+            snprintf(script, sizeof script, "printf -v v %%05000d 0; v=${v//0/[}; c=%s; %s", OPEN[i], LOOK[k]);
+            r = run(0, script, NULL);
+            if (!CHECK(r.st >= 0 && ms_since(t) < 5000 * SLOW)) printf("%s: %d, %d ms\n", script, r.st, (int)ms_since(t));
+            ash_mem_free(&r.m);
+        }
+    }
+    o.max_steps = 20000;
+    IS(run_with(&o, "printf -v v %050000d 0; v=${v//0/[}; case $v in *$v) ;; esac", NULL), ASH_ERR_LIMIT, NULL);
+    IS(run_with(&o, "printf -v v %050000d 0; v=${v//0/[}; sed \"/$v/p\"", NULL), ASH_ERR_LIMIT, NULL);
+    IS(run(0, "rm p", NULL), 0, "");
 }
 
 /* ------------------------------------------------------------------ cancelling */
@@ -802,6 +871,9 @@ static void rg_tool(void) {
         IS(run(0, "mkdir -p d/e; echo foo >d/f; ln -s .. d/e/up; ln -s f d/g; ln -s nosuch d/no; ln -s ../d d/self; rg -l foo d; rg -L -l foo d; echo $?; rg -l foo d/g; ls --color=always d; ls -l --color=always d | grep -c 'nosuch'; rm -r d", NULL), 0,
            "d/f\nd/f\nd/g\n2\nd/g\n\033[1;34me" END "\nf\n\033[1;36mg" END "\n\033[1;37;41mno" END "\n\033[1;36mself" END "\n1\n");
     }
+    /* a character behind \ is itself, all of its bytes; what breaks off is an error, and no pattern goes on in the next line */
+    IS(run(0, "f=$(printf 'caf\\303\\251 \\303\\250'); rg -o '\\\303\251' <<<$f; echo $?; rg -o '[\\\303\251x]' <<<$f; echo $?; rg -o '\\\303\251 \\\303\250' <<<$f; echo $?; rg '\\\303\251\\' <<<$f 2>/dev/null; echo $?; rg '\\' <<<$f; echo $?", NULL), 0, "\303\251\n0\n\303\251\n0\n\303\251 \303\250\n0\n2\n2\n");
+    IS(run(0, "for p in '(?<a\\n>XYZ)' '(?P<a\\n>XYZ)' '(?<a' '(?<' 'a\\\\\\nXYZ' 'XYZ\\\\'; do printf \"$p\" >p; rg -f p <<<XYZ 2>/dev/null; echo $?; done; printf '(?<a>XYZ)\\n(?<b>c)\\n' >p; rg -f p <<<XYZ; rm p", NULL), 0, "2\n2\n2\n2\n2\n2\nXYZ\n");
     /* limits of ignore files: told, and the search goes on */
     r = run(0, "mkdir -p d/.git; cd d; touch a b c; seq 5000 >.gitignore; echo a >>.gitignore; rg --files; echo $?; { yes x | head -n 200000; echo b; } >.gitignore; rg --files; { head -c 5000 /dev/zero | tr '\\0' x; printf '\\nb\\n'; } >.gitignore; rg --files; cd ..; rm -r d", NULL);
     CHECK(strstr(err_of(&r), "4096") && strstr(err_of(&r), "256 KiB") && strstr(err_of(&r), "too long"));
@@ -859,16 +931,29 @@ static void rg_tool(void) {
 #define JQ_MEMORY \
     "echo '{\"a\":[3,1,{\"b\":\"x\\u00e9\\ud83d\\ude00\"}],\"n\":12345678901234567890}' >s1; jq -S --tab --arg v 1 --argjson w '{\"k\":[1.50]}' '.a[0]+=2|.new={$v,w:$w.k,(\"q\\(1+1)\"):(.a|length)}|del(.a[1])|.n' s1; jq -C . s1; rm s1", \
     "echo '[{\"k\":\"b\",\"v\":2},{\"k\":\"a\",\"v\":1},{\"k\":\"b\",\"v\":3}] 7' | jq -c 'try (group_by(.k)|map({(.[0].k):(map(.v)|add)})|add|to_entries,with_entries(.value|=tostring)) catch \"no\"'; printf 'a,b\\nc' | jq -Rr 'split(\",\")|@csv,@sh,@base64,(join(\"-\")|test(\"^[a-c]-?\";\"i\"))'", \
+    "jq -nc '{p:{x:{k:1},y:{k:1}}}|(.p.x.k,.p.y.k,.p,.p.a.x.k,.p.a.y.k,.p.b)|=(if type==\"number\" then .+1 elif .a then empty else {a:.,b:.} end)|.,(\"a.\"|test(\"[[:alpha:].]\"))'", \
     "jq -nc 'def f($n): if $n>0 then $n,f($n-1) else empty end; [f(5)]|sort,unique,(reduce .[] as $x (0;.+$x)),[foreach .[] as $x (0;.+$x)],[paths],[limit(2;.[])],(tojson|fromjson),index(3),flatten,min,any'; echo '{\"a\":[1,' | jq .; jq -n '1+\"a\"'; jq -n '1+'; seq 9 | jq -s 'map(select(.%2==0))|{a:.}*{b:.}'",
 
 static void jq_tool(void) {
     static const char *const BAD[] = {"[1,]", "{\"a\":1,}", "{\"a\"}", "{a:1}", "[1 2]", "[1", "{", "]", "\"a", "'a'", "tru", "nulll", "01", "1.", ".5", "+1", "1e", "-", "0x1", "NaN", "nan", "Infinity", "-Infinity", "[1}", "{\"a\":1]", "\"\\x\"", "\"\\u12\"", "\"\\u12g4\"", "\"\t\"", "\"\001\"", "\"a\nb\"",
                                       "\"\\ud83d\"", "\"\\ude00\"", "\"\\ud83dx\"", "\"\\ud83d\\u0041\"", "\"\\ud83d\\ud83d\"", "\"\\ude00\\ud83d\"", "{\"\\ud83d\":1}", "1,2", "{1:2}", "[,1]", "/**/1", "[1]]"};
     static const char *const ENDLESS[] = {"jq -n 'def f: f; f'", "jq -n 'last(range(1e18))'", "jq -n '[range(1e18)]'", "jq -n 'reduce range(1e18) as $x (0;.+$x)'", "yes 1 | jq -n 'last(inputs)'", "yes '[' | jq .", "yes 'a b' | jq -R 'select(.==1)'", "yes 12 | tr -d '\\n' | jq -s ."};
+    /* what LIB is made of takes the word of LIB for its arguments: no program can say these */
+    static const char *const OWN[] = {"_limit(1;2)", "_limit(1,2;\"a\")", "[limit(1;_limit(1;2))]", "[]|_sort([1,2,3])", "[]|_sort(\"AAAAAAAAAAAAAAAA\")", "[1]|_sort(.[])", "[]|_group([1,2,3])", "1|_group(1)", "_op(.;1;2)", "_nosuch", "_", "def f:_sort(.);1", "def _limit(f):1;_limit(1;2)"};
     size_t i;
     int64_t t;
     run_t r;
     ash_opts o;
+    for (i = 0; i < COUNT(OWN); i++) {
+        char s[100];
+        snprintf(s, sizeof s, "jq -nc '%s'", OWN[i]);
+        r = run(0, s, NULL);
+        if (!CHECK(r.st == 3 && strstr(err_of(&r), "is not defined") && !*out_of(&r))) printf("%s: %d, %s%s", s, r.st, out_of(&r), err_of(&r));
+        ash_mem_free(&r.m);
+    }
+    IS(run(0, "jq -nc 'def _sort(f):7; def _x:8; _sort(1),_x,([3,1]|sort,sort_by(-.),(group_by(.)|length)),[limit(2;1,2,3)]'", NULL), 0, "7\n8\n[1,3]\n[3,1]\n2\n[1,2]\n");
+    /* what goes away by |= is nothing a filter could see, and nothing of where it is in memory */
+    IS(run(0, "jq -c '(.a,.a)|=(if .==10 then empty else tostring end)|.,.a'; jq -nc '{a:10}|(.a,.b,.a,.a)|=(if .==10 then empty else [.] end)'", "{\"a\":10}"), 0, "{}\nnull\n{\"b\":[null]}\n");
     for (i = 0; i < COUNT(BAD); i++) { /* nothing is guessed, and the status is 5 */
         r = run(0, "jq -c .", BAD[i]);
         if (!CHECK(r.st == 5 && strstr(err_of(&r), "parse error"))) printf("%s: %d, %s", BAD[i], r.st, err_of(&r));
@@ -971,6 +1056,7 @@ static void awk_tool(void) {
     IS(run_with(&o, "awk 'function f(x) { return x \"y\" } BEGIN { for (i = 0; i < 20000; i++) { x = sprintf(\"%500d\", i); y = f(x) x; gsub(/ /, \"\", y); a[i % 10] = y; $3 = x; x ~ (\"z\" i) } print length(y), length(a) }'; echo $?", NULL), 0, "11 10\n0\n");
     IS(run_with(&o, "awk 'BEGIN { x = \"0123456789\"; while (1) x = x x }'; echo $?", NULL), 0, "2\n");
     IS(run_with(&o, "yes 0123456789 | head -c 400000 | tr -d '\\n' | awk '{ print length }'; echo $?", NULL), 0, "2\n");
+    IS(run_with(&o, "awk 'BEGIN { x = sprintf(\"%1000d\", 1); while (n++ < 400) p = p \"x \"; print \"BEGIN { x = sprintf(\\\"%1000d\\\", 1); print length(\" p \") }\" }' >p; awk -f p; echo $?; rm p", NULL), 0, "2\n"); /* one join of many */
     /* an error right behind a pattern, a text, a name: what was made of them is given back (the count at the end says so) */
     IS(run(0, "for p in '/a|b/ @' '/a/ \"x' 'BEGIN { x ~ /a/ /(/ }' 'function f(a, b) { a } /b/ `' '{ \"a\" @ }' '/a/, /b/ }'; do awk \"$p\" 2>/dev/null; echo $?; done", NULL), 0, "2\n2\n2\n2\n2\n2\n");
     for (i = 0; i < COUNT(FORMATS); i++) {
@@ -1330,6 +1416,79 @@ static void zip_tool(int links) {
     IS(run(0, "ls . in; rm -r in out", NULL), 0, ".:\nin\nout\n\nin:\na.zip\n");
 }
 #endif
+/* What is there stays as it was until something new is complete, and then all of it is new at once; other names of it keep
+ * what they had, and no name of a try is left. After every script: the status, what is in a and in b, what there is. */
+#define AND_THEN "; st=$?; cat a b; ls -A; cd ..; rm -r in; exit $st"
+#define AS_IT_WAS "old\nold\na\nb\n"
+static void replacing(int links) {
+    static char s[9000];
+    ash_opts o = opts_of(0);
+    size_t n, k;
+    memset(s, 'x', 1500), s[1500] = 0;
+    g_ar_n = 0, ar_add("a", '0', "", s), ar_put(NULL, 1024);
+    for (n = 100; n < 2048; n += 243) IS(ar_run(&o, "mkdir in; cd in; echo old >a; ln a b; tar xf -" AND_THEN, n), 2, AS_IT_WAS); /* it breaks off */
+    ar_list("a|0||new\n");
+    IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xf -" AND_THEN), 0, "newold\na\nb\n");
+    IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xkf -" AND_THEN), 2, AS_IT_WAS);
+    IS(ar("mkdir -p in/a; cd in; echo old >b; tar xf -" AND_THEN), 0, "newold\na\nb\n");
+    IS(ar("mkdir -p in/a; cd in; echo old >a/c; echo old >b; tar xf - 2>/dev/null; st=$?; cat a/c b; ls -A . a; cd ..; rm -r in; exit $st"), 2, "old\nold\n.:\na\nb\n\na:\nc\n");
+    if (links) IS(ar("mkdir in; cd in; echo old >b; ln -s b a; tar xf -" AND_THEN), 0, "newold\na\nb\n");
+    ar_list("a|1|b|\n"); /* another name for what is there; for what is not */
+    IS(ar("mkdir in; cd in; echo a >a; echo b >b; tar xf -; [ a -ef b ]" AND_THEN), 0, "b\nb\na\nb\n");
+    ar_list("a|1|c|\n");
+    IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xf -" AND_THEN), 2, AS_IT_WAS);
+    ar_list("a|2|b|\n");
+    IS(ar("mkdir in; cd in; echo old >a; echo old >b; tar xf -; st=$?; [ -L a ] && echo link; rm a; ls -A; cat b; cd ..; rm -r in; exit $st"), links ? 0 : 2, links ? "link\nb\nold\n" : "b\nold\n");
+    ar_list("a|5||\n");
+    IS(ar("mkdir in; cd in; echo old >a; echo old >b; tar xf -; st=$?; [ -d a ] && echo directory; ls -A . a; cd ..; rm -r in; exit $st"), 0, "directory\n.:\na\nb\n\na:\n");
+    /* where a link leads is 4095 bytes at most: refused before anything goes */
+    for (k = 4094; k < 4098; k++) {
+        n = 14 + k; /* "NNNN linkpath=" and what follows, up to the newline */
+        snprintf(s, sizeof s, "%d linkpath=", (int)n + 1);
+        for (n = 14; n < 14 + k; n++) s[n] = n % 2 ? '/' : 'a';
+        s[13 + k] = 'a', s[14 + k] = '\n', s[15 + k] = 0;
+        g_ar_n = 0, ar_head("x", 'x', "", 15 + k), ar_data(s, 15 + k), ar_add("a", '2', "a", ""), ar_put(NULL, 1024);
+        IS(ar("mkdir in; cd in; echo old >a; ln a b; tar xf -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k <= 4095 ? 0 : 2, AS_IT_WAS);
+    }
+    /* a .. behind a name depends on what that name is by then, so there is none, in no link that is on the way either */
+    for (k = 0; k < 10; k++) {
+        static const char *const WAYS[] = {"d|5||\nd/e|5||\nd/e/s|2|..|\na|2|d/e/s/../x|\nd/e/s|2|../..|\n", "d|5||\nd/s|2|..|\na|2|d/s/../x|\n", "d|5||\na|2|d/../x|\n", "d|5||\nd/s|2|..|\na|2|d/s/..|\n", "d|5||\nd/e|5||\nd/e/s|2|../..|\na|2|d/e/s/../out|\n", "d|5||\nd/s|2|..|\nd/t|2|s/..|\na|2|d/t|\n",
+                                           "d|5||\nd/s|2|.|\na|2|d/s/../../out|\n", "d|5||\nd/s|2|..|\na|2|d/s|\n", "d|5||\nd/s|2|..|\na|2|d//./s/b|\n", "d|5||\nd/s|2|..|\nd/a|2|../d/s|\n"};
+        const int fine = k > 6;
+        ar_list(WAYS[k]);
+        IS(ar("mkdir in; tar xf - -C in 2>/dev/null; st=$?; [ -L in/a ] || [ -L in/d/a ] && echo made; exit $st"), fine && links ? 0 : 2, (fine || k == 5) && links ? "made\n" : ""); /* 5: d/t is not made, and a leads to nothing */
+        IS(run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE);
+    }
+#ifndef ASH_NO_PACK
+    /* compressed: the checksum is at the end of all, and what was wrong before it is known before the first thing goes */
+    memset(s, 'y', 3000), s[3000] = 0;
+    g_ar_n = 0, ar_add("n", '0', "", "1"), ar_add("a", '0', "", "new"), ar_add("c", '0', "", s), ar_put(NULL, 1024);
+    IS(ar("cat >s1; gzip -c s1 >s2; zstd -qc s1 >s3; { head -c -8 s2; printf '\\1\\2\\3\\4'; tail -c 4 s2; } >s4; head -c -12 s2 >s5; head -c -20 s3 >s6"), 0, "");
+    for (k = 2; k < 7; k++) {
+        snprintf(s, sizeof s, "mkdir in; cd in; echo old >a; ln a b; tar x%sf ../s%d; st=$?; rm -f n c; (exit $st)" AND_THEN, k == 3 || k == 6 ? " --zstd -" : "z", (int)k);
+        IS(run(0, s, NULL), k < 4 ? 0 : 2, k < 4 ? "newold\na\nb\n" : AS_IT_WAS);
+    }
+    IS(run(0, "rm s?", NULL), 0, "");
+    for (k = 0; k < 4; k++) {
+        zip_new(), zip_text("n", 0100644, "1");
+        if (k == 1) zip_put("a", 0, 0100644, "bad", 3, 3, 0xdeadbeef);
+        else if (k == 2) zip_put("a", 8, 0100644, "\1\3\0\374\377bad", 8, 5, crc_of("bad", 3));
+        else if (k == 3) zip_put("a", 8, 0100644, "\1\5\0\372\377bad", 8, 5, crc_of("bad", 3));
+        else zip_text("a", 0100644, "new");
+        zip_end();
+        IS(ar("mkdir in; cd in; echo old >a; ln a b; unzip -oq -; st=$?; rm -f n; (exit $st)" AND_THEN), k ? 2 : 0, k ? AS_IT_WAS : "newold\na\nb\n");
+    }
+    for (k = 4095; k < 4097; k++) {
+        for (n = 0; n < k; n++) s[n] = n % 2 ? '/' : 'a';
+        s[k - 1] = 'a', s[k] = 0;
+        zip_new(), zip_text("a", 0120777, s), zip_end();
+        IS(ar("mkdir in; cd in; echo old >a; ln a b; unzip -oq -; st=$?; [ -L a ] && rm a && ln b a; (exit $st)" AND_THEN), links && k == 4095 ? 0 : 2, AS_IT_WAS);
+    }
+    zip_list("d/|5|\nd/s|2|..\na|2|d/s/../x\n");
+    IS(ar("mkdir in; unzip -oq -d in - 2>/dev/null; st=$?; [ -L in/a ] && echo made; exit $st"), 2, "");
+    IS(run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE);
+#endif
+}
 static void tar_tool(void) {
     static const struct {
         int st; /* 3: 2 where there are links */
@@ -1483,6 +1642,7 @@ static void tar_tool(void) {
     IS(ar_run(&o, "tar tf -; tar cf - in | tr -d '\\0'; echo ${PIPESTATUS[0]}; tar xf -; echo $?; tar tf in/a.tar; echo $?; tar cf x in; echo $?; tar xf in/a.tar -O; echo $?", g_ar_n), 0, "a\n2\n126\n2\n126\n2\n");
     IS(ar_run(&o, "tar xOf - a", g_ar_n), 0, "hi");
     IS(run(0, "ls . in; rm -r in", NULL), 0, ".:\nin\nout\n\nin:\na\na.tar\n");
+    replacing(links);
     zip_tool(links);
 }
 
@@ -1796,7 +1956,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"long_programs", long_programs}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"program", program}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];

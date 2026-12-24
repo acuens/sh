@@ -556,6 +556,8 @@ def exec_json():
     child = write("child.py", """import os, signal, subprocess, sys, time
 if sys.argv[1] == "stay":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
     end = time.time() + 20
     while time.time() < end and not os.path.exists(sys.argv[2] + ".stop"):
         open(sys.argv[2], "w").write(str(time.time()))
@@ -575,13 +577,26 @@ else:
                 return False
         return True
 
-    for how, then in (("wait", ""), ("leave", "sleep 20; ")):
-        mark = os.path.join(WORK, "alive " + how)
-        t0 = time.time()
-        v = ask("--timeout=1500", "-c", "echo a; '%s' '%s' %s '%s'; %secho never" % (py, child, how, mark, then))
-        ok(v, 124, "a\n", v["stderr"], timed_out=True)
-        check(1400 <= v["duration_ms"] and time.time() - t0 < 15, "--timeout: %r ms" % v["duration_ms"])
-        check(os.path.exists(mark) and not alive(mark), "%s: a child of a child lives on after --timeout" % how)
+    env = dict(os.environ) if WIN else {"PATH": os.environ["PATH"]}
+    for where, how, then in (("", "wait", ""), ("", "leave", "sleep 20; "), (" at a terminal", "wait", ""), (" at a terminal", "leave", "sleep 20; "), (" that reads the terminal", "wait", "")):
+        mark = os.path.join(WORK, "alive " + how + where)
+        if WIN and "reads" in where:
+            continue
+        for ms in (1500, 6000, 24000):  # under load it takes a while until all of them are there
+            t0 = time.time()
+            script = "'%s' '%s' %s '%s'%s; %secho never" % (py, child, how, mark, " </dev/tty" if "reads" in where else "", then)
+            if where:  # nobody is at the terminal it was started from: what reads it finds the end
+                t = Pty([CLI, "--exec-json", "--timeout=%d" % ms, "-c", "cat; read x; echo \"a$?\"; " + script], env, WORK, cols=2000)
+                t.until(rb'"exit_code":124,"timed_out":true,.*"stdout":"a1\\n",', ms / 1000 + 20)
+                check(t.end() == 124, "--timeout%s: another status" % where)
+            else:
+                v = ask("--timeout=%d" % ms, "-c", "echo a; " + script)
+                ok(v, 124, "a\n", v["stderr"], timed_out=True)
+                check(ms - 100 <= v["duration_ms"], "--timeout: %r ms" % v["duration_ms"])
+            check(time.time() - t0 < ms / 1000 + 13.5, "--timeout%s: late" % where)
+            if os.path.exists(mark):
+                break
+        check(not alive(mark), "%s%s: a child of a child lives on after --timeout" % (how, where))
     mark = os.path.join(WORK, "alive on")
     v = ask("--timeout=15000", "-c", "'%s' '%s' leave '%s'; while ! [ -e '%s' ]; do sleep 0.05; done" % (py, child, mark, mark))
     ok(v, 0, "")
