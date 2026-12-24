@@ -520,7 +520,8 @@ static void line_of(sed *s, const cmd *c) { /* R: the line is read now, and put 
     good(s, r);
 }
 static void say_later(sed *s) {
-    const char *q = ash_i_xstr(s->c, s->q), *const end = q + s->q->n;
+    const char *q = ash_i_str(s->q), *const end = q + s->q->n;
+    if (s->q->err) ash_i_xoom(s->c);
     if (q < end) put(s, &s->std, "", 0); /* whatever it is, and be it nothing: on a line of its own */
     while (q < end) {
         const cmd *c;

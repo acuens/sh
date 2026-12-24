@@ -108,7 +108,7 @@ int ash_i_putc(ash_buf *b, int c) {
     return 0;
 }
 int ash_i_puts(ash_buf *b, const char *s) { return ash_i_put(b, s, strlen(s)); }
-const char *ash_i_str(const ash_buf *b) { return b->p ? b->p : ""; }
+const char *ash_i_str(const ash_buf *b) { return b->p && b->n ? b->p : ""; }
 void ash_i_bfree(ash_buf *b) {
     ash_i_free(b->p);
     b->p = NULL;

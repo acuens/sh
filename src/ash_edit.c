@@ -715,7 +715,8 @@ static void branch(ash_shell *sh, ash_buf *out) {
     int i;
     ash_i_puts(&d, sh->cwd);
     for (i = 0; i < GIT_UP && !d.err; i++) {
-        const size_t n = d.n, root = ash_i_root_len(ash_i_str(&d));
+        const size_t root = ash_i_root_len(ash_i_str(&d));
+        size_t n = d.n;
         ash_i_push_name(&d, ".git");
         if (d.err) break;
         if (!ash_i_stat(sh, d.p, 1, &st)) {
@@ -735,11 +736,10 @@ static void branch(ash_shell *sh, ash_buf *out) {
             else if (strspn(t.p, "0123456789abcdef") >= 40) ash_i_put(out, t.p, 8);
             break;
         }
-        for (d.n = n; d.n > root && d.p[d.n - 1] != '/'; d.n--) {
-        }
-        while (d.n > root && d.p[d.n - 1] == '/') d.n--;
-        d.p[d.n] = 0;
         if (n <= root) break;
+        while (n > root && d.p[n - 1] != '/') n--;
+        while (n > root && d.p[n - 1] == '/') n--;
+        d.p[d.n = n] = 0;
     }
     ash_i_bfree(&d);
     ash_i_bfree(&t);
@@ -773,7 +773,6 @@ static void prompt(ash_edit *e, const char *s, ash_buf *out) {
                 else ash_i_puts(&t, sh->cwd);
                 if (c == 'W' && t.p && t.n > ash_i_root_len(t.p)) {
                     v = ash_i_base(t.p);
-                    ash_i_put(&b, "", 0);
                     safe(&b, v, t.n - (size_t)(v - t.p));
                     t.n = 0;
                 }
@@ -1534,7 +1533,6 @@ static int go_row(ash_edit *e, int up) { /* in a text of several lines; 0: there
 static int edit(ash_edit *e, int more) { /* 1: a line, 0: that was all, -1: forget it */
     ash_buf *const b = &e->b;
     int k = KEY_NONE;
-    b->n = 0;
     change(e, 0, 0, "", 0);
     e->hi = e->h.n;
     for (;;) {
@@ -1641,7 +1639,8 @@ int ash_i_edit_line(ash_shell *sh, void *ctx, ash_buf *out, int more) {
     A_SET(&sh->fam->sig, 0);
     memset(e->seen, 0, sizeof e->seen);
     prompts(e, more);
-    e->ran = 0, e->row = 0, b->err = 0, b->n = 0;
+    e->ran = 0, e->row = 0, b->err = 0;
+    again(b);
     ash_i_bfree(&e->was);
     if (dumb || e->t.raw(e->t.ctx, 1)) {
         r = plain(e, b);

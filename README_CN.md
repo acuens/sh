@@ -20,7 +20,7 @@
 * **语言**：完整的 POSIX Shell，加上带 `=~` 的 `[[ ]]`、`(( ))`、数组、`local`、`${x//a/b}`、`${x:1:2}`、`${x^^}`、
   `$'...'`、`<<<`、`<( )`、`{a,b}`、`{1..9}`、`set -euo pipefail`、`shopt -s nullglob`、`PIPESTATUS`，以及 EXIT、ERR、
   INT、TERM 上的 `trap`，还有别名和 `globstar`。不包含：关联数组、extglob、`mapfile`、协程、`select`。
-* **工具**的输出与 GNU 逐字节一致，错误信息也一样：390 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、awk、tar、
+* **工具**的输出与 GNU 逐字节一致，错误信息也一样：392 组脚本与 Debian 13 的 Bash、dash、coreutils、grep、sed、awk、tar、
   findutils、diffutils，以及 gawk、ripgrep、jq 对比（`awk`、`jq`、`rg` 比的是输出，出错时的措辞可能更短）。
 * **在终端里**：根据历史给出建议，用颜色区分命令与打错的字，Tab 弹出菜单，^R 搜索，提示符显示分支与上次的退出码，
   `z` 直达常去的目录。详见下文。

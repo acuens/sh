@@ -79,7 +79,8 @@ ash_buf *ash_i_xbuf(ash_call *c) {
 }
 char *ash_i_xstr(ash_call *c, ash_buf *b) { /* its text, once it is complete */
     if (b->err) ash_i_xoom(c);
-    return b->p ? b->p : ash_i_xdup(c, "", 0);
+    if (b->p) b->p[b->n] = 0;
+    return b->p && b->n ? b->p : ash_i_xdup(c, "", 0);
 }
 void ash_i_xgrow(ash_call *c, void *v, size_t n, size_t each) { /* room for one more in an array of n; v: its address */
     void *p, **a = (void **)v;

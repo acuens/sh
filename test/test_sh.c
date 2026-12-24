@@ -757,6 +757,88 @@ static void edges(void) {
        "\n126\nautocd         \toff\n\n0 echo\n126 at\n-x\n0 -x\nat\n127\n");
 }
 
+/* ------------------------------------------------------------------ a text ends where its length says */
+
+static void fill_and_cut(ash_buf *b, size_t n) { /* n bytes of what was longer: nothing marks the end */
+    ash_i_bfree(b);
+    ash_i_puts(b, "/what/was/here/before/and/is/a/good/deal/longer/than/anything/that/comes/in/its/place");
+    b->n = n;
+}
+static int host_text(ash_call *c, int argc, char **argv, void *user) {
+    ash_buf *const b = ash_i_xbuf(c);
+    (void)argc, (void)argv, (void)user;
+    CHECK(!*ash_i_str(b) && !*ash_i_xstr(c, b));
+    fill_and_cut(b, 5);
+    CHECK(!strcmp(ash_i_xstr(c, b), "/what") && !strcmp(ash_i_str(b), "/what"));
+    fill_and_cut(b, 0);
+    CHECK(!*ash_i_str(b) && !*ash_i_xstr(c, b));
+    return 0;
+}
+static void texts(void) {
+    /* what takes away all there is leaves nothing, wherever it stands: no byte of what the matcher had noted */
+    static const char *const GONE[] = {"${v#%s}", "${v##%s}", "${v%%%s}", "${v%%%%%s}", "${v/%s/}", "${v//%s/}", "${v/#%s}", "${v/%%%s}", "${v//%s}"};
+    static const char *const PAT[] = {"secret_token", "?ecret_token", "secret_toke[a-z]", "[!0-9]ecret_[[:alpha:]]oken", "secret[_]*n", "??????_?????"};
+    static const struct {
+        const char *script, *out;
+    } USE[] = {{"x=%s; printf '<%%s>' \"$x\"; echo ${#x}", "<>0\n"}, {"x=\"%s\"; printf '<%%s>' \"$x\"; echo ${#x}", "<>0\n"},
+        {"[[ -z %s ]]; echo -n $?; [[ -z \"%s\" ]]; echo $?", "00\n"}, {"[[ %s == '' ]]; echo -n $?; [ -z \"%s\" ]; echo $?", "00\n"},
+        {"case %s in '') echo none;; *) echo some;; esac", "none\n"}, {"case \"%s\" in '') echo none;; *) echo some;; esac", "none\n"},
+        {"echo \"%s\"", "\n"}, {"printf '<%%s>' %s", "<>"}, {"cat <<< %s", "\n"}, {"export x=\"${n:-%s}\"; echo ${#x}", "0\n"}, {"a=(\"%s\" %s); echo ${#a[@]}${#a}", "10\n"}, {"echo $((0%s))", "0\n"}};
+    static const char *const PATHS[] = {"/", "//", ".", "..", "a/..", "a/../..", "./.", "/a/", "/a/b/../", "//host/share", "//host/share/", "//host/share//", "//host/share/.", "//host/share/..", "//host/share/a/..", "//host/share/a/b/", "\\\\host\\share\\", "//host/", "//host", "/tmp/..", "/c", "/c/", "c:/", "c:\\a\\", "//?/c:/a/"};
+    static const char *const HERE[] = {"at/here", "at/here/", "at/here/.", "at/again", "at/here/again/here", "at/in/../here"};
+    ash_opts o = opts_of(ASH_SANDBOX);
+    ash_shell *sh;
+    ash_buf b = {0}, u = {0};
+    char pat[100], script[400];
+    size_t i, j, k;
+    int64_t calls[3];
+    for (i = 0; i < 100000; i++) ash_i_put(&u, "a\n", 2);
+    CHECK(!u.err);
+    for (i = 0; i < 2; i++) { /* sed: what an empty text costs, it does not cost for every line */
+        ash_i_alloc_stats(NULL, &calls[i]);
+        IS(run(0, "sed -n '$p;5n'", i ? u.p : "a\na\n"), 0, "a\n");
+    }
+    ash_i_alloc_stats(NULL, &calls[2]);
+    CHECK(calls[2] - calls[1] <= calls[1] - calls[0] + 8);
+    fill_and_cut(&b, 0);
+    CHECK(!*ash_i_str(&b));
+    for (i = 0; i < COUNT(GONE); i++)
+        for (j = 0; j < COUNT(PAT); j++) {
+            snprintf(pat, sizeof pat, GONE[i], PAT[j]);
+            for (k = 0; k < COUNT(USE); k++) {
+                int n = snprintf(script, sizeof script, "v=secret_token; ");
+                snprintf(script + n, sizeof script - (size_t)n, USE[k].script, pat, pat);
+                IS(run(ASH_SANDBOX, script, NULL), 0, USE[k].out);
+            }
+        }
+    if (!CHECK(!ash_open(&sh, &o))) return;
+    CHECK(!ash_register_builtin(sh, "text", host_text, NULL) && !ash_eval(sh, "text", ASH_NTS));
+    for (i = 0; i < COUNT(PATHS); i++) { /* the length is that of the text, whatever was there before */
+        fill_and_cut(&b, 0);
+        ash_i_bfree(&u);
+        CHECK(!ash_i_absolute(sh, PATHS[i], &b) && !ash_i_absolute(sh, PATHS[i], &u) && b.n && strlen(b.p) == b.n && !strcmp(b.p, u.p));
+        fill_and_cut(&b, 0);
+        CHECK(ash_i_realpath(sh, PATHS[i], 2, &b) || (b.n && strlen(b.p) == b.n));
+#if ASH_WIN
+        if (strstr(PATHS[i], "share")) CHECK(!strcmp(u.p, strstr(PATHS[i], "b/") ? "//host/share/a/b" : "//host/share"));
+#endif
+    }
+    ash_close(sh);
+    /* a link to where it stands is that place: its own name is gone */
+    o.flags = 0;
+    if (!CHECK(!ash_open(&sh, &o))) return;
+    if (!ash_eval(sh, "mkdir -p at/in; ln -s . at/here 2>/dev/null && ln -s ./here at/again", ASH_NTS)) { /* on Windows it is a privilege */
+        CHECK(!ash_i_realpath(sh, "at", 0, &u));
+        for (i = 0; i < COUNT(HERE); i++) CHECK(!ash_i_realpath(sh, HERE[i], 0, &b) && strlen(b.p) == b.n && !strcmp(b.p, u.p));
+    } else {
+        CHECK(ASH_WIN);
+    }
+    CHECK(!ash_eval(sh, "rm -r at", ASH_NTS));
+    ash_close(sh);
+    ash_i_bfree(&b);
+    ash_i_bfree(&u);
+}
+
 /* ------------------------------------------------------------------ restricted */
 
 static void restricted(void) {
@@ -1095,7 +1177,7 @@ static void awk_tool(void) {
 
 /* scripts for the part `memory`: every allocation in them fails once */
 #define TAR_MEMORY \
-    "mkdir -p d/e; echo 1 >d/a; ln d/a d/b; echo 22 >d/e/c; tar cf s1 d; tar tvf s1 --exclude=b; mkdir d2; tar xf s1 -C d2; tar xOf s1 d/e/c; ls d2/d; tar -xvf s1 -C d2 --strip-components=1 d/e", \
+    "mkdir -p d/e; echo 1 >d/a; ln d/a d/b; echo 22 >d/e/c; tar cf s1 --mtime=@0 d; tar tvf s1 --exclude=b; mkdir d2; tar xf s1 -C d2; tar xOf s1 d/e/c; ls d2/d; tar -xvf s1 -C d2 --strip-components=1 d/e", \
     "mkdir d; echo 1 >d/a; tar czf s1.tgz --mtime=@0 d; tar xzf s1.tgz -C d --strip-components=1; tar --zstd -cf s2 -C d a; tar tf s2; tar tf s1.tgz none", \
     "n=$(printf 'n%.0s' {1..70}); mkdir -p d/$n/$n; echo 1 >d/$n/$n/$n; tar cf - d | tar xvf - --strip-components=2 -C d; tar xf d s2; ls d", UNZIP_MEMORY
 /* d/, d/a with Deflate, d/e/z with Zstandard */
@@ -1956,7 +2038,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"long_programs", long_programs}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"program", program}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"long_programs", long_programs}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"texts", texts}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"program", program}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];

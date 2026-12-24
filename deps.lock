@@ -3,9 +3,9 @@
 repo acuens/pack
 version 1.0.0
 tag v1.0.0
-commit 2b40ac84371f5b03106ed170a50b4a4f2a480cdf
+commit 286da3530c886a8f06838ea5dcfea63d289cc6a0
 url https://github.com/acuens/pack/releases/download/v1.0.0/acuens-pack-v1.0.0-source.tar.gz
-tarball_sha256 pending
+tarball_sha256 f3772c4f066b89d1e1ef0f9e6a3ffbd2dbce04d54d67ea3573d857bdbedab6e7
 file 1dff025010e647a6f34b5a6baee1d0af07682a7e066bb72a250f1cec361bd91c LICENSE
 file 14b0ca28235dd5ad79e26e72afb8857a6ee18c89c3aa3623e08318ea61132111 include/acuens_pack.h
 file c27ba7d91f57e36a56cadc069dcbe60f77fa0eda0f0bfa80f03728addca1a230 src/apk_internal.h

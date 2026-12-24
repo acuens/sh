@@ -166,6 +166,8 @@ umask 022; mkdir -p -m 0555 a/b/c; echo $?; stat -c '%a %n' a a/b a/b/c; mkdir -
 mkdir -p d/e; echo x >d/e/f; ln -s .. d/e/up; ln -s . d/self; ln -s ../../d d/e/again; LC_ALL=C; for c in 'find -L d' 'grep -R x d' 'grep -Rc x d' 'grep -Rs x d' 'cp -rL d c'; do $c 2>&1; $c >/dev/null 2>&1; echo "$c: $?"; done; find c; du -aL d 2>/dev/null | wc -l; find d -type l; cp -r d k; find k -type l | wc -l; find -L d -name f 2>/dev/null
 ### diff of links that lead back [links]
 mkdir -p a/x b/x; echo 1 >a/x/f; echo 2 >b/x/f; ln -s .. a/x/up; ln -s .. b/x/up; diff -r a b; echo $?
+### links to where they stand [links]
+mkdir -p d/in; cd d; ln -s . self; ln -s ./ slash; ln -s self twice; ln -s ../. in/up; ln -s "$(pwd -P)" full; r=$(pwd -P); for x in self slash twice self/self self/in/up in/up/self full/self self/ self/. self/in/.. self/none slash/none/x; do echo "$x" $(for c in realpath 'realpath -e' 'realpath -m' 'readlink -f' 'readlink -e' 'readlink -m'; do p=$($c "$x" 2>/dev/null); echo "$? <${p/#"$r"/R}>"; done; (cd -P "$x" 2>/dev/null && p=$(pwd) && echo "cd <${p/#"$r"/R}>")); done
 ### du names a thing once [linux]
 mkdir s; head -c 5000 bin >s/f; ln s/f s/g; du -b s | wc -l; du -ab s | wc -l; du -b s s; du -bc s/f s/g | wc -l
 ### sed reads a directory

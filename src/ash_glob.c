@@ -303,8 +303,7 @@ static void step(walk *w, const char *pat) {
     while (*pat == '/') ash_i_putc(&w->path, *pat++);
     if (!*pat) {
         if (w->path.n) found(w);
-        w->path.n = keep;
-        return;
+        goto out;
     }
     while (pat[n] && pat[n] != '/') n += pat[n] == '\\' && pat[n + 1] && pat[n + 1] != '/' ? 2 : 1;
     if (w->err || !(comp = ash_i_dup(pat, n))) {
@@ -376,6 +375,7 @@ static void step(walk *w, const char *pat) {
     }
     ash_i_free(comp);
     w->depth--;
+out:
     w->path.n = keep;
     if (w->path.p) w->path.p[keep] = 0;
 }

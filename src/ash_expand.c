@@ -458,6 +458,7 @@ ASH_TABLE(char) SPECIAL[][16] = {"*?[]\\-!^", ".[]()*+?{}^$|\\", "&\\", "", ""};
 static const char *marked(ex *x, size_t n, const char *special) {
     size_t i;
     x->b.n = 0;
+    if (x->b.p) *x->b.p = 0;
     for (i = 0; i < n; i++) {
         const char c = x->t.p[i];
         if (x->a.p[i] & EMP) continue;

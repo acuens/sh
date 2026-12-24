@@ -17,6 +17,9 @@ All notable user-facing changes to this project are documented here.
   `mv file new/` and `>new/` are errors that leave nothing behind.
 - Fixed: a directory that could not be read to its end for want of memory on Windows was taken for a shorter one; memory
   that ran out while a script was read from a terminal or pipe was not given back; `printf '%.0f' 2.5` on Windows says 2, as elsewhere.
+- Fixed: `x=${v#p}`, and `##`, `%`, `%%`, `/p/`, `//p/` likewise, that took away all of `v` gave a few bytes of the program's own
+  memory instead of nothing, and `[[ -z ${v#p} ]]` was false.
+- Fixed: `realpath`, `readlink -f` and `cd -P` left the name of a link in the path when it points to `.`, the directory it is in.
 - Fixed: when `max_steps` or `ash_cancel` ended a script that was collecting `$(...)`, a background job that was just writing
   to it could use memory that was given back. Such a job could also go on, and end the next `ash_eval` with `ASH_ERR_LIMIT`:
   now all jobs have ended when `ash_eval` returns either error.

@@ -125,7 +125,7 @@ static int start_of(ash_shell *sh, const char **path, ash_buf *b, size_t *root) 
         ash_i_put(b, p, *root);
         slashes(b);
         p += *root;
-        if (b->n && b->p[b->n - 1] == '/') b->n--, --*root;
+        if (b->n && b->p[b->n - 1] == '/') b->p[--b->n] = 0, --*root;
     } else {
         const char *const cwd = sh->cwd ? sh->cwd : "C:/";
         const size_t r = ash_i_root_len(cwd);
@@ -172,6 +172,7 @@ int ash_i_realpath(ash_shell *sh, const char *path, int missing, ash_buf *b) {
             todo = link, link = t;
             p = ash_i_str(&todo);
             b->n = ash_i_is_abs(p) ? 0 : was;
+            if (b->p) b->p[b->n] = 0;
             if (!b->n) e = start_of(sh, &p, b, &root);
             if (++links > 40) e = E_LOOP;
         }
@@ -977,7 +978,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
         t.n = 0;
         native_arg(sh, argv[i], conv, &t);
         ash_i_putc(&line, ' ');
-        if (quote_arg(&line, t.n ? ash_i_str(&t) : "", batch)) e = E_INVAL;
+        if (quote_arg(&line, ash_i_str(&t), batch)) e = E_INVAL;
     }
     if (batch) ash_i_putc(&line, '"');
     t.n = 0;

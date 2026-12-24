@@ -380,8 +380,9 @@ def audit_source(root):
 
 # ---------------------------------------------------------------- deps.lock
 
-LOCK = {"repo": "acuens/pack", "version": "1.0.0", "tag": "v1.0.0", "commit": "2b40ac84371f5b03106ed170a50b4a4f2a480cdf",
-        "url": "https://github.com/acuens/pack/releases/download/v1.0.0/acuens-pack-v1.0.0-source.tar.gz"}
+LOCK = {"repo": "acuens/pack", "version": "1.0.0", "tag": "v1.0.0", "commit": "286da3530c886a8f06838ea5dcfea63d289cc6a0",
+        "url": "https://github.com/acuens/pack/releases/download/v1.0.0/acuens-pack-v1.0.0-source.tar.gz",
+        "tarball_sha256": "f3772c4f066b89d1e1ef0f9e6a3ffbd2dbce04d54d67ea3573d857bdbedab6e7"}
 FILES = ["LICENSE", "include/acuens_pack.h", "src/apk_internal.h", "src/apk_util.c", "src/apk_hash.c", "src/apk_deflate.c", "src/apk_zstd.c"]
 
 
@@ -399,8 +400,6 @@ def audit_deps(root):
             kv[parts[0]] = " ".join(parts[1:])
     for k, v in LOCK.items():
         check(kv.get(k) == v, "deps: %s is %r, want %r" % (k, kv.get(k), v))
-    ball = kv.get("tarball_sha256", "")
-    check(ball == "pending" or re.fullmatch(r"[0-9a-f]{64}", ball), "deps: tarball_sha256 is neither a SHA-256 nor pending")
     check(sorted(files) == sorted(FILES), "deps: the locked files: %s" % sorted(set(files) ^ set(FILES)))
     cache = os.path.join(root, "build", "_deps", "acuens-pack-v1.0.0")
     ok = 0
@@ -411,7 +410,7 @@ def audit_deps(root):
                 ok += check(hashlib.sha256(read(p)).hexdigest() == sha, "deps: %s in the cache does not match deps.lock" % f)
     if not FAILS:
         print("audit deps: deps.lock pins acuens/pack %s (%s, commit %s, tarball SHA-256 %s) and its %d files; the cache %s" % (
-            kv["version"], kv["tag"], kv["commit"][:12], "pending until its release is out" if ball == "pending" else ball[:16] + "...", len(files),
+            kv["version"], kv["tag"], kv["commit"], kv["tarball_sha256"], len(files),
             "matches every one" if ok == len(files) else "is not there (./build.sh deps)"))
 
 

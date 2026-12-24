@@ -82,7 +82,7 @@ int ash_i_putc(ash_buf *b, int c);
 int ash_i_puts(ash_buf *b, const char *s);
 int ash_i_putu(ash_buf *b, uint64_t v);
 int ash_i_puti(ash_buf *b, int64_t v);
-const char *ash_i_str(const ash_buf *b); /* never NULL */
+const char *ash_i_str(const ash_buf *b); /* never NULL; "" for n 0, whatever is in p. Who makes n less and reads on sets p[n] */
 void ash_i_bfree(ash_buf *b);
 
 /* memory given back all at once, or back to a mark */

@@ -449,6 +449,8 @@ echo on; exec nosuchprog; echo $?
 for n in 0 1 2; do case $n in 0) set --;; 1) set -- "";; 2) set -- a "b c";; esac; printf '<%s>' "$n" "${@+x}" "${@:+z}" "${@-y}" "${@:-w}" "x${@:+z}" "${*:+z}" "${*+q}" "${*-r}"; echo; done
 ### pattern matching at both ends
 for t in '' a ab aabb 'a*b*c' /usr/lib/x.tar.gz héllo; do for p in '*' '?' '*a*' 'a*b' '*[!a]' '[ab]' '*[ab]*' '*/' '*.*' '?*?' 'é*' '**b' 'a?*'; do printf '%s|' "${t#$p}" "${t##$p}" "${t%$p}" "${t%%$p}" "${t/$p/<&>}" "${t//$p/x}" "${t/#$p/y}" "${t/%$p/z}"; done; echo; done
+### what is taken away whole leaves nothing
+v=secret_token; for P in secret_token '*' 'secret*' '*token' '?ecret_[a-z]*' '[!0-9]*'; do for x in '${v#P}' '${v##P}' '${v%P}' '${v%%P}' '${v/P/}' '${v//P/}' '${v/#P}' '${v/%P}'; do x=${x/P/$P}; eval "a=$x; b=\"$x\"; export c=$x; set -- $x; echo '$x' \"<\$a|\$b|\$c|$x> \$# \${#a} \${#b} \${#c}\"; [[ -z $x ]]; echo -n \$?; [[ -z \"$x\" ]]; echo -n \$?; [[ $x == '' ]]; echo -n \$?; case $x in '') echo -n e;; *) echo -n f;; esac; case \"$x\" in '') echo -n e;; *) echo -n f;; esac; echo \"\${n:-$x}.\"; cat <<< $x; cat <<< \"$x\""; done; done
 ### empty substitutions
 echo "$()" x$( ) "$(  # nothing
 )" ``; cat <(); echo a > >(cat >/dev/null); echo $?; x=$(); echo "<$x> $?"

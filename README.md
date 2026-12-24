@@ -24,7 +24,7 @@ crawls and one that does not:
   `${x:1:2}`, `${x^^}`, `$'...'`, `<<<`, `<( )`, `{a,b}`, `{1..9}`, `set -euo pipefail`, `shopt -s nullglob`,
   aliases, `globstar`, `PIPESTATUS`, `trap` on EXIT, ERR, INT, TERM. Not there: associative arrays, extglob,
   `mapfile`, coprocesses, `select`.
-* **The tools** say what those of GNU say, byte for byte, error messages included: 390 scripts are compared
+* **The tools** say what those of GNU say, byte for byte, error messages included: 392 scripts are compared
   with Bash, dash, coreutils, grep, sed, awk, tar, findutils and diffutils of Debian 13, with gawk, ripgrep and jq (of `awk`,
   `jq` and `rg` what they print; when they fail the wording may be shorter).
 * **In a terminal**: suggestions from the history, colors that tell a command from a typing error, a menu for Tab, search
