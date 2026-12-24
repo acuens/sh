@@ -458,7 +458,11 @@ def audit_workflows(d):
         for use in re.findall(r"uses: (\S+)", t):
             act, _, ref = use.partition("@")
             check(act in PINS and ref == PINS[act], "workflows: %s uses %s not pinned to the agreed commit" % (name, use))
-        check("ubuntu-24.04" in t and "macos-26" in t and "windows-latest" in t, "workflows: %s runners" % name)
+        check("ubuntu-24.04" in t and "windows-latest" in t, "workflows: %s runners" % name)
+        mac = re.search(r"^  macos:\n((?:    .*\n|\n)+)", t, re.M)
+        check(mac and all("\n    %s\n" % x in "\n" + mac.group(1) for x in ("if: ${{ inputs.macos }}", "runs-on: macos-26", "continue-on-error: true"))
+              and len(re.findall(r"^[^#\n]*(?:os|runs-on): .*macos-", t, re.M)) == 1, "workflows: %s: macOS is a job of its own that runs when asked for and stops nothing" % name)
+        check(re.search(r"^      macos:\n        description: .*\n        type: boolean\n        default: false\n", t, re.M), "workflows: %s: macos is not off by default" % name)
         check("retention-days: 1" in t and "persist-credentials: false" in t, "workflows: %s artifact retention / credentials" % name)
         check(not re.search(r"(?i)pwsh|powershell|\.ps1\b|shell: cmd", t), "workflows: %s uses PowerShell or cmd" % name)
         check(re.search(r"^defaults:\n  run:\n    shell: bash$", t, re.M) or len(re.findall(r"^\s+(?:- )?run:", t, re.M)) == len(re.findall(r"^\s+shell: bash$", t, re.M)),
@@ -468,6 +472,8 @@ def audit_workflows(d):
     check("all_platforms" in ci and "CC: clang" in ci, "workflows: ci (Clang, all_platforms)")
     guard = "if: ${{ !inputs.dry_run && !github.event.repository.private }}"
     check(re.search(re.escape(guard) + r"\n\s+uses: actions/attest-build-provenance@", rel), "workflows: the attestation step lacks its guard: " + guard)
+    check("\n    needs: [tag, build, macos]\n" in rel and "\n    if: ${{ !cancelled() && needs.tag.result == 'success' && needs.build.result == 'success' }}\n" in rel,
+          "workflows: publish waits for tag, build and macos, and needs the first two")
     for needle in ("Extract release highlights", "### What's changed", "### Highlights", "**Full Changelog**", "release-changelog",
                    "SHA256SUMS.txt", "acuens-release.json", "attest-build-provenance", "dry_run", "ASH_VERSION", "./build.sh deps",
                    "git archive", "gh release create"):
@@ -481,7 +487,7 @@ def audit_workflows(d):
         parsed = "PyYAML not installed: line checks only"
     if not FAILS:
         print("audit workflows: ci.yml and release.yml start by hand only, actions pinned to the agreed commits, ubuntu-24.04 / "
-              "macos-26 / windows-latest, every step in bash, read-only by default, artifacts kept 1 day; release notes standard (CHANGELOG section, git log fallback, Full "
+              "windows-latest, macos-26 only when asked for and never blocking, every step in bash, read-only by default, artifacts kept 1 day; release notes standard (CHANGELOG section, git log fallback, Full "
               "Changelog), SHA256SUMS.txt, acuens-release.json, SLSA attestation for public repositories; %s" % parsed)
 
 

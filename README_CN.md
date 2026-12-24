@@ -36,7 +36,8 @@
 ## 安装
 
 从 [releases](https://github.com/acuens/sh/releases) 下载对应系统的文件，用 `SHA256SUMS.txt` 核对后直接运行，无需安装。
-Windows 只需要 KERNEL32 与 UCRT，Linux 需要 glibc 2.34 或更新，macOS 需要 Apple 芯片与 12 或更新。
+Windows 只需要 KERNEL32、ADVAPI32 与 UCRT，Linux 需要 glibc 2.34 或更新。macOS（12 或更新，Apple 芯片）若该版本没有
+提供文件，用 `./build.sh build` 从源码构建。
 
 ## 使用
 

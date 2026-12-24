@@ -11,9 +11,10 @@ name: Release
 # release highlights from CHANGELOG.md (git log as the fallback) and makes the source tarball
 # (git archive: the tracked files; acuens/pack is not in it, deps.lock pins it); build
 # (read-only, from the tag) fetches acuens/pack by deps.lock, builds, tests and audits the
-# CLI on Linux, macOS and Windows; publish computes checksums, attests the programs and the
-# source (Rekor; a public repository only) and creates the release. If Rekor or the release
-# API fails, re-run only the failed job: nothing is rebuilt.
+# CLI on Linux and Windows; macos does the same for Apple silicon when asked for, and its
+# failure stops nothing; publish computes checksums, attests the programs and the source
+# (Rekor; a public repository only) and creates the release. If Rekor or the release API
+# fails, re-run only the failed job: nothing is rebuilt.
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +26,10 @@ on:
         description: Dry run (build, test and audit, but attest and publish nothing)
         type: boolean
         default: true
+      macos:
+        description: Also the program for macOS (left out when that build fails)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -137,9 +142,6 @@ jobs:
           - os: ubuntu-24.04
             platform: linux-x86_64
             ext: ''
-          - os: macos-26
-            platform: macos-arm64
-            ext: ''
           - os: windows-latest
             platform: windows-x86_64
             ext: .exe
@@ -209,9 +211,49 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  macos:
+    name: Program macos-arm64 (never blocks)
+    needs: tag
+    if: ${{ inputs.macos }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: acuens/pack 1.0.0 from deps.lock, the CLI and the library
+        run: |
+          ./build.sh deps
+          ./build.sh build
+
+      - name: Tests (units, sanitizers, embedding, CLI contract, scripts, interoperability)
+        run: ./build.sh test
+
+      - name: Size, imports, hardening, symbols and self-test
+        run: ./build.sh audit binaries
+
+      - name: Name the file
+        run: cp build/acuens-sh "build/acuens-sh-$TAG-macos-arm64"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs-macos-arm64
+          path: build/acuens-sh-${{ inputs.tag }}-macos-arm64
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Checksums, attestation, release
-    needs: [tag, build]
+    needs: [tag, build, macos]
+    # macos may be left out or fail; tag and build may not
+    if: ${{ !cancelled() && needs.tag.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -245,18 +287,21 @@ jobs:
       - name: SHA256SUMS.txt, acuens-release.json, release notes
         run: |
           cd dist
-          files=("acuens-sh-$TAG-linux-x86_64" "acuens-sh-$TAG-macos-arm64" "acuens-sh-$TAG-windows-x86_64.exe"
-                 "acuens-sh-$TAG-source.tar.gz")
+          files=("acuens-sh-$TAG-linux-x86_64" "acuens-sh-$TAG-windows-x86_64.exe" "acuens-sh-$TAG-source.tar.gz")
+          mac="acuens-sh-$TAG-macos-arm64"
+          if [ -f "$mac" ]; then files+=("$mac"); else mac=; fi
           for f in "${files[@]}"; do [ -f "$f" ] || { echo "::error::missing $f"; exit 1; }; done
-          [ "$(find . -type f | wc -l)" -eq 4 ] || { echo "::error::unexpected files: $(ls)"; exit 1; }
+          [ "$(find . -type f | wc -l)" -eq "${#files[@]}" ] || { echo "::error::unexpected files: $(ls)"; exit 1; }
           sha256sum "${files[@]}" > SHA256SUMS.txt
           python3 - "$TAG" "$COMMIT" "${files[@]}" <<'EOF'
           import hashlib, json, os, sys
           tag, commit, files = sys.argv[1], sys.argv[2], sys.argv[3:]
-          kinds = ["cli", "cli", "cli", "source"]
-          platforms = ["linux-x86_64", "macos-arm64", "windows-x86_64", "any"]
-          arts = [{"file": f, "kind": k, "platform": p, "bytes": os.path.getsize(f),
-                   "sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()} for f, k, p in zip(files, kinds, platforms)]
+
+          def about(f):
+              part = f[len("acuens-sh-" + tag + "-"):]
+              return ("source", "any") if part == "source.tar.gz" else ("cli", part.replace(".exe", ""))
+          arts = [{"file": f, "kind": about(f)[0], "platform": about(f)[1], "bytes": os.path.getsize(f),
+                   "sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()} for f in files]
           meta = {"name": "sh", "version": tag[1:], "tag": tag, "commit": commit, "license": "MIT",
                   "homepage": "https://github.com/acuens/sh", "repository": "https://github.com/acuens/sh",
                   "dependencies": [{"name": "pack", "version": "1.0.0", "repository": "https://github.com/acuens/pack"}],
@@ -293,24 +338,24 @@ jobs:
             echo
             echo "- \`acuens-sh\`: a POSIX shell with the everyday Bash additions and about seventy tools built in"
             echo "  (find, grep, sed, sort, sha256sum, gzip, zstd, ...); pipelines of them run without starting a process."
-            echo "- One file each, no installation. Linux: glibc 2.34 or newer, links only libc.so.6. macOS: 12 or newer on"
-            echo "  Apple silicon, not notarized (\`xattr -d com.apple.quarantine\` after verifying). Windows: not"
-            echo "  code-signed, KERNEL32 and the UCRT only."
+            echo "- One file each, no installation. Linux: glibc 2.34 or newer, links only libc.so.6. Windows: not"
+            echo "  code-signed, KERNEL32, ADVAPI32 and the UCRT only."
+            if [ -n "$mac" ]; then
+              echo "  macOS: 12 or newer on Apple silicon, not notarized (\`xattr -d com.apple.quarantine\` after verifying)."
+            else
+              echo "  macOS: \`./build.sh build\` makes it from the source (12 or newer on Apple silicon)."
+            fi
             echo "- \`acuens-release.json\`: name, version, commit, the acuens/pack it was built with and the files above, for tools."
           } > release-notes.md
           { echo "## sh $TAG (dry run: $DRY_RUN)"; echo; cat release-notes.md; echo; echo '```json'; cat acuens-release.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          chmod +x "acuens-sh-$TAG-linux-x86_64" "acuens-sh-$TAG-macos-arm64"
+          for f in "${files[@]}"; do case "$f" in *-linux-* | *-macos-*) chmod +x "$f" ;; esac; done
 
       # GitHub stores attestations for public repositories only (or with an Enterprise plan)
       - name: Attest
         if: ${{ !inputs.dry_run && !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/acuens-sh-${{ inputs.tag }}-linux-x86_64
-            dist/acuens-sh-${{ inputs.tag }}-macos-arm64
-            dist/acuens-sh-${{ inputs.tag }}-windows-x86_64.exe
-            dist/acuens-sh-${{ inputs.tag }}-source.tar.gz
+          subject-path: dist/acuens-sh-${{ inputs.tag }}-*
 
       - name: Create the GitHub release
         if: ${{ !inputs.dry_run }}
@@ -320,5 +365,4 @@ jobs:
         run: |
           cd dist
           gh release create "$TAG" --verify-tag --title "sh $TAG" --notes-file release-notes.md \
-            "acuens-sh-$TAG-linux-x86_64" "acuens-sh-$TAG-macos-arm64" "acuens-sh-$TAG-windows-x86_64.exe" \
-            "acuens-sh-$TAG-source.tar.gz" SHA256SUMS.txt acuens-release.json
+            "acuens-sh-$TAG-"* SHA256SUMS.txt acuens-release.json

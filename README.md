@@ -45,8 +45,8 @@ crawls and one that does not:
 ## Install
 
 Take the file for your system from the [releases](https://github.com/acuens/sh/releases), check it against
-`SHA256SUMS.txt`, and run it. Nothing to install: Windows needs KERNEL32 and the UCRT, Linux glibc 2.34 or
-newer, macOS 12 or newer on Apple silicon.
+`SHA256SUMS.txt`, and run it. Nothing to install: Windows needs KERNEL32, ADVAPI32 and the UCRT, Linux glibc 2.34 or
+newer. On macOS (12 or newer, Apple silicon), where a release has no file for it, `./build.sh build` makes it.
 
 ## Use
 

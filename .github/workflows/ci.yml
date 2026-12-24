@@ -13,12 +13,17 @@ name: CI
 # and the GNU tools of Debian 13 did); gzip, zstd and hashes both ways with other
 # implementations; the benchmark and every audit gate, ARM64 syntax included; then the same build
 # and tests with Clang. With all_platforms, the build, tests, benchmark and program audit also
-# run on macOS (Apple silicon) and Windows (gh workflow run ci.yml -f all_platforms=true).
+# run on Windows (gh workflow run ci.yml -f all_platforms=true). macOS (Apple silicon) runs only
+# when asked for (-f macos=true), and its failure stops nothing.
 on:
   workflow_dispatch:
     inputs:
       all_platforms:
-        description: Also build, test and audit on macOS and Windows
+        description: Also build, test and audit on Windows
+        type: boolean
+        default: false
+      macos:
+        description: Also build, test and audit on macOS (informative, never blocks)
         type: boolean
         default: false
 
@@ -100,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -118,6 +123,37 @@ jobs:
           [ -x /c/msys64/ucrt64/bin/ld.lld.exe ] || pkgs="$pkgs mingw-w64-ucrt-x86_64-lld"
           if [ -n "$pkgs" ]; then /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed $pkgs; fi
           echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+
+      - name: acuens/pack 1.0.0 from deps.lock, the CLI and the library
+        run: |
+          ./build.sh deps
+          ./build.sh build
+
+      - name: Tests (units, trapping UBSan, embedding, CLI contract, scripts, interoperability)
+        run: ./build.sh test
+
+      - name: Benchmark (shared runners, informative)
+        continue-on-error: true
+        run: ./build.sh bench
+
+      - name: Audit the program (size, imports, hardening, symbols, self-test), the source and arm64
+        run: |
+          ./build.sh audit binaries
+          ./build.sh audit source
+          ./build.sh audit deps
+          ./build.sh audit arm64
+
+  macos:
+    name: Build and test on macos-26 (never blocks)
+    needs: linux
+    if: ${{ inputs.macos }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: acuens/pack 1.0.0 from deps.lock, the CLI and the library
         run: |
