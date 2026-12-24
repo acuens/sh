@@ -167,13 +167,13 @@ static void put_aside(side *s, size_t from, size_t to, const uint32_t *there, si
     size_t i, limit = 5, n;
     for (n = other / 256; n; n /= 4) limit *= 2;
     for (i = from; i < to;) {
-        size_t j, first, last, often = 0, lone = 0;
+        size_t j, first, last, often = 0;
         if (there[s->id[i]]) {
             i++;
             continue;
         }
         for (first = last = j = i; j < to && (!there[s->id[j]] || there[s->id[j]] > limit); j++) {
-            if (!there[s->id[j]]) s->changed[j] = 1, last = j, lone++;
+            if (!there[s->id[j]]) s->changed[j] = 1, last = j;
         }
         for (i = first; i <= last; i++) often += !s->changed[i];
         if (often && often * 4 <= last - first + 1)
