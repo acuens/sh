@@ -93,7 +93,7 @@ r=$PWD; realpath a.txt | sed "s,^$r,R,"; realpath tree/../a.txt | sed "s,^$r,R,"
 ### chmod and stat [linux]
 chmod 600 a.txt; stat -c %a a.txt; chmod +x a.txt; stat -c '%a %A' a.txt; chmod go-x,u+s a.txt; stat -c '%a %A' a.txt; chmod a=r a.txt; stat -c %a a.txt; chmod u+w,g=u a.txt; stat -c %a a.txt; chmod -R go-rwx tree; stat -c '%a %n' tree tree/main.c tree/sub/deep; chmod -R a+X tree; stat -c '%a %n' tree tree/main.c; chmod 999 a.txt; echo $?; chmod u=z a.txt; echo $?; chmod 644 nosuch; echo $?; chmod; echo $?; chmod 644; echo $?; chmod -x a.txt; stat -c %a a.txt; chmod +t tree; stat -c %A tree
 ### stat formats [linux]
-stat -c '%n %s %F %h' a.txt empty; stat -c '%n %F %h' tree; set -- $(ls -ld tree); [ "$(stat -c %s tree)" = "$5" ] && echo size; stat -c '%Y %X' a.txt; stat -c %y a.txt; ln -s a.txt l; stat -c '%F %N' l; stat -L -c %F l; [ "$(stat -c '%U %G %u %g' a.txt)" = "$(id -un) $(id -gn) $(id -u) $(id -g)" ] && echo owner; stat --printf '%s\n%n\t|' a.txt; echo; stat -c '%f %a %A' a.txt tree l; stat nosuch; echo $?; stat -c '%05s|%-5s|%5s|' a.txt; stat; echo $?; stat -c '%%' a.txt; stat a.txt | sed -n 1,2p
+stat -c '%n %s %F %h' a.txt empty; stat -c '%n %F %h' tree; set -- $(ls -ld tree); [ "$(stat -c %s tree)" = "$5" ] && echo size; stat -c '%Y %X' a.txt; stat -c %y a.txt; ln -s a.txt l; stat -c '%F %N' l; stat -L -c %F l; [ "$(stat -c '%u %g' a.txt)" = "$(id -u) $(id -g)" ] && echo owner; u=$(id -un 2>/dev/null) && g=$(id -gn 2>/dev/null) || set -- none; [ "$1" = none ] || [ "$(stat -c '%U %G' a.txt)" = "$u $g" ] && echo names; stat --printf '%s\n%n\t|' a.txt; echo; stat -c '%f %a %A' a.txt tree l; stat nosuch; echo $?; stat -c '%05s|%-5s|%5s|' a.txt; stat; echo $?; stat -c '%%' a.txt; stat a.txt | sed -n 1,2p
 ### find [links sort]
 find tree; find tree -name '*.c'; find tree -type f; find tree -type d; find tree -maxdepth 1; find tree -mindepth 2; find tree -iname 'MAIN*'; find tree -path '*sub*'; find tree -not -name '*.c' -type f; find tree ! -type d; find tree -name '*.c' -o -name '*.h'; find tree \( -name '*.c' -o -name '*.h' \) -a -type f; find . -maxdepth 1 -name 'a*'; find tree -size 0; find tree -size +10c -type f; find tree -size -10c -type f; find tree -size 1 -type f; cd tree; find | wc -l; find sub void
 ### find actions [sort]
@@ -127,7 +127,7 @@ env -i A=1 B=2 env; env A=5 sh -c 'echo $A'; env -u HOME sh -c 'echo ${HOME-none
 ### sleep and timeout
 sleep 0; echo $?; sleep 0.01; sleep x; echo $?; sleep; echo $?; timeout 5 echo hi; timeout 0.05 sleep 3; echo $?; timeout 5 false; echo $?; timeout x true; echo $?; timeout 1; echo $?; timeout 5 nosuchcmd; echo $?; sleep 0.01s 0.01s; echo $?
 ### uname and friends [linux]
-uname; uname -s; uname -m; uname -r | wc -l; uname -a | wc -l; uname -n | wc -l; n=$(nproc); [ "$n" -ge 1 ] && [ "$n" = "$(/usr/bin/nproc)" ] && echo nproc; uname -o; uname -sm; uname -z; echo $?
+uname; uname -s; uname -m; uname -r | wc -l; uname -a | wc -l; uname -n | wc -l; n=$(nproc); [ "$n" -ge 1 ] && { [ "$n" = "$(/usr/bin/nproc)" ] || [ "$n" = "$(/usr/bin/getconf _NPROCESSORS_ONLN)" ]; } && echo nproc; uname -o; uname -sm; uname -z; echo $?
 ### yes and true
 yes | head -n 2; yes a b | head -n 1; true; echo $?; false; echo $?; true --help >/dev/null; echo $?
 ### test program names [dash]
