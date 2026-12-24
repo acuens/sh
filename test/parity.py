@@ -156,6 +156,7 @@ def compare(name, c, ref, mine):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    os.umask(0o022)  # as where expected.json was written: what the scripts make has modes
     for name in ("SIGINT", "SIGQUIT"):  # ignored in what `&` started, and `trap` would tell
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.SIG_DFL)

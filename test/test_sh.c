@@ -1272,7 +1272,8 @@ static void ar_list(const char *s) {
     }
     ar_put(NULL, 1024);
 }
-#define NOTHING_ELSE "find . -path ./in -prune -o -print | sort | tr '\\n' ' '; cat out/secret; stat -c %Y out out/secret; rm -rf in"
+#define LET_IN "chmod -R u+rwX in 2>/dev/null; " /* the directories of these archives have mode 644: root alone gets into them */
+#define NOTHING_ELSE "find . -path ./in -prune -o -print | sort | tr '\\n' ' '; cat out/secret; stat -c %Y out out/secret; " LET_IN "rm -rf in"
 #define AS_BEFORE ". ./out ./out/secret secret\n1000000000\n1000000000\n"
 #ifdef ASH_NO_PACK
 static void zip_tool(int links) {
@@ -1538,7 +1539,7 @@ static void replacing(int links) {
                                            "d|5||\nd/s|2|.|\na|2|d/s/../../out|\n", "d|5||\nd/s|2|..|\na|2|d/s|\n", "d|5||\nd/s|2|..|\na|2|d//./s/b|\n", "d|5||\nd/s|2|..|\nd/a|2|../d/s|\n"};
         const int fine = k > 6;
         ar_list(WAYS[k]);
-        IS(ar("mkdir in; tar xf - -C in 2>/dev/null; st=$?; [ -L in/a ] || [ -L in/d/a ] && echo made; exit $st"), fine && links ? 0 : 2, (fine || k == 5) && links ? "made\n" : ""); /* 5: d/t is not made, and a leads to nothing */
+        IS(ar("mkdir in; tar xf - -C in 2>/dev/null; st=$?; " LET_IN "[ -L in/a ] || [ -L in/d/a ] && echo made; exit $st"), fine && links ? 0 : 2, (fine || k == 5) && links ? "made\n" : ""); /* 5: d/t is not made, and a leads to nothing */
         IS(run(0, NOTHING_ELSE, NULL), 0, AS_BEFORE);
     }
 #ifndef ASH_NO_PACK
@@ -1614,7 +1615,7 @@ static void tar_tool(void) {
     ash_mem_free(&r.m);
     for (i = 0; i < COUNT(EVIL); i++) {
         ar_list(EVIL[i].members);
-        snprintf(s, sizeof s, "mkdir -p in; ln out/secret in/hard; ln -s ../out in/pre 2>/dev/null; tar xf - -C in %s; st=$?; [ -L in/pre ] && rm in/pre; [ in/hard -ef out/secret ] && rm in/hard; cd in; %s find . | sed 's,^./,,;/^\\.$/d' | sort | tr '\\n' ' '; exit $st",
+        snprintf(s, sizeof s, "mkdir -p in; ln out/secret in/hard; ln -s ../out in/pre 2>/dev/null; tar xf - -C in %s; st=$?; " LET_IN "[ -L in/pre ] && rm in/pre; [ in/hard -ef out/secret ] && rm in/hard; cd in; %s find . | sed 's,^./,,;/^\\.$/d' | sort | tr '\\n' ' '; exit $st",
                  EVIL[i].how, EVIL[i].in ? "" : ":;");
         r = ar(s);
         snprintf(s, sizeof s, "%s%s", EVIL[i].in ? EVIL[i].in : "", EVIL[i].in && *EVIL[i].in ? " " : "");

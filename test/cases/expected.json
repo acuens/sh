@@ -1878,7 +1878,7 @@
 "status": 0
 },
 "tools: stat formats": {
-"out": "a.txt 43 regular file 1\ntree 200 directory 5\nempty 0 regular empty file 1\n1700000000 1700000000\n2023-11-14 22:13:20.000000000 +0000\nsymbolic link 'l' -> 'a.txt'\nregular file\nroot root 0 0\n43\na.txt\t|\n81a4 644 -rw-r--r--\n41ed 755 drwxr-xr-x\na1ff 777 lrwxrwxrwx\n1\n00043|43   |   43|\n1\n%\n  File: a.txt\n  Size: 43        \tBlocks: 8          IO Block: 4096   regular file\n",
+"out": "a.txt 43 regular file 1\nempty 0 regular empty file 1\ntree directory 5\nsize\n1700000000 1700000000\n2023-11-14 22:13:20.000000000 +0000\nsymbolic link 'l' -> 'a.txt'\nregular file\nowner\n43\na.txt\t|\n81a4 644 -rw-r--r--\n41ed 755 drwxr-xr-x\na1ff 777 lrwxrwxrwx\n1\n00043|43   |   43|\n1\n%\n  File: a.txt\n  Size: 43        \tBlocks: 8          IO Block: 4096   regular file\n",
 "err": "stat: cannot statx 'nosuch': No such file or directory\nstat: missing operand\nTry 'stat --help' for more information.\n",
 "status": 0
 },
@@ -1918,7 +1918,7 @@
 "status": 0
 },
 "tools: uname and friends": {
-"out": "Linux\nLinux\nx86_64\n1\n1\n1\n4\nGNU/Linux\nLinux x86_64\n1\n",
+"out": "Linux\nLinux\nx86_64\n1\n1\n1\nnproc\nGNU/Linux\nLinux x86_64\n1\n",
 "err": "uname: invalid option -- 'z'\nTry 'uname --help' for more information.\n",
 "status": 0
 },
