@@ -44,7 +44,7 @@ export local declare alias shopt getopts jobs kill wait z history ...`).
 | Topic | Not there, or different |
 | --- | --- |
 | Language | aliases are expanded in scripts too, as POSIX and dash do (Bash: after `shopt -s expand_aliases`), `$(...)` is read as a whole before an alias in it is; no associative arrays, extglob, `mapfile`, `coproc`, `select`, `ulimit`; messages say `line N:` as Bash does; `PS4` has no prompt escapes (`\w`), it is expanded (`$LINENO`) |
-| `read` | in the console of Windows `-n`, `-N` and `-d` wait for Enter unless `-s` is there as well |
+| `read` | in the console of Windows `-n`, `-N` and `-d` wait for Enter unless `-s` is there as well; with `-s` a job may read from the terminal between two prompts, the next prompt waits for it (Bash: such a job is stopped) |
 | `sed` | no `e` command; error positions always say `-e expression #1` |
 | `find` | no `-printf`, `-xtype`, `-atime`, `-ctime`; `-exec`, `-delete`, `-prune`, `-perm`, `-mtime`, `-newer` are there |
 | `sort` | no `-g`, `-M`, `-d`, `-i`; order is by bytes, as with `LC_ALL=C` |

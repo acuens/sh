@@ -8,6 +8,8 @@ All notable user-facing changes to this project are documented here.
   whatever stands next to it (`-r -p -n -N -t -d -a -u`), and the terminal is as it was before however `read` ends: a line, the end
   of the input, a timeout, ^C, `ash_cancel`, an error; also when a trap runs. A terminal that cannot be made silent is an
   error, and nothing is read from it. What was typed when `read` is interrupted is gone; it does not turn up at the next prompt.
+  Such a `read` in a job and the prompt take turns: the job waits while a line is typed (`-t` counts), the prompt until the job
+  has its line. A signal ends the script and gives the terminal back also when a job reads in a trap; programs in the background go on.
 - Fixed: **`awk` took a letter behind a `\` in a pattern for the letter itself**, so that `sub(/\r$/, "")` made `heade` of
   `header`. `\t \r \n \f \v \a \b`, `\015` and `\x0d` are characters now, in brackets and outside, in `/.../` and in a string
   (`"\\r$"`), wherever a pattern goes: `~ !~ sub gsub match split FS RS -F`. `\b` was the edge of a word there and `\1` an

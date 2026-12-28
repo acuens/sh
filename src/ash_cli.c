@@ -10,6 +10,7 @@
  * are none here, and cannot be: build.sh links with --disable-auto-import, which makes one an error. */
 void _pei386_runtime_relocator(void);
 void _pei386_runtime_relocator(void) {}
+#define NAP(ms) Sleep(ms)
 #else
 #include <errno.h>
 #include <poll.h>
@@ -17,6 +18,7 @@ void _pei386_runtime_relocator(void) {}
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#define NAP(ms) (void)poll(NULL, 0, ms)
 #endif
 
 ASH_TABLE(char) USAGE[] =
@@ -81,12 +83,12 @@ static void catch_signals(void) {
 typedef struct term {
     ash_shell *sh;
     ash_file *out; /* standard error, or else output, when that is one */
-    int changed;
+    int known; /* how it was: that is what it gets back, at the end in any case */
 #if ASH_WIN
     char in[1024];
     size_t at, n;
     WCHAR high; /* the first half of a character */
-    DWORD in_mode, out_mode[2];
+    DWORD mode[3]; /* 0: no console, or one that does not tell */
     UINT cp[2];
 #else
     struct termios mode;
@@ -96,6 +98,17 @@ typedef struct term {
 static void term_show(void *ctx, const char *s, size_t n) {
     term *const t = (term *)ctx;
     if (t->out) (void)ash_i_write(t->sh, t->out, s, n);
+}
+/* It is the editor's while it reads a line and nobody else's: neither takes for the terminal as it was what the other has
+ * made of it for a while. -1: a `read` has it, and before that ends the shell is to. */
+static int take(term *t) {
+    ash_fam *const fam = t->sh->fam;
+    while (A_SWAP(&fam->tty_taken, 1)) {
+        const int sig = A_GET(&fam->sig);
+        if (sig == T_HUP || (ASH_WIN && sig == T_TERM)) return -1;
+        NAP(5);
+    }
+    return 0;
 }
 static int given_back(term *t) { /* what a `read` did not want of a line; KEY_NONE */
     ash_file *const f = t->sh->fd[0];
@@ -109,34 +122,33 @@ static int given_back(term *t) { /* what a `read` did not want of a line; KEY_NO
     return any && ash_i_read(t->sh, f, &c, 1) == 1 ? (uint8_t)c : KEY_NONE;
 }
 #if ASH_WIN
-static HANDLE std(int i) { return GetStdHandle(i == 0 ? STD_INPUT_HANDLE : i == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE); }
+static HANDLE std(int i) { return GetStdHandle(STD_INPUT_HANDLE - (DWORD)i); }
 static void restore(term *t) {
     int i;
-    if (!t->changed) return;
-    SetConsoleMode(std(0), t->in_mode);
-    for (i = 1; i < 3; i++)
-        if (t->out_mode[i - 1]) SetConsoleMode(std(i), t->out_mode[i - 1]);
+    if (!t->known) return;
+    for (i = 0; i < 3; i++)
+        if (t->mode[i]) SetConsoleMode(std(i), t->mode[i]);
     SetConsoleCP(t->cp[0]);
     SetConsoleOutputCP(t->cp[1]);
-    t->changed = 0;
 }
 static int term_raw(void *ctx, int on) {
     term *const t = (term *)ctx;
-    int i;
+    int i, ok;
     if (on == 2) {
-        if (!GetConsoleMode(std(0), &t->in_mode)) return -1;
-        for (i = 1; i < 3; i++)
-            if (!GetConsoleMode(std(i), &t->out_mode[i - 1])) t->out_mode[i - 1] = 0;
-        t->cp[0] = GetConsoleCP(), t->cp[1] = GetConsoleOutputCP(), t->changed = 1;
+        for (i = 3; i--;) t->known = GetConsoleMode(std(i), &t->mode[i]);
+        if (!t->known) return -1;
+        t->cp[0] = GetConsoleCP(), t->cp[1] = GetConsoleOutputCP();
         SetConsoleCP(CP_UTF8);
         SetConsoleOutputCP(CP_UTF8);
         SetConsoleCtrlHandler(NULL, FALSE); /* whoever started this may have turned Ctrl+C off, for programs from here as well */
     }
     for (i = 1; i < 3 && on; i++) /* each time: a program may have left it another way */
-        if (t->out_mode[i - 1] && !SetConsoleMode(std(i), t->out_mode[i - 1] | ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return -1;
+        if (t->mode[i] && !SetConsoleMode(std(i), t->mode[i] | ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return -1;
     if (on == 2) return 0;
-    if (!t->out || !t->changed) return -1;
-    return SetConsoleMode(std(0), on ? ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | (t->in_mode & ENABLE_QUICK_EDIT_MODE) : t->in_mode) ? 0 : -1;
+    if (!t->out || !t->known || (on && take(t))) return -1;
+    ok = SetConsoleMode(std(0), on ? ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | (t->mode[0] & ENABLE_QUICK_EDIT_MODE) : t->mode[0]);
+    if (!on || !ok) A_SET(&t->sh->fam->tty_taken, 0);
+    return !ok;
 }
 static void term_size(void *ctx, int *cols, int *rows) {
     const term *const t = (const term *)ctx;
@@ -198,31 +210,39 @@ static void on_size(int n) {
     (void)n;
     g_resized = 1;
 }
+static int set_mode(const struct termios *m) {
+    int e;
+    while ((e = tcsetattr(0, TCSADRAIN, m)) != 0 && errno == EINTR) {
+    }
+    return e;
+}
 static void restore(term *t) {
-    if (t->changed) (void)tcsetattr(0, TCSADRAIN, &t->mode);
-    t->changed = 0;
+    if (t->known) (void)set_mode(&t->mode);
 }
 static int term_raw(void *ctx, int on) {
     term *const t = (term *)ctx;
     struct termios m;
+    int e;
     if (on == 2) {
         struct sigaction a;
         memset(&a, 0, sizeof a);
         a.sa_handler = on_size;
         sigemptyset(&a.sa_mask);
         sigaction(SIGWINCH, &a, NULL);
-        return tcgetattr(0, &t->mode);
+        return t->known = !tcgetattr(0, &t->mode), t->known - 1;
     }
-    if (!on) return restore(t), 0;
-    if (!t->out || tcgetattr(0, &m)) return -1;
-    if (t->sh->status <= 128) t->mode = m; /* `stty` counts; what a program left behind that was killed does not */
+    if (!t->out || !t->known || (on && take(t))) return -1;
+    if (on && !tcgetattr(0, &m) && t->sh->status <= 128) t->mode = m; /* `stty` counts; what a program left behind that was killed does not */
     m = t->mode;
-    m.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG | IEXTEN);
-    m.c_iflag &= ~(tcflag_t)(IXON | ICRNL | INLCR | IGNCR | ISTRIP | BRKINT);
-    m.c_oflag |= OPOST | ONLCR;
-    m.c_cc[VMIN] = 1, m.c_cc[VTIME] = 0;
-    if (tcsetattr(0, TCSADRAIN, &m)) return -1;
-    return t->changed = 1, 0;
+    if (on) {
+        m.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG | IEXTEN);
+        m.c_iflag &= ~(tcflag_t)(IXON | ICRNL | INLCR | IGNCR | ISTRIP | BRKINT);
+        m.c_oflag |= OPOST | ONLCR;
+        m.c_cc[VMIN] = 1, m.c_cc[VTIME] = 0;
+    }
+    e = set_mode(&m);
+    if (!on || e) A_SET(&t->sh->fam->tty_taken, 0);
+    return e;
 }
 static void term_size(void *ctx, int *cols, int *rows) {
     const term *const t = (const term *)ctx;
@@ -436,12 +456,12 @@ static int run(int argc, char **argv) {
         if (i) st = 2;
     }
     own = !A_GET(&sh->fam->threads) && !sh->fam->running; /* in this order: a thread may be at the list */
-    if (!own) { /* what a `read -s` of a thread has done to the terminal is over, and no other begins */
-        A_SET(&sh->fam->sig, T_TERM);
+    while (!own && A_SWAP(&sh->fam->tty_taken, 1)) { /* a `read -s` of a thread gives it back, in a trap as well, and no other gets it */
+        A_SET(&sh->tok->why, 143); /* not ash_i_token_stop: programs go on */
         ash_i_unblock(sh->fam, sh->tok);
-        ash_i_lock(&sh->fam->quiet_m);
+        NAP(1);
     }
-    if (edit) {
+    if (edit) { /* whatever was done to it last */
         restore(&t);
         if (own) ash_i_file_unref(t.out), ash_i_edit_free(edit);
     }

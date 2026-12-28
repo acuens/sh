@@ -476,6 +476,11 @@ FN(umask) {
 
 /* ------------------------------------------------------------------ read */
 
+/* a moment more; 2: it is too late, -E_INTR: sh is stopped */
+static int linger(ash_shell *sh, int64_t until) {
+    if (until && ash_i_mono() >= until) return 2;
+    return ash_i_sleep(sh, 2000000) ? -E_INTR : 0;
+}
 /* Bytes up to delim (-1: none) or `max` of them (0: no limit) into b, and not one more taken from f: whoever reads it
  * next, another program even, goes on right behind. raw: 1 leaves \\ as it is; more: `how` for ash_i_quiet, twice.
  * 1: found; 0: the end came first; 2: too late; -E_*. */
@@ -487,11 +492,8 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         size_t want = sizeof t, i, got = 0;
         ptrdiff_t n;
         ash_os os;
-        while ((until || raw > 5) && !ash_i_ready(f)) { /* Ctrl+C does not end a wait for one key of a console */
-            if (until && ash_i_mono() >= until) return 2;
-            if (ash_i_stopped(sh)) return -E_INTR;
-            ash_i_sleep(sh, 2000000);
-        }
+        while ((until || raw > 3) && !ash_i_ready(f)) /* a console: Ctrl+C does not end a wait for one key, and one for a line that is given up takes the next line all the same */
+            if ((n = linger(sh, until)) != 0) return (int)n;
         if (max && max < want) want = max | console;
         if (ash_i_is_pipe(f, &os)) {
             if (ash_i_os_peek(os, t, want, &got) || !got) got = 1, *t = (char)delim;
@@ -546,11 +548,13 @@ FN(read) {
     if (arr) is_name(c, arr);
     if (fd < 0 || !(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
     if (c->oa[3] && !wait) return !ash_i_ready(f);
+    if (wait) wait = ash_i_until(wait);
     how = !IS_TTY(f) ? 0 : (int)(o & 2) | (max || delim != '\n');
-    r = how ? -ash_i_quiet(f, how) : 0;
+    for (r = 0; how && (r = -ash_i_quiet(f, how)) == -E_BUSY && !(r = linger(sh, wait));) { /* another `read` has the terminal, or the editor */
+    }
     if (!r) { /* from here on nothing leaves without giving it back */
         if (c->oa[1] && IS_TTY(f) && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
-        r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw | how << 1, b);
+        r = ash_i_read_to(sh, f, delim, (size_t)max, wait, raw | how << 1, b);
         if (how) (void)ash_i_quiet(f, r == -E_INTR ? -4 : 0);
     }
     if (r < 0 && r != -E_INTR) ash_i_fail(c, "read error: %l: %e", fd, -r);

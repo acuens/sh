@@ -640,6 +640,37 @@ static int hidden_run(const char *script, const char *keys, int then, int64_t fa
     tty_seen(seen, seen_max);
     return t.saw;
 }
+static int host_free(ash_call *c, int argc, char **argv, void *user) { /* the editor is done with it */
+    (void)c, (void)argc, (void)argv;
+    A_SET(&(*(ash_shell **)user)->fam->tty_taken, 0);
+    return 0;
+}
+static void taken(void) { /* the editor has the terminal, say: it is waited for, not longer than -t or a signal allows, and stays as it is */
+    static const struct {
+        const char *script, *out;
+        int st;
+    } T[] = {{"read -s -t 0.02 x <$T; echo $?; read -n 3 -t 0.02 x <$T; echo $?; timeout 0.02 read -s -p no x <$T; echo $?; read -s -t 0 x <$T; echo $?; as_before", "142\n142\n124\n1\nback ", 0},
+             {"(trap 'read -s x <$T; echo $?' EXIT; :) & sleep 0.02; kill %1; wait %1; echo $?; as_before", "143\nback ", 0},
+             {"kill -TERM $$; read -s x <$T; echo never", "", 143},
+             {"read x <<< a; read -s y <<< b; echo $x$y", "ab\n", 0}, /* this one has nothing to do with it */
+             {"{ sleep 0.02; free; } & read -s -t 0.1 x <$T; echo $?; wait; as_before", "142\nback ", 0}};
+    ash_shell *sh;
+    ash_mem m;
+    ash_io io;
+    int i, st;
+    for (i = 0; i < (int)COUNT(T); i++) {
+        const int64_t t = ash_i_mono();
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        if (!CHECK(!ash_open(&sh, NULL) && !ash_set_io(sh, &io) && !ash_set_var(sh, "T", TTY_NAME, 0) && !ash_register_builtin(sh, "as_before", host_as_before, NULL) && !ash_register_builtin(sh, "free", host_free, &sh))) return;
+        A_SET(&sh->fam->tty_taken, 1);
+        st = ash_eval(sh, T[i].script, ASH_NTS);
+        if (!CHECK(st == T[i].st && m.out_n == strlen(T[i].out) && !memcmp(m.out_n ? m.out : "", T[i].out, m.out_n) && !m.err_n)) printf("taken: %s: %d, \"%.*s\" %.*s\n", T[i].script, st, (int)m.out_n, m.out, (int)m.err_n, m.err);
+        CHECK(A_GET(&sh->fam->tty_taken) == (i != (int)COUNT(T) - 1) && tty_as_before() && ms_since(t) < 2000 * SLOW);
+        ash_close(sh);
+        ash_mem_free(&m);
+    }
+}
 #define SHOW "; echo \"$? <$x>\"; as_before"
 static void hidden(void) {
     /* read -s and more, what is typed, what is done then, how it ends, what comes out */
@@ -696,6 +727,7 @@ static void hidden(void) {
         CHECK(!*seen);
     }
     CHECK(!st);
+    taken();
 #if !ASH_WIN
     /* the terminal goes away while somebody types, and before: it says so, and the next one is another matter */
     for (i = 0; i < 2; i++) {

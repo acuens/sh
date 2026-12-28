@@ -701,7 +701,7 @@ int ash_i_tmpdir(ash_shell *sh, ash_buf *b) {
 /* ------------------------------------------------------------------ handles */
 
 int ash_i_std(int i, ash_os *h) {
-    HANDLE x = GetStdHandle(i == 0 ? STD_INPUT_HANDLE : i == 1 ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+    HANDLE x = GetStdHandle(STD_INPUT_HANDLE - (DWORD)i); /* and output, and error */
     if (!x || x == INVALID_HANDLE_VALUE) return E_BADF;
     *h = (ash_os)x;
     return 0;
@@ -1312,14 +1312,14 @@ int ash_i_quiet(ash_file *f, int how) {
     INPUT_RECORD r[8];
     DWORD n;
     if (how > 0) {
-        ash_i_lock(&fam->quiet_m);
+        if (A_SWAP(&fam->tty_taken, 1)) return E_BUSY;
         *was = 0;
         GetConsoleMode((HANDLE)f->os, was);
     }
     while (how < 0 && PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n) && n) ReadConsoleInputW((HANDLE)f->os, r, n, &n);
     ok = SetConsoleMode((HANDLE)f->os, *was & ~(DWORD)(how & 2 ? how << 1 : 0));
     f->quiet = (uint8_t)how;
-    if (how <= 0 || !ok) ash_i_unlock(&fam->quiet_m);
+    if (how <= 0 || !ok) A_SET(&fam->tty_taken, 0);
     return ok ? 0 : E_IO;
 }
 int ash_i_os_ready(ash_file *f) {
@@ -1988,7 +1988,7 @@ int ash_i_quiet(ash_file *f, int how) {
     int e;
     typedef char fits[sizeof m <= sizeof fam->was ? 1 : -1];
     (void)sizeof(fits);
-    if (how > 0) ash_i_lock(&fam->quiet_m);
+    if (how > 0 && A_SWAP(&fam->tty_taken, 1)) return E_BUSY;
     e = how > 0 ? tcgetattr((int)f->os, was) : 0;
     if (how < 0) tcflush((int)f->os, TCIFLUSH);
     m = *was;
@@ -1996,7 +1996,7 @@ int ash_i_quiet(ash_file *f, int how) {
     if (how & 1) m.c_lflag &= ~(tcflag_t)ICANON, m.c_cc[VMIN] = 1, m.c_cc[VTIME] = 0;
     while (!e && (e = tcsetattr((int)f->os, TCSANOW, &m)) != 0 && errno == EINTR) e = 0;
     if (e) e = perr(errno);
-    if (how <= 0 || e) ash_i_unlock(&fam->quiet_m);
+    if (how <= 0 || e) A_SET(&fam->tty_taken, 0);
     return e;
 }
 int ash_i_os_ready(ash_file *f) {

@@ -103,8 +103,12 @@ started expects that, and only the bytes of the one line are taken from it.
 
 `read` on a terminal is another matter: the editor has no part in it, nor has the history. With `-s`, or when it does not want a whole
 line, `ash_i_quiet` sets the terminal and gives it back before anything else happens: `read` has one way out, and errors, traps
-and the end of the script come behind it. While it is changed that `read` holds `quiet_m`, so a second one waits; the program, when a signal
-ends it, tells the others to stop and takes the lock before the process goes, for a terminal outlives it.
+and the end of the script come behind it. A terminal is changed by one at a time, and `tty_taken` says that it is: a `read`, the editor
+while it reads a line, the program when it ends. So nobody takes for its usual state what another has made of it for a moment. Whoever finds it
+taken waits: a `read` as long as `-t`, a signal and its token allow, the prompt until that `read` has its line. A terminal outlives
+the program, which has it back before the process goes: it stops the token of the first shell, since a job in a trap hears no
+signal, but not with `ash_i_token_stop`, for the programs in the background go on. The editor's idea of the usual state is what it finds
+before a line, or found before a program that was killed; at the end the terminal gets that in any case.
 
 Aliases are put into the text while it is read, as POSIX describes it: the lexer goes on in the text of the alias, remembers which are open, and
 the line numbers stay those of the file: all that an alias stands for is on the line of its name, however many it has itself.
@@ -183,7 +187,7 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 | `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, texts that end where their length says, restricted shells, `read -s` on a real terminal of its own, arguments, shells side by side, what threads share while they are stopped, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/test_term.h` | part of it: the line editor on a terminal in memory, start-up files, `--exec-json` |
-| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, `read -s` on one, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |
+| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, `read -s` on one, jobs that want it together with the editor or the end, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |
 | `test/interop_parity.py` | gzip, zstd, tar, zip, hashes, text tools and `diff` against other implementations |
 | `test/fuzz_entry.c` | scripts, aliases, patterns, sed, awk, jq, archives, keys for the editor and `--exec-json` for a coverage-guided fuzzer, in a sandbox |
 | `test/audit.py` | size, imports, symbols, sources, the lock, workflows, privacy |

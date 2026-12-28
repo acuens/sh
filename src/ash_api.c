@@ -24,7 +24,6 @@ void ash_i_fam_unref(ash_fam *fam) {
     ash_i_bfree(&fam->path_val);
     ash_i_mutex_free(&fam->m);
     ash_i_mutex_free(&fam->io_m);
-    ash_i_mutex_free(&fam->quiet_m);
     ash_i_cond_free(&fam->c);
     ash_i_free(fam);
 }
@@ -133,7 +132,6 @@ int ash_open(ash_shell **out, const ash_opts *o) {
     fam->mask0 = ash_i_umask(-1);
     ash_i_mutex_init(&fam->m);
     ash_i_mutex_init(&fam->io_m);
-    ash_i_mutex_init(&fam->quiet_m);
     ash_i_cond_init(&fam->c);
     sh->fam = fam;
     sh->top = 1;

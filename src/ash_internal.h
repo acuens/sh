@@ -48,6 +48,7 @@
 #define A_ADD(p, v) __atomic_add_fetch(p, v, __ATOMIC_ACQ_REL)
 #define A_GET(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
 #define A_SET(p, v) __atomic_store_n(p, v, __ATOMIC_RELEASE)
+#define A_SWAP(p, v) __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL)
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define MIN(a, b) ((a) < (b) ? (a) : (b)) /* of what has no effects */
@@ -467,7 +468,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     ash_io io;
     int64_t t0;
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
-    ash_mutex quiet_m;    /* held by the one `read` that has changed a terminal, which was as in `was` */
+    int32_t tty_taken; /* a terminal is changed by one at a time: a `read`, which found it as in `was`, the editor, the end of the program */
     uint64_t was[16];
 };
 
@@ -890,7 +891,8 @@ int ash_i_is_pipe(ash_file *f, ash_os *os); /* of the system, with nothing given
 int ash_i_os_ready(ash_file *f);
 /* A terminal for one `read` at a time, which gives it back whatever happens. how: 2 shows nothing of what is typed, | 1 has
  * it before a line is complete (Windows: only with 2); 0: as it was before; -4: that, and what was typed and not read is
- * gone, so that half a password does not turn up at the next prompt. 0 or E_*, then there is nothing to give back */
+ * gone, so that half a password does not turn up at the next prompt. 0 or E_*, then there is nothing to give back; E_BUSY:
+ * somebody else has it */
 int ash_i_quiet(ash_file *f, int how);
 unsigned ash_i_umask(int set); /* of the process; negative: only tells it */
 int ash_i_std(int i, ash_os *h);
