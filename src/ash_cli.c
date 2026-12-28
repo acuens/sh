@@ -436,6 +436,11 @@ static int run(int argc, char **argv) {
         if (i) st = 2;
     }
     own = !A_GET(&sh->fam->threads) && !sh->fam->running; /* in this order: a thread may be at the list */
+    if (!own) { /* what a `read -s` of a thread has done to the terminal is over, and no other begins */
+        A_SET(&sh->fam->sig, T_TERM);
+        ash_i_unblock(sh->fam, sh->tok);
+        ash_i_lock(&sh->fam->quiet_m);
+    }
     if (edit) {
         restore(&t);
         if (own) ash_i_file_unref(t.out), ash_i_edit_free(edit);

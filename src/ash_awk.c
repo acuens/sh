@@ -247,7 +247,7 @@ static ASH_NORETURN void failed(awk *a, const char *what, int e) {
     ash_i_die(a->c, "line %d: %s: %e", line_of(a), what, e);
 }
 static void spend(awk *a, size_t n) {
-    if (ash_i_spend(a->c->sh, n)) ash_i_quit(a->c, 1);
+    ash_i_xspend(a->c, n);
 }
 
 static void *grab(awk *a, size_t n) { /* all zero */
@@ -475,9 +475,15 @@ static void format(awk *a, ash_buf *b, const str *f, val *v, int n) {
 
 /* ------------------------------------------------------------------ patterns, variables, arrays */
 
+static void escaped(awk *a, const char *s, const char *e, int what);
 static ash_re *compile(awk *a, const char *s, size_t n) {
+    const size_t at = a->b.n; /* what else is there stays */
     const char *err;
-    ash_re *const re = ash_i_re_new(s, n, RE_ERE | RE_LENIENT | RE_ESC, &err);
+    ash_re *re;
+    escaped(a, s, s + n, 2);
+    sound(a, &a->b);
+    re = ash_i_re_new(ash_i_str(&a->b) + at, a->b.n - at, RE_ERE | RE_LENIENT | RE_ESC, &err);
+    a->b.n = at;
     spend(a, n);
     if (!re) bad_text(a, err, s, n);
     return re;
@@ -499,7 +505,7 @@ static ash_re *pattern(awk *a, val *v) {
 static int hit(awk *a, val *v, const char *s, size_t n, size_t from, ptrdiff_t *cap) { /* v: the pattern */
     ash_re *const re = pattern(a, v);
     const int r = ash_i_re_exec(re, s, n, from, cap);
-    if (ash_i_tick(a->c->sh, ash_i_re_cost(re))) ash_i_quit(a->c, 1);
+    ash_i_xtick(a->c, ash_i_re_cost(re));
     if (r < 0) ash_i_xoom(a->c);
     return r;
 }
@@ -846,18 +852,22 @@ static int record(awk *a, ash_in *in, val *to) { /* 1; 0 at the end, -1: in->err
     return 1;
 }
 
-static void escaped(awk *a, const char *s, const char *e, int text) { /* what is between quotes, to a->b; text: it comes from the command line */
+/* what is between quotes, to a->b. what: 1 an argument; 2 a pattern, as the engine wants it: \t \015 \x0d are characters
+ * there, a \ goes on only in front of what would mean something else */
+static void escaped(awk *a, const char *s, const char *e, int what) {
+    ASH_TABLE(char) OPERATORS[] = "<>`'wWsSB\\^$.[]|()*+?{}-:="; /* behind the first nine: what is one without a \\ */
     ash_buf *const b = &a->b;
-    int plain;
+    int plain = 1;
     while (s < e) {
         const char *const at = s++;
-        if (*at != '\\' || s == e) {
+        if (*at != '\\' || (s == e && what < 2)) {
             ash_i_putc(b, *at);
-        } else if (*s == '\n' && !text) {
+        } else if (!what && *s == '\n') {
             s++;
         } else {
-            const uint32_t ch = ash_i_escape(&s, e, &plain);
-            if (plain && (ch > 127 || !strchr("\"\\/", (int)ch))) ash_i_putc(b, '\\');
+            const uint32_t ch = s < e ? ash_i_escape(&s, e, &plain) : '\\'; /* the last of all is one itself */
+            const int known = ch - 1 < 127 && strchr(what < 2 ? "\"\\/" : OPERATORS + (plain ? 0 : 9), (int)ch) != NULL;
+            if (what < 2 ? plain && !known : known) ash_i_putc(b, '\\');
             ash_i_put_char(b, ch);
         }
     }

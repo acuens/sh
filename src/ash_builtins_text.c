@@ -61,7 +61,7 @@ FN(tee) {
     ash_i_next(c), c->file = "read error";
     while (ash_i_fill(&c->in)) {
         for (i = 0; i < n; i++)
-            if (f[i] && (e = ash_i_write(c->sh, f[i], c->in.buf, c->in.n)) != 0) f[i] = NULL, ash_i_err(c, "%s: %e", c->argv[i], e);
+            if (f[i] && (e = ash_i_write(c->sh, f[i], c->in.buf, c->in.n)) != 0) f[i] = NULL, ash_i_err_at(c, c->argv[i], e);
         c->in.at = c->in.n;
         ash_i_out(c, c->in.buf, c->in.n);
     }
@@ -246,7 +246,7 @@ static void grep_name(grep *g, const char *name, int sep) {
 }
 static int grep_find(grep *g, const char *s, size_t n, size_t from, ptrdiff_t *cap) {
     const int hit = g->re ? ash_i_re_exec(g->re, s, n, from, cap) : 0;
-    if (g->re && ash_i_tick(g->c->sh, ash_i_re_cost(g->re))) ash_i_quit(g->c, 1);
+    if (g->re) ash_i_xtick(g->c, ash_i_re_cost(g->re));
     return hit;
 }
 static void grep_line(grep *g, const char *name, int64_t no, int sep, const char *s, size_t n) {
@@ -712,15 +712,11 @@ FN(cut) {
 /* ------------------------------------------------------------------ tr */
 
 static int tr_byte(const char **p) {
-    ASH_TABLE(char) FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
-    const char *q;
-    int ch = (uint8_t)*(*p)++, i;
+    int ch = (uint8_t)*(*p)++, as;
     if (ch != '\\' || !**p) return ch;
-    ch = (uint8_t)*(*p)++;
-    if ((q = strchr(FROM, ch)) != NULL) return (uint8_t)TO[q - FROM];
-    if ((unsigned)ch - '0' < 8)
-        for (ch -= '0', i = 0; i < 2 && (unsigned)**p - '0' < 8 && ch < 32; i++) ch = ch * 8 + *(*p)++ - '0';
-    return ch;
+    if (ash_i_digit(ch = (uint8_t)**p) < 8) return (int)ash_i_digits(p, ch > '3' ? 2 : 3, 8); /* no more than fit in a byte */
+    ++*p;
+    return (as = ash_i_letter(ch)) != 0 ? as : ch;
 }
 /* the bytes of a set in their order; [x*]: as many as it takes to have want of them */
 static ash_buf *tr_set(ash_call *c, const char *p, size_t want) {
@@ -780,7 +776,7 @@ FN(tr) {
     ash_buf *a, *b = NULL;
     size_t i;
     int prev = -1;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (c->argc < 1 + two) ash_i_misuse(c, "missing operand after '%s'", c->argv[0]);
     if (c->argc > 1 + two) ash_i_misuse(c, "extra operand '%s'", c->argv[1 + two]);
     a = tr_set(c, c->argv[0], 0);

@@ -1,7 +1,7 @@
 {
   "schema": "acuens-invariants/1",
   "library": "acuens-sh",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "max_call_depth": 64,
   "max_parse_depth": 64,
   "max_tree_depth": 256,

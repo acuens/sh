@@ -99,7 +99,7 @@ typedef struct rg { /* what is used most comes first: its offsets are short */
 
 static void spend(rg *g, size_t n) {
     if ((g->work += n) < 65536) return;
-    if (ash_i_spend(g->c->sh, g->work)) ash_i_quit(g->c, 1);
+    ash_i_xspend(g->c, g->work);
     g->work = 0;
 }
 static void trouble(rg *g, const char *name, const char *why) {
@@ -389,18 +389,16 @@ static void letter(rg *g, uint32_t c) { /* for -S */
     g->upper |= low != c, g->letters |= low != c || ash_i_upper(c) != c;
 }
 static const char *escape(rg *g, const char *s, ash_buf *b, int set) { /* s behind \; where it goes on */
-    ASH_TABLE(char) ESC[] = "a\af\fn\nr\rt\tv\v", HEX[] = "0123456789abcdef";
     const int k = (uint8_t)*s++;
     const char *q;
     uint32_t v = (uint32_t)k;
     if (!k) bad_re(g, "incomplete escape sequence");
     if (k == 'x' || k == 'u' || k == 'U') { /* \x41 \u0041 \x{41} */
         const int brace = *s == '{', most = brace ? 6 : k == 'x' ? 2 : k == 'u' ? 4 : 8;
-        int i = 0;
-        for (v = 0, s += brace; i < most && *s && (q = strchr(HEX, TO_LOWER(*s))) != NULL; i++, s++) v = v * 16 + (uint32_t)(q - HEX);
-        if (!i || (brace ? *s++ != '}' : i < most) || v > 0x10ffff || v >> 11 == 0xd800 >> 11) bad_re(g, "invalid hexadecimal escape");
-    } else if (IS_LOWER(k) && (q = strchr(ESC, k)) != NULL) {
-        v = (uint8_t)q[1];
+        q = s += brace, v = (uint32_t)ash_i_digits(&s, (size_t)most, 16);
+        if (s == q || (brace ? *s++ != '}' : s - q < most) || v > 0x10ffff || v >> 11 == 0xd800 >> 11) bad_re(g, "invalid hexadecimal escape");
+    } else if (k != 'b' && ash_i_letter(k)) {
+        v = (uint32_t)ash_i_letter(k);
     } else if (k > 127) { /* all of it stands for itself */
         s--, v = ash_i_char(&s, strchr(s, 0));
     } else if (IS_ALNUM(k)) {
@@ -506,7 +504,7 @@ static int match(rg *g, const char *s, size_t n, size_t from, ptrdiff_t *cap) {
     if (!g->sure) {
         const int hit = ash_i_re_exec(g->re, s, n, from, cap);
         if (hit < 0) ash_i_xoom(g->c);
-        if (ash_i_tick(g->c->sh, ash_i_re_cost(g->re))) ash_i_quit(g->c, 1);
+        ash_i_xtick(g->c, ash_i_re_cost(g->re));
         return hit;
     } else {
         size_t len = 0;

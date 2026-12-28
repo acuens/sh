@@ -210,7 +210,7 @@ FN(sleep) {
     int64_t all = 0;
     int i;
     ash_i_opts(c, "", "");
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     for (i = 0; i < c->argc; i++) {
         const int64_t v = duration(c, c->argv[i]);
         all = all > INT64_MAX / 4 - v ? INT64_MAX / 4 : all + v;
@@ -395,7 +395,7 @@ void ash_i_date(ash_buf *b, const char *f, const ash_tm *t, int64_t ns) {
             continue;
         }
         for (f++; *f && strchr("-_0^", *f); f++) *f == '^' ? (up = 1) : (pad = *f);
-        while (IS_DIGIT(*f) && width < 1000) width = width * 10 + *f++ - '0';
+        width = (int)ash_i_digits(&f, 4, 10);
         while (*f == ':') colons++, f++;
         if (!*f) {
             ash_i_puts(b, from);
@@ -442,9 +442,9 @@ void ash_i_date_ns(ash_call *c, ash_buf *b, const char *fmt, int64_t ns) {
 }
 
 static int number(const char **p, int64_t *v) { /* how many digits */
-    int k = 0;
-    for (*v = 0; IS_DIGIT(**p) && k < 15; (*p)++, k++) *v = *v * 10 + **p - '0';
-    return k;
+    const char *const from = *p;
+    *v = (int64_t)ash_i_digits(p, 15, 10);
+    return (int)(*p - from);
 }
 static int64_t fraction(const char **p) {
     int64_t v = 0;
@@ -579,7 +579,7 @@ FN(seq) {
     int64_t unit = 1, d[3], v; /* first, step, last */
     int k[3] = {0, 0, 0}, i, p, width = 0;
     const int n = c->argc;
-    if (!n) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (n > 3) ash_i_misuse(c, "extra operand '%s'", c->argv[3]);
     for (i = 0; i < n; i++)
         if (strchr(c->argv[i], '.')) unit = NS_IN_S; /* fractions: up to nine digits */
@@ -662,7 +662,7 @@ static char *operand(ash_call *c) {
         return ash_i_xdup(c, s, (size_t)(skip(s, q) - s));
     }
     if (left > 1 && !strcmp(s, "+")) s = c->argv[c->at++];
-    return ash_i_xdup(c, s, strlen(s));
+    return ash_i_xcopy(c, s);
 }
 static char *expr(ash_call *c, int level) {
     ASH_TABLE(char) OPS[] = "|\0&\0<\0<=\0=\0==\0!=\0>=\0>\0+\0-\0*\0/\0%\0:\0", LEVEL[] = "\1\2\3\3\3\3\3\3\3\4\4\5\5\5\6";
@@ -714,7 +714,7 @@ FN(expr) {
     c->bad = 2;
     c->argc--, c->argv++;
     if (at(c, "--")) c->argc--, c->argv++;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     r = expr(c, 1);
     if (c->at < c->argc) ash_i_die(c, "syntax error: unexpected argument '%s'", c->argv[c->at]);
     ash_i_outf(c, "%s\n", r);

@@ -12,7 +12,7 @@ acuens/sh is a POSIX shell with the everyday Bash additions and nearly seventy t
   `ash_i_fork`, a second context; the directory is `sh->cwd`; programs start in `ash_i_spawn` alone.
 - **acuens/pack is the only dependency** and stays outside: `deps.lock` pins it, `./build.sh deps` checks it.
   Never copy Deflate, Zstandard, CRC-32 or BLAKE3 here; call `apack_*`. It must also build with `-DASH_NO_PACK`.
-- **System calls live in `src/ash_os.c` only** (signals and the terminal in the CLI). Memory goes through
+- **System calls live in `src/ash_os.c` only** (signals and the terminal of the line editor in the CLI). Memory goes through
   `ash_i_alloc`, which tests can make fail; no global variable that changes.
 - **Global symbols are `ash_*` (public) or `ash_i_*`**; the archive has no `main`.
 - **Bash and GNU are the specification.** What a tool prints, its messages and status are those of the reference

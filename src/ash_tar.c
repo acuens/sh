@@ -102,13 +102,13 @@ static void close_all(void *p) {
 #endif
 }
 static void steps(const tar *t, size_t bytes) {
-    if (ash_i_tick(t->c->sh, 1) || ash_i_spend(t->c->sh, bytes)) ash_i_quit(t->c, 1);
+    ash_i_xtick(t->c, 1);
+    ash_i_xspend(t->c, bytes);
 }
 static const char *shown(tar *t, const char *s) { /* good for this one and the next */
-    ASH_TABLE(char) C[] = "\a\b\t\n\v\f\r\\", E[] = "abtnvfr\\";
     ash_buf *b;
     size_t n = strlen(s), i;
-    const char *p, *q;
+    const char *p;
     uint32_t cp;
     int k, bad = 0;
     for (p = s, i = 0; i < n && !bad; i++) bad = (uint8_t)p[i] < 32 || p[i] == '\\' || (uint8_t)p[i] > 126;
@@ -116,8 +116,8 @@ static const char *shown(tar *t, const char *s) { /* good for this one and the n
     b = &t->shown[t->side ^= 1], b->n = 0;
     for (; n; s += k, n -= (size_t)k) {
         k = ash_i_utf8(s, n, &cp);
-        if (k && cp && cp < 128 && (q = strchr(C, (int)cp)) != NULL) {
-            ash_i_putc(b, '\\'), ash_i_putc(b, E[q - C]);
+        if (k && ((cp >= '\a' && cp <= '\r') || cp == '\\')) {
+            ash_i_putc(b, '\\'), ash_i_putc(b, cp == '\\' ? '\\' : ASH_LETTERS[cp - '\a']);
         } else if (!k || cp < 32 || (cp > 126 && cp < 160)) {
             if (!k) k = 1;
             for (i = 0; i < (size_t)k; i++) ash_i_fmt(b, "\\%c%c%c", '0' + ((uint8_t)s[i] >> 6), '0' + ((uint8_t)s[i] >> 3 & 7), '0' + (s[i] & 7));
@@ -439,14 +439,15 @@ static int block(tar *t, uint8_t *h) { /* 1; 0: zeros; -1: the end, or not a who
     return 0;
 }
 static int adds_up(const uint8_t *h) { /* the checksum is the one of its bytes, unsigned or signed */
-    int i, is = 0, plain = 0, sign = 0;
+    const char *p;
+    int i, is, plain = 0, sign = 0;
     for (i = 0; i < BLOCK; i++) {
         const int in = i >= 148 && i < 156 ? ' ' : h[i];
         plain += in, sign += (int8_t)in;
     }
     for (i = 148; i < 156 && h[i] == ' '; i++) {
     }
-    for (; i < 156 && (h[i] & 0xf8) == '0'; i++) is = is * 8 + h[i] - '0';
+    p = (const char *)h + i, is = (int)ash_i_digits(&p, (size_t)(156 - i), 8);
     return is == plain || is == sign;
 }
 static int next(tar *t) { /* the header of the next member: 1, or 0 */
@@ -1561,7 +1562,7 @@ int ash_i_bi_unzip_(ash_call *c) {
         for (p = c->argv[j]; *c->argv[j] == '-' && *p && *p != 'd'; p++) z->quiet += *p == 'q';
     c->bad = MISUSED;
     z->o = ash_i_opts(c, "onqlpjd:", "");
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (sh->fam->flags & (ASH_RESTRICTED | ASH_SANDBOX) && !(z->o & (U_l | U_p))) {
         ash_i_warn(sh, "unzip: %e", E_RESTRICTED);
         return 126;

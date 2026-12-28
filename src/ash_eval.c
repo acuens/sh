@@ -1243,7 +1243,7 @@ int ash_i_finish(ash_shell *sh, int wait) {
             if (ash_i_run_trap(sh, T_EXIT)) st = sh->status;
         }
     }
-    for (j = sh->jobs; wait && j; j = j->next) { /* threads end with the process; programs do not */
+    for (j = sh->fam->ended_by ? NULL : sh->jobs; wait && j; j = j->next) { /* threads end with the process; programs do not */
         ash_i_lock(&j->m);
         while (!j->done && !j->external && !ash_i_stopped(sh)) ash_i_wait(&j->c, &j->m);
         ash_i_unlock(&j->m);

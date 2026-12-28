@@ -43,25 +43,25 @@ int ash_i_class(const char *name, size_t n, uint32_t c) {
     return i < 0 ? -1 : (ash_i_kind(c) & MASK[i]) != 0;
 }
 
+int ash_i_letter(int c) {
+    ASH_TABLE(char) L[] = ASH_LETTERS;
+    const char *const p = c ? strchr(L, c) : NULL;
+    return p ? (int)(p - L) + '\a' : 0;
+}
+unsigned ash_i_digit(int c) { return (unsigned)(IS_DIGIT(c) ? c - '0' : IS_ALPHA(c) ? (c | 32) - 'a' + 10 : 99); }
+uint64_t ash_i_digits(const char **s, size_t n, unsigned base) {
+    uint64_t v = 0;
+    for (; n && ash_i_digit(**s) < base; n--, ++*s) v = v * base + ash_i_digit(**s);
+    return v;
+}
 uint32_t ash_i_escape(const char **s, const char *e, int *plain) {
-    ASH_TABLE(char) FROM[] = "abfnrtv", TO[] = "\a\b\f\n\r\t\v";
-    const int ch = (uint8_t)**s, base = ch == 'x' ? 16 : 8;
-    const char *const p = ch ? strchr(FROM, ch) : NULL, *q = *s + (ch == 'x'), *const from = q;
-    uint32_t v = 0;
+    const int ch = (uint8_t)**s, hex = ch == 'x';
+    const char *q = *s + hex, *const from = q;
+    uint32_t v = (uint32_t)ash_i_letter(ch);
     *plain = 0;
-    if (p) {
-        ++*s;
-        return (uint8_t)TO[p - FROM];
-    }
-    for (; q < e && q - from < (base == 8 ? 3 : 2) && ash_i_class("xdigit", 6, (uint8_t)*q) > 0; q++) {
-        const uint32_t d = (uint32_t)(IS_DIGIT(*q) ? *q - '0' : (*q & 15) + 9);
-        if (d >= (uint32_t)base) break;
-        v = v * (uint32_t)base + d;
-    }
-    if (q > from) {
-        *s = q, v &= 255;
-        return v < 128 ? v : ASH_BAD_CHAR + v;
-    }
+    if (v) return ++*s, v;
+    v = (uint32_t)ash_i_digits(&q, (size_t)MIN(e - q, 3 - hex), hex ? 16 : 8) & 255;
+    if (q > from) return *s = q, v < 128 ? v : ASH_BAD_CHAR + v;
     *plain = 1;
     return ash_i_char(s, e);
 }

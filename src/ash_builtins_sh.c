@@ -83,7 +83,7 @@ FN(source) {
     ash_i_opts(c, "^", "");
     if (!c->argc) c->bad = 2, ash_i_misuse(c, "filename argument required");
     name = c->argv[0], full = strchr(name, '/') ? NULL : on_path(c, ash_i_get(sh, "PATH"), name, 0); /* a script need not be executable to be found */
-    full = ash_i_xdup(c, full ? full : name, strlen(full ? full : name)), name = ash_i_xdup(c, name, strlen(name));
+    full = ash_i_xcopy(c, full ? full : name), name = ash_i_xcopy(c, name);
     if (c->argc > 1 && !(par = ash_i_params(c->argv + 1, c->argc - 1))) ash_i_xoom(c);
     if (ash_i_push(sh, "source", name)) {
         ash_i_params_unref(par);
@@ -439,7 +439,7 @@ FN(cd) {
     if (c->argc && !say && !ash_i_is_abs(to) && *to != '.') full = on_path(c, ash_i_get(sh, "CDPATH"), to, 1), say = full != NULL;
     if (!full) full = to;
     if (o & 2) e = ash_i_realpath(sh, full, 0, b), full = ash_i_xstr(c, b);
-    old = ash_i_xdup(c, sh->cwd, strlen(sh->cwd));
+    old = ash_i_xcopy(c, sh->cwd);
     if (!e) e = ash_i_chdir(sh, full);
     if (e) return ash_i_err_line(c, "%s: %e", to, e);
     if (say) ash_i_outf(c, "%s\n", sh->cwd);
@@ -477,20 +477,22 @@ FN(umask) {
 /* ------------------------------------------------------------------ read */
 
 /* Bytes up to delim (-1: none) or `max` of them (0: no limit) into b, and not one more taken from f: whoever reads it
- * next, another program even, goes on right behind. 1: found; 0: the end came first; 2: too late; -E_*. */
+ * next, another program even, goes on right behind. raw: 1 leaves \\ as it is; more: `how` for ash_i_quiet, twice.
+ * 1: found; 0: the end came first; 2: too late; -E_*. */
 int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t until, int raw, ash_buf *b) {
+    const size_t console = ASH_WIN && IS_TTY(f) ? 3 : 0; /* what a character may take there */
     char t[4096];
     int esc = 0, more = 1;
     while (more) {
         size_t want = sizeof t, i, got = 0;
         ptrdiff_t n;
         ash_os os;
-        while (until && !ash_i_ready(f)) {
-            if (ash_i_mono() >= until) return 2;
+        while ((until || raw > 5) && !ash_i_ready(f)) { /* Ctrl+C does not end a wait for one key of a console */
+            if (until && ash_i_mono() >= until) return 2;
             if (ash_i_stopped(sh)) return -E_INTR;
             ash_i_sleep(sh, 2000000);
         }
-        if (max && max < want) want = max;
+        if (max && max < want) want = max | console;
         if (ash_i_is_pipe(f, &os)) {
             if (ash_i_os_peek(os, t, want, &got) || !got) got = 1, *t = (char)delim;
             for (want = 0; want < got && (uint8_t)t[want] != delim; want++) {
@@ -501,14 +503,18 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         if (n <= 0) return (int)n;
         if (ash_i_spend(sh, (size_t)n + 256)) return -E_INTR; /* it may be one byte at a time */
         for (i = 0; more && i < (size_t)n; i++) {
-            const char ch = t[i];
+            char ch = t[i];
+            if (console && ch == '\r') { /* \r\n is what ends a line there, \r what the key says */
+                if (raw < 6) continue;
+                ch = '\n';
+            }
             if (!esc && (uint8_t)ch == delim) {
                 more = 0;
                 continue;
             }
             if (esc && ch == '\n') b->n--; /* a line that goes on */
             else ash_i_putc(b, ch);
-            esc = !raw && !esc && ch == '\\';
+            esc = !(raw & 1) && !esc && ch == '\\';
             if (max && !--max) more = 0;
         }
         if (ash_i_unread(f, t + i, (size_t)n - i)) return -E_NOMEM;
@@ -523,7 +529,8 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
 FN(read) {
     ash_shell *const sh = c->sh;
     const char *ifs = ash_i_get(sh, "IFS");
-    const int raw = opts(c, "^rsed:p:a:t:u:n:N:") & 1, n = c->argc;
+    const unsigned o = opts(c, "^rsed:p:a:t:u:n:N:");
+    const int raw = o & 1, n = c->argc;
     const char *const arr = c->oa[2], *const count = c->oa[6] ? c->oa[6] : c->oa[5];
     const int delim = c->oa[6] ? -1 : c->oa[0] ? (uint8_t)*c->oa[0] : '\n';
     int64_t max = 0, wait = 0, fd = 0;
@@ -531,23 +538,27 @@ FN(read) {
     char *s, *a, *e, **list = NULL;
     size_t k;
     ash_file *f;
-    int i, r;
+    int i, r, how;
     if (c->oa[3] && !ash_i_duration(c->oa[3], &wait)) ash_i_fail(c, "%s: invalid timeout specification", c->oa[3]);
     if (count && (!ash_i_int(count, &max) || max < 0)) ash_i_fail(c, "%s: invalid number", count);
     if (c->oa[4] && (!ash_i_int(c->oa[4], &fd) || fd > 9)) fd = -1;
     for (i = 0; i < n; i++) is_name(c, c->argv[i]);
     if (arr) is_name(c, arr);
     if (fd < 0 || !(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
-    if (c->oa[1] && IS_TTY(f) && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
     if (c->oa[3] && !wait) return !ash_i_ready(f);
-    r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw, b);
+    how = !IS_TTY(f) ? 0 : (int)(o & 2) | (max || delim != '\n');
+    r = how ? -ash_i_quiet(f, how) : 0;
+    if (!r) { /* from here on nothing leaves without giving it back */
+        if (c->oa[1] && IS_TTY(f) && sh->fd[2]) (void)ash_i_write(sh, sh->fd[2], c->oa[1], strlen(c->oa[1]));
+        r = ash_i_read_to(sh, f, delim, (size_t)max, wait ? ash_i_until(wait) : 0, raw | how << 1, b);
+        if (how) (void)ash_i_quiet(f, r == -E_INTR ? -4 : 0);
+    }
     if (r < 0 && r != -E_INTR) ash_i_fail(c, "read error: %l: %e", fd, -r);
     for (e = s = ash_i_xdup(c, ash_i_str(b), b->n), k = 0; k < b->n; k++) /* no NULs in variables */
         if (s[k]) *e++ = s[k];
-    if (ASH_WIN && delim == '\n' && e > s && e[-1] == '\r' && r == 1 && IS_TTY(f)) e--;
     *e = 0;
     r = r == 1 ? 0 : r == 2 ? 142 : r ? 130 : 1;
-    ifs = ifs ? ash_i_xdup(c, ifs, strlen(ifs)) : " \t\n"; /* a copy: IFS may be what is read */
+    ifs = ifs ? ash_i_xcopy(c, ifs) : " \t\n"; /* a copy: IFS may be what is read */
     if (c->oa[6] || (!n && !arr)) { /* all of it, not split */
         for (a = e = s; *a; *e++ = *a++) a += ESC(a);
         *e = 0;
@@ -557,9 +568,9 @@ FN(read) {
     }
     while (WS(*s)) s++;
     for (i = 0; arr ? *s != 0 : i < n; i++) {
-        char *const start = s, *o = s, *end;
-        while (*s && !SEP(*s)) s += ESC(s), *o++ = *s++; /* one word, its backslashes taken off */
-        end = o;
+        char *const start = s, *to = s, *end;
+        while (*s && !SEP(*s)) s += ESC(s), *to++ = *s++; /* one word, its backslashes taken off */
+        end = to;
         if (*s) {
             const int ws = WS(*s);
             char *next = s + 1;
@@ -571,8 +582,8 @@ FN(read) {
                 for (next = s; *next;) {
                     const int esc = ESC(next);
                     next += esc;
-                    *o++ = *next++;
-                    if (esc || !WS(o[-1])) end = o;
+                    *to++ = *next++;
+                    if (esc || !WS(to[-1])) end = to;
                 }
             s = next;
         }
@@ -856,7 +867,7 @@ int ash_i_to_num(const char *s, int64_t *v) {
         if ((s[1] | 32) == 'x') base = 16, s += 2;
     }
     for (;; s++, any = 1) {
-        d = IS_DIGIT(*s) ? (unsigned)(*s - '0') : IS_ALPHA(*s) ? ((unsigned)*s | 32) - 'a' + 10 : 99;
+        d = ash_i_digit(*s);
         if (d >= base) break;
         over |= r > (UINT64_MAX - d) / base;
         r = r * base + d;
@@ -924,20 +935,9 @@ static int format(ash_call *c, ash_buf *o, const char *f, ash_buf *b) {
         int how = 0, bad;
         int64_t width, prec = -1, v = 0;
         size_t n, k;
-        if (*f == '\\' && f[1]) { /* one escape, as long as it is */
-            if (f[1] == 'c') return 1;
-            k = 2;
-            if (f[1] == 'x' || (f[1] | 32) == 'u')
-                for (n = f[1] == 'x' ? 4 : f[1] == 'u' ? 6 : 10; k < n && (IS_DIGIT(f[k]) || ((unsigned)f[k] | 32) - 'a' < 6u);) k++;
-            else if (f[1] >= '0' && f[1] <= '7')
-                while (k < 4 && f[k] >= '0' && f[k] <= '7') k++;
-            ash_i_ansi(o, f, k, 'p');
-            f += k;
-            continue;
-        }
         if (*f != '%' || *++f == '%') {
-            n = strcspn(f + 1, "\\%") + 1;
-            ash_i_put(o, f, n);
+            for (n = *f == '%'; f[n] && f[n] != '%'; n++) n += f[n] == '\\' && f[n + 1];
+            if (ash_i_ansi(o, f, n, 'p')) return 1;
             f += n;
             continue;
         }

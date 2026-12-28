@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define ASH_VERSION "1.1.0"
+#define ASH_VERSION "1.1.1"
 #define ASH_SCHEMA "acuens-sh/1"
 #define ASH_NTS ((size_t)-1) /* a length: the text ends at its NUL */
 

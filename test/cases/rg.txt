@@ -38,6 +38,9 @@ export MSYS2_ARG_CONV_EXCL='*'; rg() { command rg -N --sort path --path-separato
 export MSYS2_ARG_CONV_EXCL='*'; rg() { command rg -N --sort path --path-separator / --color never "$@"; }; printf 'caf\303\251\nXYZ\na-b\nb\\\n\303\251\303\250\n' >f
 for p in 'f\x{e9}' '\u00e9' '[\u{e9}]' 'é{2}' 'é+$' '[é]è' '[^é]$' '\\' '\\$' '\-' 'a\-b' '[\-]' '(?<n>X)YZ' '(?P<n>X)(?<m>Y)' '(?<_1>b)' '(?<é>b)' '(?<a.b[0]>b)' '(?<n>é)' '(?i)É'; do echo "$p"; rg -o -e "$p" f; echo $?; done
 printf 'XYZ\ncaf\n' >p; rg -f p f; printf '(?<a>XYZ)\n(?<b>caf)\n' >p; rg -f p f; echo $?; printf 'X\\\\\nb\\\\' >p; rg -f p f; echo $?
+### rg letters behind a backslash [need=rg]
+export MSYS2_ARG_CONV_EXCL='*'; rg() { command rg -n --color never "$@"; }; printf 'header\ncat\nfun\noff\nverb\ncab\nx\r\ny\tz\n\f\v\a\n' >f
+for p in '\r' '\r$' '\t' '\f' '\v' '\a' '[\r]' '[\t]' '[^\r\t]z' '\x0d' '\x{9}' '\u0009' '(\t|\r)' '\f\v\a$' 'r\r?$'; do echo "$p"; rg -e "$p" f; echo $?; rg -c -e "$p" f; done
 ### rg patterns that break off [need=rg noerr]
 export MSYS2_ARG_CONV_EXCL='*'; rg() { command rg -N --sort path --path-separator / --color never "$@"; }; printf 'caf\303\251\nXYZ\n>XYZ)\na\\\n' >f
 for p in '\' 'a\' '\\\' '[\' '[a\' '(?<a' '(?<' '(?P<' '(?<>b)' '(?<1>b)' '(?<a b>c)' '(?<a-b>c)' '(?<a(b)>)' '(?' '(?P' '\x' '\x{' '\x{}' '\x{d800}' '\x4' '\u12' '\u{110000}' '\é\'; do rg -e "$p" f; echo $?; done

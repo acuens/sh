@@ -62,6 +62,11 @@
 "err": "",
 "status": 0
 },
+"awk: awk characters of the grammar behind a backslash": {
+"out": "1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 0 1 0 1 0\n1 1 1 0 1 1\n1 1 0 1 0 1 0 1 0 1 0 1 0\n",
+"err": "",
+"status": 0
+},
 "awk: awk conversions": {
 "out": "3.14159 3.14159\n3.14 3.14159\n3.14 3.14\n17 17 1 0.3\n0.3\n2 2\n1000000 123456789 -5 0.0001 1e-05\n",
 "err": "",
@@ -70,6 +75,21 @@
 "awk: awk errors": {
 "out": "2\n2\n2\n2\n2\n2\n2\n2\n2\nfine\n0\n2\n2\n2\n2\n2\n",
 "err": "awk: line 1: missing ) near }\nawk: line 2: missing } near end of file\nawk: line 1: extra '}'\nawk: line 1: syntax error at or near end of line\nawk: line 2: function f never defined\nawk: line 1: illegal reference to variable x\nawk: line 1: redefinition of f\nawk: line 1: runaway string constant \"abc } ...\nawk: line 1: runaway regular expression /abc } ...\nawk: cannot open \"nosuch\" (No such file or directory)\nawk: line 1: regular expression compile failed (missing ')')\n(\nawk: line 1: a is duplicated in argument list\nawk: line 1: return outside function body\nawk: line 1: syntax error at or near ,\nawk: line 1: syntax error at or near }\n",
+"status": 0
+},
+"awk: awk escapes in a pattern, as gawk has them too": {
+"out": "1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n1 0 1 2 2 1 4\n0 0 1 4 2 1 3\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n0 0 1 4 2 1 3\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n1 0 1 2 2 1 6\n0 0 1 4 2 1 3\n1 0 1 2 2 1 5\n1 0 1 2 2 1 5\n1 0 1 2 2 1 5\n1 0 1 2 2 1 5\n1 0 1 2 2 1 5\n0 0 1 4 2 1 3\nb\nr\n",
+"err": "",
+"status": 0
+},
+"awk: awk escapes in a pattern, in brackets and outside": {
+"out": "1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 0 0 1 1 1 0 1 0 1 0 0 0 1 1\n1 1 1 1 1\n1 0 1 1 0 1 1 1 0 1 0 1 1 0 0 1 1\n0 1 0 1 0\n",
+"err": "",
+"status": 0
+},
+"awk: awk escapes wherever a pattern goes": {
+"out": "/\\r/$\n1ar<>tb^Mnf\\rx$\n2ar<>tb<>nf\\rx$\n3 3 1 1 0$\n3 ar nf\\rx$\n\"\\r\"$\n1ar<>tb^Mnf\\rx$\n2ar<>tb<>nf\\rx$\n3 3 1 1 0$\n3 ar nf\\rx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\r7$\n$\n\"\\\\r\"$\n1ar<>tb^Mnf\\rx$\n2ar<>tb<>nf\\rx$\n3 3 1 1 0$\n3 ar nf\\rx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\r7$\n$\n\"\\\\\\\\r\"$\n1ar^Mtb^Mnf<>x$\n1ar^Mtb^Mnf<>x$\n9 9 2 1 0$\n2 ar^Mtb^Mnf x$\n2 1r2t3f4n5^M6$\n1 1r2t3f4n5^M6$\n2 7$\n$\n2 1r2t3f4n5$\n2$\n/\\t/$\n1ar<>tb^Inf\\tx$\n2ar<>tb<>nf\\tx$\n3 3 1 1 0$\n3 ar nf\\tx$\n\"\\t\"$\n1ar<>tb^Inf\\tx$\n2ar<>tb<>nf\\tx$\n3 3 1 1 0$\n3 ar nf\\tx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\t7$\n$\n\"\\\\t\"$\n1ar<>tb^Inf\\tx$\n2ar<>tb<>nf\\tx$\n3 3 1 1 0$\n3 ar nf\\tx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\t7$\n$\n\"\\\\\\\\t\"$\n1ar^Itb^Inf<>x$\n1ar^Itb^Inf<>x$\n9 9 2 1 0$\n2 ar^Itb^Inf x$\n2 1r2t3f4n5^I6$\n1 1r2t3f4n5^I6$\n2 7$\n$\n2 1r2t3f4n5$\n2$\n/\\f/$\n1ar<>tb^Lnf\\fx$\n2ar<>tb<>nf\\fx$\n3 3 1 1 0$\n3 ar nf\\fx$\n\"\\f\"$\n1ar<>tb^Lnf\\fx$\n2ar<>tb<>nf\\fx$\n3 3 1 1 0$\n3 ar nf\\fx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\f7$\n$\n\"\\\\f\"$\n1ar<>tb^Lnf\\fx$\n2ar<>tb<>nf\\fx$\n3 3 1 1 0$\n3 ar nf\\fx$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\f7$\n$\n\"\\\\\\\\f\"$\n1ar^Ltb^Lnf<>x$\n1ar^Ltb^Lnf<>x$\n9 9 2 1 0$\n2 ar^Ltb^Lnf x$\n2 1r2t3f4n5^L6$\n1 1r2t3f4n5^L6$\n2 7$\n$\n2 1r2t3f4n5$\n2$\n/\\n/$\n1ar<>tb$\nnf\\nx$\n2ar<>tb<>nf\\nx$\n3 3 1 1 0$\n3 ar nf\\nx$\n\"\\n\"$\n1ar<>tb$\nnf\\nx$\n2ar<>tb<>nf\\nx$\n3 3 1 1 0$\n3 ar nf\\nx$\n1 1r2t3f4n5$\n1 6\\n7$\n1 1r2t3f4n5$\n2 6\\n7$\n\"\\\\n\"$\n1ar<>tb$\nnf\\nx$\n2ar<>tb<>nf\\nx$\n3 3 1 1 0$\n3 ar nf\\nx$\n1 1r2t3f4n5$\n1 6\\n7$\n1 1r2t3f4n5$\n2 6\\n7$\n\"\\\\\\\\n\"$\n1ar$\ntb$\nnf<>x$\n1ar$\ntb$\nnf<>x$\n9 9 2 1 0$\n2 ar$\ntb$\nnf x$\n1 1r2t3f4n5$\n2 6$\n1 1r2t3f4n5$\n6$\n2 7$\n$\n1 1r2t3f4n5$\n1 6$\n2$\n/\\015/$\n1ar<>tb^Mnf\\015x$\n2ar<>tb<>nf\\015x$\n3 3 1 1 0$\n3 ar nf\\015x$\n\"\\015\"$\n1ar<>tb^Mnf\\015x$\n2ar<>tb<>nf\\015x$\n3 3 1 1 0$\n3 ar nf\\015x$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\0157$\n$\n\"\\\\015\"$\n1ar<>tb^Mnf\\015x$\n2ar<>tb<>nf\\015x$\n3 3 1 1 0$\n3 ar nf\\015x$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\0157$\n$\n\"\\\\\\\\015\"$\n1ar^Mtb^Mnf<>x$\n1ar^Mtb^Mnf<>x$\n9 9 4 1 0$\n2 ar^Mtb^Mnf x$\n2 1r2t3f4n5^M6$\n1 1r2t3f4n5^M6$\n2 7$\n$\n2 1r2t3f4n5$\n2$\n/\\x09/$\n1ar<>tb^Inf\\x09x$\n2ar<>tb<>nf\\x09x$\n3 3 1 1 0$\n3 ar nf\\x09x$\n\"\\x09\"$\n1ar<>tb^Inf\\x09x$\n2ar<>tb<>nf\\x09x$\n3 3 1 1 0$\n3 ar nf\\x09x$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\x097$\n$\n\"\\\\x09\"$\n1ar<>tb^Inf\\x09x$\n2ar<>tb<>nf\\x09x$\n3 3 1 1 0$\n3 ar nf\\x09x$\n2 1r2t3f4n5$\n1 1r2t3f4n5$\n2 6\\x097$\n$\n\"\\\\\\\\x09\"$\n1ar^Itb^Inf<>x$\n1ar^Itb^Inf<>x$\n9 9 4 1 0$\n2 ar^Itb^Inf x$\n2 1r2t3f4n5^I6$\n1 1r2t3f4n5^I6$\n2 7$\n$\n2 1r2t3f4n5$\n2$\n",
+"err": "",
 "status": 0
 },
 "awk: awk fields": {
@@ -112,6 +132,11 @@
 "err": "",
 "status": 0
 },
+"awk: awk patterns that end too soon": {
+"out": "1 ab\\\n1 ab/\n0 1 1 2 b\n1 0 1 0 0 0 1 0 1 0 1 0 1\n",
+"err": "",
+"status": 0
+},
 "awk: awk pipes": {
 "out": "two\nthree\none\ndone\nhi\nb 2\n6\nagain again\n0\nto cat\nafter\n3 0\nfrom the shell\n0\nbefore in\nafter\na\nb\nc\nout\nunset\nnoeol\n-1\nx\n",
 "err": "",
@@ -129,6 +154,11 @@
 },
 "awk: awk ranges one by one": {
 "out": "3\n4\n5\n\nsame 2\nsame 12\n\na2\na3\nb3\na4\nb4\nb5\n\n4\n5\n3\n",
+"err": "",
+"status": 0
+},
+"awk: awk reads the headers of a response": {
+"out": "server=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\nserver=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\nserver=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\nserver=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\nserver=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\nserver=cloudflare$\ncontent-type=text/header; r$\netag=\"tar\"$\nx-or=r $\nx-empty=$\nnone=\n7\ncloudflare text/header; r \"tar\"\n1 HTTP/1.1 200 OK=\n2 Server=cloudflare\n3 Content-Type=text/header; r\nserver: body^M$\nr^M$\n$\nheader\n",
 "err": "",
 "status": 0
 },
@@ -454,6 +484,11 @@
 },
 "rg: rg json": {
 "out": "{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"a.txt\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"banana\\n\"},\"line_number\":2,\"absolute_offset\":6,\"submatches\":[{\"match\":{\"text\":\"an\"},\"start\":1,\"end\":3},{\"match\":{\"text\":\"an\"},\"start\":3,\"end\":5}]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"Banana split\\n\"},\"line_number\":5,\"absolute_offset\":30,\"submatches\":[{\"match\":{\"text\":\"an\"},\"start\":1,\"end\":3},{\"match\":{\"text\":\"an\"},\"start\":3,\"end\":5}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"a.txt\"}}}\n{\"type\":\"context\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"apple pie\\n\"},\"line_number\":4,\"absolute_offset\":20,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"lines\":{\"text\":\"Banana split\\n\"},\"line_number\":5,\"absolute_offset\":30,\"submatches\":[{\"match\":{\"text\":\"split\"},\"start\":7,\"end\":12}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"a.txt\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"<stdin>\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"a\\\"\\\\\\t\\u0001\\r\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[{\"match\":{\"text\":\"\\\"\"},\"start\":1,\"end\":2}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"binary_offset\":null\n{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"noeol\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"one\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"two\\n\"},\"line_number\":2,\"absolute_offset\":4,\"submatches\":[]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"noeol\"},\"lines\":{\"text\":\"three\"},\"line_number\":3,\"absolute_offset\":8,\"submatches\":[]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"noeol\"},\"binary_offset\":null\n",
+"err": "",
+"status": 0
+},
+"rg: rg letters behind a backslash": {
+"out": "\\r\n7:x\r\n0\n1\n\\r$\n7:x\r\n0\n1\n\\t\n8:y\tz\n0\n1\n\\f\n9:\f\u000b\u0007\n0\n1\n\\v\n9:\f\u000b\u0007\n0\n1\n\\a\n9:\f\u000b\u0007\n0\n1\n[\\r]\n7:x\r\n0\n1\n[\\t]\n8:y\tz\n0\n1\n[^\\r\\t]z\n1\n\\x0d\n7:x\r\n0\n1\n\\x{9}\n8:y\tz\n0\n1\n\\u0009\n8:y\tz\n0\n1\n(\\t|\\r)\n7:x\r\n8:y\tz\n0\n2\n\\f\\v\\a$\n9:\f\u000b\u0007\n0\n1\nr\\r?$\n1:header\n0\n1\n",
 "err": "",
 "status": 0
 },
@@ -1047,6 +1082,11 @@
 "err": "",
 "status": 0
 },
+"shell: read -s where there is no terminal": {
+"out": "0 <one>\n0 <two>\n0 <thr>\n0 <ee f>\n0 1 <our>\n0 <  five  >\n0 <sixseven>\n1 <eight>\n1 <>\n1 <k v>\n0 <here>\n0 <a>\n0 <late>\n< all >\n0 <three>\n142 <>\nl1 l2\n1 <>\nl1\n",
+"err": "",
+"status": 0
+},
 "shell: read from script stdin": {
 "out": "1 one\ntwo\nthree\n1 \n",
 "err": "",
@@ -1104,6 +1144,11 @@
 },
 "shell: regex match": {
 "out": "abc123 abc 123 3\noo\n1 0\nsp\nlit\nnolit\n2\n01\n<>\n",
+"err": "",
+"status": 0
+},
+"shell: regex match of letters behind a backslash": {
+"out": "1 1 1 1 0 1 1 1 1 \n1 1 1 1 1 0 1 1 1 \n1 1 1 1 1 1 0 1 1 \n1 1 1 1 1 1 1 0 1 \n1 1 1 1 0 1 1 1 0 \n1 1 1 1 1 0 1 1 0 \n1 1 1 1 0 1 1 1 1 \n1\n0\n0\n0\n0\n",
 "err": "",
 "status": 0
 },
@@ -1789,6 +1834,11 @@
 },
 "tools: sed addresses": {
 "out": "banana\nthree\napple\ncherry\napple pie\nBanana split\napple\nBanana split\napple\ncherry\napple pie\nBanana split\nbanana\ncherry\napple pie\napple\napple\ncherry\napple pie\nBanana split\nApple\nbanana\ncherry\nApple pie\nBAnana split\n1\n4\n7\n10\n4\n8\n2\n3\n4\n3\n4\n5\n2\n9\n3\n4\n5\n3\n",
+"err": "",
+"status": 0
+},
+"tools: sed and grep letters behind a backslash": {
+"out": "== \\r$$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\n7$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\ny^Iz$\n^L^K^G$\n== \\t$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\n8$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\n^L^K^G$\n== \\n$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\n== \\f$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n<>^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n<>^K^G$\n9$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n== \\v$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L<>^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L<>^G$\n9$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n== \\a$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K<>$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K<>$\n9$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n== [\\r]$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\n7$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\ny^Iz$\n^L^K^G$\n== [\\t]$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\n8$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\n^L^K^G$\n== [\\n]$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny^Iz$\n^L^K^G$\n== \\x0d$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\n7$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\ny^Iz$\n^L^K^G$\n== \\o015$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\n7$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\ny^Iz$\n^L^K^G$\n== \\d013$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx<>$\ny^Iz$\n^L^K^G$\n7$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\ny^Iz$\n^L^K^G$\n== \\x09$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\ny<>z$\n^L^K^G$\n8$\nheader$\ncat$\nfun$\noff$\nverb$\ncab$\nx^M$\n^L^K^G$\n== \\r$$\n1:header$\n1:header$\n== \\t$\n2:cat$\n2:cat$\n== \\n$\n3:fun$\n3:fun$\n== \\f$\n3:fun$\n4:off$\n3:fun$\n4:off$\n== \\v$\n5:verb$\n5:verb$\n== \\a$\n1:header$\n2:cat$\n6:cab$\n1:header$\n2:cat$\n6:cab$\n== [\\r]$\n1:header$\n5:verb$\n1:header$\n5:verb$\n== [\\t]$\n2:cat$\n2:cat$\n== [\\n]$\n3:fun$\n3:fun$\nc^M^L^K^Gt===^I$\n^I$\n^M$\nheader r$\n",
 "err": "",
 "status": 0
 },

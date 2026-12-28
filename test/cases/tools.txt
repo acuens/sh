@@ -36,6 +36,10 @@ sed -i 's/apple/pear/' a.txt; cat a.txt; sed -i.bak 1d noeol; cat noeol; echo; c
 echo a | sed 's/a/x\ty\nz/'; echo a | sed 'a\  lead'; echo a | sed '1a\
   one\
   two'; echo a | sed -e 'i\' -e '  x'; echo 'a.b*c' | sed 's/\./-/;s/\*/+/'; echo 'a/b' | sed 's/\//|/'; echo 'tab	x' | sed 's/\t/T/'; echo ab | sed 's/a/\&/;s/b/\\/'; echo 'a&b' | sed 's/&/and/'; echo hello | sed 's/l\+/L/;s/\(.\)$/<\1>/'; echo 'a b' | sed 's/\s/_/;s/\w$/W/'; echo hello world | sed 's/\w\+/\u&/g;s/o/\U&x\E&/'; echo 'x=1' | sed "s/=.*/=$(echo 2)/"
+### sed and grep letters behind a backslash
+printf 'header\ncat\nfun\noff\nverb\ncab\nx\r\ny\tz\n\f\v\a\n' >e; for p in '\r$' '\t' '\n' '\f' '\v' '\a' '[\r]' '[\t]' '[\n]' '\x0d' '\o015' '\d013' '\x09'; do echo "== $p"; sed "s/$p/<>/" e; sed -E "s/($p)+/<>/g" e; sed -n "\\|$p|=" e; sed -n "/$p/!p" e; done | cat -A
+for p in '\r$' '\t' '\n' '\f' '\v' '\a' '[\r]' '[\t]' '[\n]'; do echo "== $p"; grep -n "$p" e; grep -nE "($p)+" e; done 2>/dev/null | cat -A
+echo 'cat=t' | sed 's/t/\t/2; s/a/\r\f\v\a/; s/=/\x3d\o075\d061/' | cat -A; echo 'tnr' | sed 'y/tnr/\t\n\r/' | cat -A; printf 'header r\r\n' | sed 's/[ \t\r]*$//' | cat -A
 ### sed errors
 sed k a.txt; echo $?; sed s/a/b a.txt; echo $?; sed s/a/b/k a.txt; echo $?; sed '{p' a.txt; echo $?; sed 'p}' a.txt; echo $?; sed 'b nolabel' a.txt; echo $?; sed 's/a/\1/' a.txt; echo $?; sed '1,p' a.txt; echo $?; sed '/a' a.txt; echo $?; sed 'y/ab/c/' a.txt; echo $?; sed 's/a\(/b/' a.txt; echo $?; sed '0p' a.txt; echo $?; sed 'p x' a.txt; echo $?; sed '//p' a.txt; echo $?; sed 's/a/b/;s/x/y' a.txt; echo $?; sed 'r' a.txt; echo $?
 ### sed scripts in parts [noerr]

@@ -91,7 +91,7 @@ static void *take(jq *j, size_t n) {
     return p;
 }
 static void spend(jq *j, size_t n) {
-    if (ash_i_spend(j->c->sh, n)) ash_i_quit(j->c, 1);
+    ash_i_xspend(j->c, n);
 }
 static const char *plain(jq *j, const char *s, size_t n) { /* with a NUL: behind a text there may be more of another one */
     ash_buf *const b = j->tmp;
@@ -558,14 +558,9 @@ static val sweep(jq *j, val v, uint32_t own) { /* less what is GONE, which only 
 
 static val bad(jq *j, const char *why) { return j->why = why, (val)NULL; }
 static uint32_t hex(const char **s, const char *e) { /* four digits; or more than any character */
-    uint32_t c = 0;
-    int k;
-    for (k = 0; k < 4; k++, ++*s) {
-        const int x = *s < e ? **s : 0, d = IS_DIGIT(x) ? x - '0' : IS_ALPHA(x) ? (x | 32) - 'a' + 10 : 16;
-        if (d > 15) return UINT32_MAX;
-        c = c << 4 | (uint32_t)d;
-    }
-    return c;
+    const char *const from = *s;
+    const uint32_t c = (uint32_t)ash_i_digits(s, (size_t)MIN(e - from, 4), 16);
+    return *s - from < 4 ? UINT32_MAX : c;
 }
 /* The bytes of a string. What is not UTF-8 becomes U+FFFD. json: with escapes, 2: of a program; NULL then: j->why */
 static val string(jq *j, const char *s, size_t n, int json) {
@@ -1318,7 +1313,7 @@ static val test(jq *j, val v, val re, val flags) {
         if (!j->re) refuse(j, "Regex failure: \1", text(j, why));
     }
     k = ash_i_re_exec(j->re, TEXT(v), v->n, 0, NULL);
-    if (ash_i_tick(j->c->sh, ash_i_re_cost(j->re))) ash_i_quit(j->c, 1);
+    ash_i_xtick(j->c, ash_i_re_cost(j->re));
     if (k < 0) ash_i_xoom(j->c);
     return truth(k);
 }
@@ -1489,7 +1484,7 @@ static void emit(jq *j, val v) {
     if (j->tty) ash_i_flush(c);
 }
 static void beat(jq *j) {
-    if (!(++j->step & 7) && ash_i_tick(j->c->sh, 1)) ash_i_quit(j->c, 1);
+    if (!(++j->step & 7)) ash_i_xtick(j->c, 1);
     if (j->held > j->limit) collect(j);
 }
 

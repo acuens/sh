@@ -115,7 +115,7 @@ static void check(sums *k) { /* the list c->in */
         say = shown(c, name, 1);
         for (i = 0; i < 64 && TO_LOWER(hash[i]) == k->hex[i]; i++) {
         }
-        if (e) ash_i_err(c, "%s: %e", say, e), unread++;
+        if (e) ash_i_err_at(c, say, e), unread++;
         else i < 64 ? bad++ : good++;
         if (!(o & STATUS) && (e || i < 64 || !(o & QUIET))) ash_i_outf(c, "%s: %s\n", say, e ? "FAILED open or read" : i < 64 ? "FAILED" : "OK");
     }
@@ -146,7 +146,7 @@ static int checksums(ash_call *c, int kind) {
     for (i = 0; i < MAX(c->argc, 1); i++) {
         const char *const f = c->argc ? c->argv[i] : "-", *const name = o & Z ? f : shown(c, f, 0);
         if ((e = digest(s, f)) != 0) {
-            ash_i_err(c, "%s: %e", f, e);
+            ash_i_err_at(c, f, e);
             continue;
         }
         if (name != f) ash_i_outc(c, '\\');
@@ -217,7 +217,7 @@ static int pump(job *j, ash_file *f, uint32_t mtime, const char *name) {
             if (!f) ash_i_out(c, j->out, made);
             else if ((k = ash_i_write(c->sh, f, j->out, made)) != 0) return k;
         }
-        if (ash_i_tick(c->sh, 1 + (unsigned)(made >> 14))) ash_i_quit(c, 1);
+        ash_i_xtick(c, 1 + (unsigned)(made >> 14));
     }
     return e < 0 ? e : 0;
 }
@@ -233,7 +233,7 @@ static void say(job *j, const char *name, int e) {
     ash_call *const c = j->c;
     const char *why = apack_strerror(e);
     if (e > 0) {
-        ash_i_err(c, "%s: %e", name, e);
+        ash_i_err_at(c, name, e);
         return;
     }
     if (j->zstd) {
@@ -263,7 +263,7 @@ static void one(job *j, const char *path) {
         e = ash_i_stat(sh, path, 1, &st);
         if (e == E_NOENT && dec && !j->zstd) path = ash_i_xfmt(c, "%s%s", path, j->suffix), e = ash_i_stat(sh, path, 1, &st); /* gunzip x: x.gz */
         if (e) {
-            ash_i_err(c, "%s: %e", path, e);
+            ash_i_err_at(c, path, e);
             return;
         }
         if (st.type == 'd') {
@@ -294,7 +294,7 @@ static void one(job *j, const char *path) {
     }
     if (!to && !dec && !(o & Z_f) && sh->fd[1] && IS_TTY(sh->fd[1])) ash_i_die(c, "compressed data not written to a terminal. Use -f to force compression.");
     if ((e = ash_i_in_open(c, &c->in, path)) != 0) {
-        ash_i_err(c, "%s: %e", path, e);
+        ash_i_err_at(c, path, e);
         return;
     }
     if (to && !(w = ash_i_new_open(c, to, st.mode & 0777))) return;
@@ -306,7 +306,7 @@ static void one(job *j, const char *path) {
                 ash_i_out(c, c->in.buf, c->in.n);
                 c->in.at = c->in.n;
             } while (ash_i_fill(&c->in));
-            if (c->in.err) ash_i_err(c, "%s: %e", path, c->in.err);
+            if (c->in.err) ash_i_err_at(c, path, c->in.err);
             return;
         }
     }
@@ -318,7 +318,7 @@ static void one(job *j, const char *path) {
         ash_i_new_done(c, w);
         if (w->tmp) return;
         if (!std) ash_i_utimes(sh, to, st.atime, st.mtime);
-        if (!std && !(o & Z_k) && (e = ash_i_unlink(sh, path)) != 0) ash_i_err(c, "%s: %e", path, e);
+        if (!std && !(o & Z_k) && (e = ash_i_unlink(sh, path)) != 0) ash_i_err_at(c, path, e);
     }
 }
 static int each(job *j) {

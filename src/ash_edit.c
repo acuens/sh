@@ -276,7 +276,7 @@ FN(history) {
             e->fresh = 0, e->kept = 0;
             ash_i_unlock(&e->m);
         }
-        if (path && (i = (size_t)store(sh, path, b)) != 0) ash_i_err(c, "%s: %e", path, (int)i);
+        if (path && (i = (size_t)store(sh, path, b)) != 0) ash_i_err_at(c, path, (int)i);
         return c->st;
     }
     if (c->argc > 1) return ash_i_err_line(c, "too many arguments");
@@ -335,7 +335,7 @@ static int places_load(ash_shell *sh, const char *path, places *p, int64_t now) 
         if (!q) q = end;
         for (i = 0; i < 2; i++) {
             const char *const from = s;
-            for (; IS_DIGIT(*s) && s - from < 15; s++) v[i] = v[i] * 10 + *s - '0';
+            v[i] = (int64_t)ash_i_digits(&s, 15, 10);
             ok &= s > from && *s == '\t';
             if (ok) s++;
         }
@@ -426,7 +426,7 @@ FN(z) {
             if (!ash_i_stat(sh, p->v[i]->path, 1, &st) && st.type == 'd') p->v[k++] = p->v[i];
         if (k == p->n) return 0;
         p->n = k;
-        if ((j = places_store(sh, path, p)) != 0) ash_i_err(c, "%s: %e", path, j);
+        if ((j = places_store(sh, path, p)) != 0) ash_i_err_at(c, path, j);
         return c->st;
     }
     for (j = 0; j < c->argc; j++) {
@@ -445,7 +445,7 @@ FN(z) {
     if (b->err) ash_i_xoom(c);
     if (to) {
         char cd[] = "cd", dash[] = "--", *v[4];
-        v[0] = cd, v[1] = dash, v[2] = ash_i_xdup(c, to, strlen(to)), v[3] = NULL;
+        v[0] = cd, v[1] = dash, v[2] = ash_i_xcopy(c, to), v[3] = NULL;
         return ash_i_command(sh, 3, v, 1);
     }
     return o || !c->argc || here ? 0 : ash_i_err(c, "no directory for it");

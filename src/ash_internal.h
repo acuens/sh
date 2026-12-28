@@ -206,6 +206,7 @@ typedef struct ash_file {
     ash_cond c;
     uint8_t part[4]; /* Windows, a terminal: the beginning of a character */
     uint8_t part_n;
+    uint8_t quiet; /* Windows, a terminal: `how` of ash_i_quiet */
 } ash_file;
 
 #define IS_TTY(f) A_GET(&(f)->tty) /* without the lock; so is kind */
@@ -466,6 +467,8 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     ash_io io;
     int64_t t0;
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
+    ash_mutex quiet_m;    /* held by the one `read` that has changed a terminal, which was as in `was` */
+    uint64_t was[16];
 };
 
 enum { O_ERREXIT = 1, O_NOUNSET = 2, O_XTRACE = 4, O_PIPEFAIL = 8, O_NOGLOB = 16, O_NOEXEC = 32, O_NOCLOBBER = 64, O_ALLEXPORT = 128, O_VERBOSE = 256 };
@@ -625,6 +628,10 @@ ptrdiff_t ash_i_match_part(ash_shell *sh, const char *pat, const char *s, size_t
 int ash_i_has_glob(ash_shell *sh, const char *pat);
 int ash_i_glob(ash_shell *sh, const char *pat, ash_list *l); /* matches appended; how many, or -1 */
 void ash_i_unescape(char *pat);
+#define ASH_LETTERS "abtnvfr"            /* that mean \a and what comes after it, up to \r */
+int ash_i_letter(int c);                 /* what one of these means; or 0 */
+unsigned ash_i_digit(int c);             /* 0-9 a-z A-Z as in any base; or 99 */
+uint64_t ash_i_digits(const char **s, size_t n, unsigned base); /* at most n of them; modulo 2^64 */
 uint32_t ash_i_escape(const char **s, const char *e, int *plain); /* awk: what is behind a \\ ; *plain: only the character itself */
 uint32_t ash_i_lower(uint32_t c);
 uint32_t ash_i_upper(uint32_t c);
@@ -744,14 +751,18 @@ const ash_host_bi *ash_i_host_builtin(ash_shell *sh, const char *name);
 
 /* These end the call: they do not return. */
 ASH_NORETURN void ash_i_quit(ash_call *c, int st);
+void ash_i_xtick(ash_call *c, unsigned n); /* ash_i_tick, ash_i_spend; and the end when sh is stopped */
+void ash_i_xspend(ash_call *c, size_t n);
 ASH_NORETURN void ash_i_xoom(ash_call *c); /* out of memory */
 ASH_NORETURN void ash_i_die(ash_call *c, const char *fmt, ...);    /* "name: ...", the status c->bad */
 ASH_NORETURN void ash_i_fail(ash_call *c, const char *fmt, ...);   /* the same behind "file: line 3: ", for the shell's own */
 ASH_NORETURN void ash_i_misuse(ash_call *c, const char *fmt, ...); /* the same (fmt may be NULL), then where the help is */
+void ash_i_operands(ash_call *c); /* there are some, or that is misuse */
 /* And these when they fail: the ones with an x, input and output. */
 void ash_i_later(ash_call *c, void (*fn)(void *), void *p); /* fn(p) when the call ends, however it does */
 void *ash_i_xnew(ash_call *c, size_t n); /* zeroed, good to the end of the command */
 char *ash_i_xdup(ash_call *c, const char *s, size_t n);
+char *ash_i_xcopy(ash_call *c, const char *s);
 char *ash_i_xfmt(ash_call *c, const char *fmt, ...);
 ash_buf *ash_i_xbuf(ash_call *c); /* freed at the end of the call */
 char *ash_i_xstr(ash_call *c, ash_buf *b);
@@ -760,6 +771,7 @@ uint64_t ash_i_xsize(ash_call *c, const char *s, const char *what); /* a number 
 ash_file *ash_i_xopen(ash_call *c, const char *path, int how); /* NULL: a message was given */
 
 int ash_i_err(ash_call *c, const char *fmt, ...); /* "name: ...", newline added; always c->bad */
+int ash_i_err_at(ash_call *c, const char *what, int e); /* "name: what: No such file or directory" */
 int ash_i_err_line(ash_call *c, const char *fmt, ...); /* the same behind "file: line 3: ", for the shell's own */
 
 /* what is formatted goes to c->out; ash_i_more, ash_i_line, ash_i_fill and ash_i_out pass it on when it is a lot */
@@ -876,6 +888,10 @@ int ash_i_os_fstat(ash_file *f, ash_stat *st);
 int ash_i_ready(ash_file *f); /* a read would not wait */
 int ash_i_is_pipe(ash_file *f, ash_os *os); /* of the system, with nothing given back; no more can be */
 int ash_i_os_ready(ash_file *f);
+/* A terminal for one `read` at a time, which gives it back whatever happens. how: 2 shows nothing of what is typed, | 1 has
+ * it before a line is complete (Windows: only with 2); 0: as it was before; -4: that, and what was typed and not read is
+ * gone, so that half a password does not turn up at the next prompt. 0 or E_*, then there is nothing to give back */
+int ash_i_quiet(ash_file *f, int how);
 unsigned ash_i_umask(int set); /* of the process; negative: only tells it */
 int ash_i_std(int i, ash_os *h);
 int ash_i_random(void *p, size_t n);

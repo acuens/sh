@@ -666,8 +666,7 @@ failed: /* it ends the line, and a script under set -e */
 /* ------------------------------------------------------------------ quoting, escapes */
 
 void ash_i_quote(ash_buf *b, const char *s, int how) {
-    ASH_TABLE(char) E[] = "\a\b\t\n\v\f\r\033", L[] = "abtnvfrE";
-    const char *p, *q;
+    const char *p;
     int meta = !*s, odd = 0;
     for (p = s; *p; p++) {
         odd |= (uint8_t)*p < 32 || *p == 127;
@@ -681,7 +680,7 @@ void ash_i_quote(ash_buf *b, const char *s, int how) {
     if (how > 1 && how != '\\') ash_i_putc(b, how == '"' ? '"' : '\'');
     for (p = s; *p; p++) {
         if (how == '$' && ((uint8_t)*p < 32 || *p == 127)) {
-            if ((q = strchr(E, *p)) != NULL) ash_i_fmt(b, "\\%c", L[q - E]);
+            if ((*p >= '\a' && *p <= '\r') || *p == 27) ash_i_fmt(b, "\\%c", *p == 27 ? 'E' : ASH_LETTERS[*p - '\a']);
             else ash_i_fmt(b, "\\%03o", (unsigned)*p);
             continue;
         }
@@ -693,13 +692,10 @@ void ash_i_quote(ash_buf *b, const char *s, int how) {
     if (how > 1 && how != '\\') ash_i_putc(b, how == '"' ? '"' : '\'');
 }
 
-static int hex(int c) { return IS_DIGIT(c) ? c - '0' : ((unsigned)c | 32) - 'a' < 6u ? (c | 32) - 'a' + 10 : -1; }
-
 int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode) {
     size_t i = 0;
     while (i < n) {
-        int c = s[i++], k, max;
-        uint32_t v = 0;
+        int c = s[i++];
         const char *e;
         ASH_TABLE(char) FROM[] = "abeEfnrtv\\", TO[] = "\a\b\033\033\f\n\r\t\v\\";
         if (c != '\\' || i >= n) {
@@ -711,27 +707,25 @@ int ash_i_ansi(ash_buf *b, const char *s, size_t n, int mode) {
             ash_i_putc(b, TO[e - FROM]);
         } else if ((c == '\'' || c == '"' || c == '?') && mode != 'e' && mode != 'b') {
             ash_i_putc(b, c);
-        } else if (c == 'c' && (mode == 'e' || mode == 'b')) {
+        } else if (c == 'c' && mode != '$') {
             return 1;
         } else if (c == 'c' && mode == '$' && i < n) {
             c = s[i++];
             ash_i_putc(b, c == '?' ? 127 : TO_UPPER(c) & 31);
-        } else if (c >= '0' && c <= '7' && (mode != 'e' || c == '0')) {
-            if ((mode == 'e' || mode == 'b') && c == '0') max = 3; /* \0nnn */
-            else max = 2, v = (uint32_t)(c - '0');
-            for (; max && i < n && s[i] >= '0' && s[i] <= '7'; max--) v = v * 8 + (uint32_t)(s[i++] - '0');
-            ash_i_putc(b, (int)(v & 255));
-        } else if (c == 'x' || c == 'u' || c == 'U') {
-            max = c == 'x' ? 2 : c == 'u' ? 4 : 8;
-            for (k = 0; k < max && i < n && hex(s[i]) >= 0; k++) v = v * 16 + (uint32_t)hex(s[i++]);
-            if (!k) {
+        } else if (c == 'x' || c == 'u' || c == 'U' || (c >= '0' && c <= '7' && (mode != 'e' || c == '0'))) {
+            const size_t most = c == 'u' ? 4 : c == 'U' ? 8 : c == 'x' ? 2 : 3;
+            uint32_t v;
+            if (c <= '7' && (c != '0' || (mode != 'e' && mode != 'b'))) i--; /* there it is \0nnn */
+            e = s + i, v = (uint32_t)ash_i_digits(&e, MIN(n - i, most), c <= '7' ? 8 : 16);
+            if (c > '7' && e == s + i) {
                 ash_i_putc(b, '\\');
                 ash_i_putc(b, c);
-            } else if (c == 'x') {
+            } else if (most < 4) {
                 ash_i_putc(b, (int)(v & 255));
             } else {
                 ash_i_put_char(b, v > 0x10ffff ? 0xfffd : v);
             }
+            i = (size_t)(e - s);
         } else {
             ash_i_putc(b, '\\');
             ash_i_putc(b, c);

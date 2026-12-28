@@ -94,12 +94,17 @@ interrupted at every point where it can be.
 `ash_edit.c` asks for a key, shows bytes, asks for the size and switches to raw keys: `ash_term`. The program gives it the real one
 (console events and VT input on Windows, `poll` and `SIGWINCH` elsewhere), `test/test_term.h` one that is a grid in memory, which
 is compared with what a screen should look like after every few keys; the fuzzer one that sends anything. So the
-library holds the editor and still touches no terminal.
+library holds the editor and still touches no terminal, except for a `read` in a script.
 
 Each key changes the line, then the whole block of rows is laid out anew in memory (columns of East Asian characters and emoji
 counted) and sent in one write. No control character from outside, the name of a file, an old line, a branch, gets to
 the terminal; what a prompt shows of them is not expanded. Between two lines the terminal is as it was before, since a program that is
 started expects that, and only the bytes of the one line are taken from it.
+
+`read` on a terminal is another matter: the editor has no part in it, nor has the history. With `-s`, or when it does not want a whole
+line, `ash_i_quiet` sets the terminal and gives it back before anything else happens: `read` has one way out, and errors, traps
+and the end of the script come behind it. While it is changed that `read` holds `quiet_m`, so a second one waits; the program, when a signal
+ends it, tells the others to stop and takes the lock before the process goes, for a terminal outlives it.
 
 Aliases are put into the text while it is read, as POSIX describes it: the lexer goes on in the text of the alias, remembers which are open, and
 the line numbers stay those of the file: all that an alias stands for is on the line of its name, however many it has itself.
@@ -108,7 +113,8 @@ the line numbers stay those of the file: all that an alias stands for is on the 
 
 `awk` is translated in one pass into instructions for a machine with a stack of values; a jump knows how far it goes,
 a loop its `break`s through a list in the instructions themselves. Texts are counted; everything is on one list and
-given back at the end, whichever way it ends. A record is split when a field is asked for. `exp`, `log`, `sin` and the
+given back at the end, whichever way it ends. A record is split when a field is asked for. In a pattern `escaped` makes
+characters of `\r`, `\015` and the like before the engine sees it, which reads a `\` as `grep` does: for that, `sed` and `[[ =~ ]]` it is another language. `exp`, `log`, `sin` and the
 like are series written here, so there is no libm and every system prints the same digits.
 
 `jq` has results that come one by one from anywhere in an expression. What is still to be done with one is a chain of
@@ -173,11 +179,11 @@ of loops: each was measured. Speed comes from algorithms and from not starting p
 
 | Part | What it does |
 | --- | --- |
-| `test/cases/*.txt` | 392 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
-| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, texts that end where their length says, restricted shells, arguments, shells side by side, what threads share while they are stopped, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
+| `test/cases/*.txt` | 402 scripts; on Linux run by Bash (56 of them by dash as well), ripgrep, jq and gawk where they are there, and compared, elsewhere compared with `expected.json`, which holds what the references did on Debian 13 |
+| `test/test_sh.c` | the API, limits, hostile input, cancelling at any moment, closing while threads wait or cannot be started, values at the edge, texts that end where their length says, restricted shells, `read -s` on a real terminal of its own, arguments, shells side by side, what threads share while they are stopped, steps that run out, failing allocations; under ASan, UBSan, LSan, TSan |
 | `test/embed_test.c` | the public header and the archives alone |
 | `test/test_term.h` | part of it: the line editor on a terminal in memory, start-up files, `--exec-json` |
-| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |
+| `test/cli_test.py` | the program from outside: options, arguments both ways, signals, a pseudo terminal, `read -s` on one, a portable root, `--exec-json`, the installers of uv and Bun offline; two compilers, the same bytes |
 | `test/interop_parity.py` | gzip, zstd, tar, zip, hashes, text tools and `diff` against other implementations |
 | `test/fuzz_entry.c` | scripts, aliases, patterns, sed, awk, jq, archives, keys for the editor and `--exec-json` for a coverage-guided fuzzer, in a sandbox |
 | `test/audit.py` | size, imports, symbols, sources, the lock, workflows, privacy |

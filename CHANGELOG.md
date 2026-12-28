@@ -2,6 +2,21 @@
 
 All notable user-facing changes to this project are documented here.
 
+## v1.1.1
+
+- Fixed: **`read -s` showed what was typed.** On a terminal, the console of Windows included, nothing of it is seen any more,
+  whatever stands next to it (`-r -p -n -N -t -d -a -u`), and the terminal is as it was before however `read` ends: a line, the end
+  of the input, a timeout, ^C, `ash_cancel`, an error; also when a trap runs. A terminal that cannot be made silent is an
+  error, and nothing is read from it. What was typed when `read` is interrupted is gone; it does not turn up at the next prompt.
+- Fixed: **`awk` took a letter behind a `\` in a pattern for the letter itself**, so that `sub(/\r$/, "")` made `heade` of
+  `header`. `\t \r \n \f \v \a \b`, `\015` and `\x0d` are characters now, in brackets and outside, in `/.../` and in a string
+  (`"\\r$"`), wherever a pattern goes: `~ !~ sub gsub match split FS RS -F`. `\b` was the edge of a word there and `\1` an
+  error; a `\` that ends a pattern stands for itself.
+- Fixed: `read -n`, `-N` and `-d` on a terminal come back as soon as they have what they want, without Enter (on
+  Windows only with `-s`). There `-n` and `-N` said `Invalid argument`, and `-t` did not end once half a line was typed.
+- Fixed: ^C at a `read` on Windows let the script run its next command before it ended. A script that ^C or `kill` ends while it
+  waits for a job of built-in commands does not wait for that job any more.
+
 ## v1.1.0
 
 - **Six more tools**: `rg` (ripgrep), `jq`, `awk`, `tar`, `unzip` and `clear`, written here like the others; `ls`, `grep` and `diff`

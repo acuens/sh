@@ -47,6 +47,10 @@ static const char *const SCRIPT[] = {
     "tar -xOf - --strip-components=1 --exclude=\"$1\"",
     "unzip -l - | tail -n 3; unzip -p \"$1\"",
     "unzip -p - | sha256sum",
+    /* what is behind a \\ in a pattern of awk */
+    "awk \"BEGIN { FS = \\\"[$1]\\\"; RS = \\\"$1\\\" } { n = gsub(/$1/, \\\"<&>\\\"); print n, NF, sub(\\\"$1\\\", \\\"$1\\\"), match(\\$0, /[$1]($1)+/), split(\\$0, a, /[^$1]/) } \\$0 !~ \\\"[$1]\\\" || /$1$/\"",
+    /* read */
+    "read -s $1; echo \"$? $REPLY\"; read -rs -p \"$1\" -n 3 -t 9 a b; echo \"<$a|$b>\"; IFS=$1 read -s -a c -d \"$2\"; echo \"${c[@]}\"; read -sN 2 d; read -s -t 0 && read -s e; read -s f <<<\"$1\"; echo \"$d$e$f\"",
 };
 
 /* a terminal: every key is there at once, or only when it is waited for */

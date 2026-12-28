@@ -36,7 +36,7 @@ int ash_i_dir_list(ash_call *c, const char *path, ash_ent ***out, size_t *count)
     ash_i_dir_close(d);
     *count = n;
     if (e || ash_i_sort((void **)v, n, by_name, NULL)) ash_i_xoom(c);
-    if (ash_i_tick(c->sh, 1 + (unsigned)(n / 64))) ash_i_quit(c, 1);
+    ash_i_xtick(c, 1 + (unsigned)(n / 64));
     return 0;
 }
 void ash_i_push_name(ash_buf *b, const char *name) {
@@ -478,7 +478,7 @@ static size_t parent(const char *p) { /* length of the name without its last par
 FN(rmdir) {
     const unsigned o = ash_i_opts(c, "pv\1", "parents=p,verbose=v,ignore-fail-on-non-empty=\1");
     int i, e;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     for (i = 0; i < c->argc; i++) {
         char *const p = c->argv[i];
         size_t n = 1;
@@ -495,7 +495,7 @@ FN(mkdir) {
     const unsigned o = ash_i_opts(c, "pvm:", "parents=p,verbose=v,mode=m");
     unsigned mode = 0777;
     int i, e;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (c->oa[0] && ash_i_mode(c->oa[0], 0777, 1, c->sh->mask, &mode)) ash_i_die(c, "invalid mode '%s'", c->oa[0]);
     for (i = 0; i < c->argc; i++) {
         char *const p = c->argv[i], *q = p + (o & 1 ? ash_i_root_len(p) : strlen(p));
@@ -604,7 +604,7 @@ static void copy_one(void *ctx, const ash_ent *x) { /* c->path to k->to, below w
             goto out;
         }
         if (o & C_v) ash_i_outf(c, "'%s' -> '%s'\n", from, to);
-        if (!k->have_top) k->have_top = !ash_i_stat(sh, to, 1, &k->top), k->from0 = ash_i_xdup(c, from, strlen(from)), k->to0 = ash_i_xdup(c, to, strlen(to));
+        if (!k->have_top) k->have_top = !ash_i_stat(sh, to, 1, &k->top), k->from0 = ash_i_xcopy(c, from), k->to0 = ash_i_xcopy(c, to);
         c->st = 0;
         if ((e = ash_i_each(c, &s, copy_one, k)) != 0) ash_i_err(c, "cannot access '%s': %e", c->path->p, e);
         c->st |= st;
@@ -821,7 +821,7 @@ FN(chmod) {
         else stop = 1;
     }
     c->argc = k;
-    if (!k) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (k < 2) ash_i_misuse(c, "missing operand after '%s'", c->argv[0]);
     if (ash_i_mode(c->oa[0] = c->argv[0], 0, 0, 0, &mode)) ash_i_misuse(c, "invalid mode: '%s'", c->argv[0]);
     c->argv++, c->argc--;
@@ -853,7 +853,7 @@ static void stat_fmt(ash_call *c, const char *f, const char *name, const ash_sta
         }
         for (f++; *f == '-' || *f == '0'; f++) {
         }
-        while (IS_DIGIT(*f) && width < 1000) width = width * 10 + *f++ - '0';
+        width = (int)ash_i_digits(&f, 4, 10);
         if (!*f) return;
         v->n = 0;
         switch (*f) {
@@ -906,7 +906,7 @@ FN(stat) {
         ash_i_ansi(b, c->oa[1], strlen(c->oa[1]), 'p');
         f = ash_i_xstr(c, b);
     }
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     for (i = 0; i < c->argc; i++) {
         if ((e = ash_i_stat(c->sh, c->argv[i], c->o & 1, &s)) != 0) ash_i_err(c, "cannot statx '%s': %e", c->argv[i], e);
         else stat_fmt(c, f, c->argv[i], &s);
@@ -946,13 +946,13 @@ static int names(ash_call *c, unsigned o, int link) { /* o: e, m, q, z; s: links
     ash_buf *const b = ash_i_xbuf(c);
     const int how = o & 1 ? 0 : o & 2 ? 2 : 1;
     int i, e;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     for (i = 0; i < c->argc; i++) {
         const char *const p = c->argv[i];
         b->n = 0;
         e = link ? ash_i_readlink(c->sh, p, b) : o & 16 ? ash_i_absolute(c->sh, p, b) : ash_i_realpath(c->sh, p, how, b);
         if (e) {
-            if (!(o & 4)) ash_i_err(c, "%s: %e", p, e);
+            if (!(o & 4)) ash_i_err_at(c, p, e);
             c->st = 1;
             continue;
         }
@@ -969,7 +969,7 @@ FN(readlink) {
 FN(dirname) {
     const int z = ash_i_opts(c, "^z", "zero=z") ? 0 : '\n';
     int i;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     for (i = 0; i < c->argc; i++) {
         const size_t n = parent(c->argv[i]);
         ash_i_out(c, n ? c->argv[i] : ".", n ? n : 1);
@@ -981,7 +981,7 @@ FN(basename) {
     const unsigned o = ash_i_opts(c, "^as:z", "multiple=a,suffix=s,zero=z");
     const char *suffix = c->oa[0];
     int i;
-    if (!c->argc) ash_i_misuse(c, "missing operand");
+    ash_i_operands(c);
     if (!(o & 3)) {
         if (c->argc > 2) ash_i_misuse(c, "extra operand '%s'", c->argv[2]);
         if (c->argc > 1) suffix = c->argv[--c->argc];

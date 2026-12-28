@@ -44,6 +44,7 @@ export local declare alias shopt getopts jobs kill wait z history ...`).
 | Topic | Not there, or different |
 | --- | --- |
 | Language | aliases are expanded in scripts too, as POSIX and dash do (Bash: after `shopt -s expand_aliases`), `$(...)` is read as a whole before an alias in it is; no associative arrays, extglob, `mapfile`, `coproc`, `select`, `ulimit`; messages say `line N:` as Bash does; `PS4` has no prompt escapes (`\w`), it is expanded (`$LINENO`) |
+| `read` | in the console of Windows `-n`, `-N` and `-d` wait for Enter unless `-s` is there as well |
 | `sed` | no `e` command; error positions always say `-e expression #1` |
 | `find` | no `-printf`, `-xtype`, `-atime`, `-ctime`; `-exec`, `-delete`, `-prune`, `-perm`, `-mtime`, `-newer` are there |
 | `sort` | no `-g`, `-M`, `-d`, `-i`; order is by bytes, as with `LC_ALL=C` |
@@ -55,7 +56,7 @@ export local declare alias shopt getopts jobs kill wait z history ...`).
 | `tr` | bytes; `cut -c`, `wc -m`, patterns and `${#x}` count UTF-8 characters |
 | `rg` | line numbers only in a terminal or with more than one file (`-n` always); one thread, names in order; no `-P -U -r -z -M -b --stats --vimgrep --iglob --passthru`; no `\p{..}`, set operations, `(?i)` only in front; no global gitignore, UTF-16 is not converted |
 | `jq` | the language with `def`, `reduce`, `foreach`, `\|=`, `path`, `del`, `@csv` and its like, `test`; no `match capture scan sub gsub splits`, `walk`, `until`, `while`, `nth`, `setpath`, `indices`, `trim`, `explode`, `@base64d`, dates, mathematics beyond `floor ceil round`, `label`, `import`, patterns behind `as` (only `$x`), `--args --slurpfile --rawfile --stream --indent -a`; NaN, `01` and half a surrogate pair in the input are errors (5); 64 levels |
-| `awk` | POSIX with UTF-8, `**`, `nextfile`, `fflush`, `delete a`, `RS` as a pattern, `length(a)`; no `gensub`, `strftime`, `systime`, third argument of `match`, `PROCINFO`; too few arguments for `printf` and a division by zero end it (2); functions 64 calls deep; `for (k in a)` in no order; `exp log sin cos atan2 ^` are written here, off in the last digits of 17 |
+| `awk` | POSIX with UTF-8, `**`, `nextfile`, `fflush`, `delete a`, `RS` as a pattern, `length(a)`; patterns have `\t \r \015 \x0d`, `\w \s \< \>`, no `\y`, no back-references; no `gensub`, `strftime`, `systime`, third argument of `match`, `PROCINFO`; too few arguments for `printf` and a division by zero end it (2); functions 64 calls deep; `for (k in a)` in no order; `exp log sin cos atan2 ^` are written here, off in the last digits of 17 |
 | `tar` | ustar, PAX where it is needed; members in order of name; reads GNU long names, gzip and zstd by themselves; no `-r -u -j -J --sort --owner --format`, sparse files or volumes; devices are not made |
 | `unzip` | `-o -n -q -d -l -p -j`; Store, Deflate, Zstandard, ZIP64; no passwords, `-x`, `-t` |
 | `tar`, `unzip` | names with `..`, `\` or `C:` and links that lead outside are refused (status 2), as is a way through a link; a leading `/` is taken off |

@@ -350,7 +350,7 @@ static void files(dif *d, int in_dir) { /* what d->f names */
     for (w = 0; w < 2; w++) {
         ash_i_bfree(f[w].text);
         if (same || f[w].gone || !(e = ash_i_read_all(c, f[w].name, f[w].text))) continue;
-        ash_i_err(c, "%s: %e", f[w].name, e);
+        ash_i_err_at(c, f[w].name, e);
         bad = 1;
     }
     if (bad) return;
@@ -391,7 +391,7 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
             else f[w].st.mtime = ash_i_now();
             f[w].st.type = 'f';
         } else if ((e = ash_i_stat(sh, name[w], 1, &f[w].st)) != 0) {
-            ash_i_err(c, "%s: %e", name[w], e);
+            ash_i_err_at(c, name[w], e);
             bad = 1;
         } else if (!bad && f[w].st.type == 'd' && ash_i_loop(d->above[w], &f[w].st)) { /* one side is enough; GNU goes on until both do */
             ash_i_err(c, "%s: recursive directory loop", name[w]);
@@ -410,7 +410,7 @@ static void pair(dif *d, const char *a, const char *b, int gone, int depth) { /*
     } else {
         for (w = 0; w < 2; w++) {
             if ((e = ash_i_into(&up[w], &d->above[w], &f[w].st, 0)) == 0 && !(gone >> w & 1)) e = ash_i_dir_list(c, name[w], &v[w], &n[w]);
-            if (e) ash_i_err(c, "%s: %e", name[w], e), bad = 1;
+            if (e) ash_i_err_at(c, name[w], e), bad = 1;
         }
         while (!bad && (i[0] < n[0] || i[1] < n[1])) {
             const int o = i[0] == n[0] ? 1 : i[1] == n[1] ? -1 : strcmp(v[0][i[0]]->name, v[1][i[1]]->name);

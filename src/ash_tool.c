@@ -25,6 +25,12 @@ void ash_i_quit(ash_call *c, int st) {
     c->st = st;
     ASH_THROW(c->env);
 }
+void ash_i_xtick(ash_call *c, unsigned n) {
+    if (ash_i_tick(c->sh, n)) ash_i_quit(c, 1);
+}
+void ash_i_xspend(ash_call *c, size_t n) {
+    if (ash_i_spend(c->sh, n)) ash_i_quit(c, 1);
+}
 void ash_i_xoom(ash_call *c) {
     ash_i_oom(c->sh);
     ash_i_quit(c, 1);
@@ -71,6 +77,7 @@ char *ash_i_xfmt(ash_call *c, const char *fmt, ...) {
     if (!s) ash_i_xoom(c);
     return s;
 }
+char *ash_i_xcopy(ash_call *c, const char *s) { return ash_i_xdup(c, s, strlen(s)); }
 static void bfree(void *b) { ash_i_bfree((ash_buf *)b); }
 ash_buf *ash_i_xbuf(ash_call *c) {
     ash_buf *b = (ash_buf *)ash_i_xnew(c, sizeof *b);
@@ -126,6 +133,7 @@ int ash_i_err(ash_call *c, const char *fmt, ...) {
     TELL(0, c->name);
     return c->st = c->bad;
 }
+int ash_i_err_at(ash_call *c, const char *what, int e) { return ash_i_err(c, "%s: %e", what, e); }
 int ash_i_err_line(ash_call *c, const char *fmt, ...) {
     ash_shell *sh = c->sh;
     ash_i_flush(c);
@@ -151,6 +159,9 @@ void ash_i_misuse(ash_call *c, const char *fmt, ...) {
     }
     ash_i_say(sh, "Try '%s --help' for more information.", c->name);
     ash_i_quit(c, c->bad);
+}
+void ash_i_operands(ash_call *c) {
+    if (!c->argc) ash_i_misuse(c, "missing operand");
 }
 
 /* ------------------------------------------------------------------ output */
@@ -365,14 +376,14 @@ int ash_i_fill(ash_in *in) {
         if (!(p = (char *)ash_i_realloc(in->buf, cap))) return in->err = E_NOMEM, 0;
         in->buf = p, in->cap = cap;
     }
-    if (ash_i_tick(c->sh, 1)) ash_i_quit(c, 1);
+    ash_i_xtick(c, 1);
     if (!ash_i_ready(in->f)) ash_i_flush(c); /* what is known is told before waiting */
     ash_i_more(c);
     n = ash_i_read(c->sh, in->f, in->buf + in->n, in->cap - in->n - 1);
     if (n < 0) return in->err = (int)-n, 0;
     in->eof = !n;
     in->n += (size_t)n;
-    if (ash_i_tick(c->sh, (unsigned)(n >> 10))) ash_i_quit(c, 1);
+    ash_i_xtick(c, (unsigned)(n >> 10));
     in->buf[in->n] = 0;
     return n > 0;
 }
@@ -415,7 +426,7 @@ static void unref(void *f) { ash_i_file_unref((ash_file *)f); }
 ash_file *ash_i_xopen(ash_call *c, const char *path, int how) {
     ash_file *f = NULL;
     const int e = ash_i_open(c->sh, path, how, 0666, &f);
-    if (e) return ash_i_err(c, "%s: %e", path, e), (ash_file *)NULL;
+    if (e) return ash_i_err_at(c, path, e), (ash_file *)NULL;
     ash_i_later(c, unref, f);
     return f;
 }
@@ -458,13 +469,13 @@ ash_new *ash_i_new_open(ash_call *c, const char *path, unsigned mode) {
             return w;
         }
     }
-    ash_i_err(c, "%s: %e", path, e);
+    ash_i_err_at(c, path, e);
     return NULL;
 }
 void ash_i_new_done(ash_call *c, ash_new *w) {
     int e;
     ash_i_file_unref(w->f);
     w->f = NULL;
-    if ((e = ash_i_rename(c->sh, w->tmp, w->path)) != 0) ash_i_err(c, "%s: %e", w->path, e);
+    if ((e = ash_i_rename(c->sh, w->tmp, w->path)) != 0) ash_i_err_at(c, w->path, e);
     else w->tmp = NULL;
 }

@@ -183,7 +183,7 @@ static int run(find *f, pred *p) {
     } else {
         v = (char **)ash_i_xnew(c, (size_t)(p->argc + 2) * sizeof *v);
         for (i = 0; i < p->argc; i++) v[i] = ash_i_replace(c, p->argv[i], "{}", name);
-        if (p->names) v[i++] = ash_i_xdup(c, name, strlen(name)); /* -execdir ... +: one at a time is allowed */
+        if (p->names) v[i++] = ash_i_xcopy(c, name); /* -execdir ... +: one at a time is allowed */
         st = ash_i_apart(c, dir, i, v, 0);
     }
     ash_i_release(&c->sh->mem, m);

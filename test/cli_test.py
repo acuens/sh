@@ -9,6 +9,7 @@ other programs, signals, the terminal.
     programs   environment, exit codes, pipes between built-ins and programs, long and foreign file names
     signals    traps, cancelled children, closed pipes (POSIX)
     terminal   the interactive shell on a pseudo terminal: editing, history, ^C, ^D, what programs find
+    hidden     read -s on a pseudo terminal: nothing of it is seen, and however it ends the terminal is as before
     root       a portable root: its environment, the start-up files, and that scripts see nothing of it
     exec_json  --exec-json: the JSON, what it keeps, --timeout and everything that was started
     installers what scripts for MSYS2 say of tool.exe; the installers of uv and Bun, offline
@@ -72,7 +73,7 @@ def write(name, text, mode=0o644):
 
 
 def options():
-    want(sh("--version"), 0, "acuens-sh 1.1.0\n", "", "--version")
+    want(sh("--version"), 0, "acuens-sh 1.1.1\n", "", "--version")
     code, out, err = sh("--help")
     check(code == 0 and "acuens-sh [" in out and "--restricted" in out and not err, "--help")
     want(sh("--nosuch"), 2, "", "no such option", "an unknown option")
@@ -223,6 +224,10 @@ def signals():
     t = time.time()
     p.terminate()
     check(p.wait(20) == -signal.SIGTERM and time.time() - t < 3, "TERM ends a pipeline: %r" % p.returncode)
+    p, t = subprocess.Popen([CLI, "-c", "sleep 30 & wait; echo never"], stdout=subprocess.PIPE, cwd=WORK), time.time()
+    time.sleep(0.2)
+    p.send_signal(signal.SIGTERM)
+    check(p.communicate(timeout=20)[0] == b"" and p.returncode == -signal.SIGTERM and time.time() - t < 3, "TERM ends one that waits for a job: %r" % p.returncode)
     p = subprocess.Popen([CLI, "-c", "yes"], stdout=subprocess.PIPE, cwd=WORK)
     p.stdout.read(100)
     p.stdout.close()
@@ -236,7 +241,7 @@ class Pty:
     """A program on a pseudo terminal: what it shows with the escape sequences taken out."""
 
     def __init__(self, args, env, cwd, cols=100, rows=30):
-        self.text, self.cv, self.ended = b"", threading.Condition(), False
+        self.text, self.all, self.cv, self.ended = b"", b"", threading.Condition(), False
         (self.start_win if WIN else self.start_posix)(args, env, cwd, cols, rows)
         self.thread = threading.Thread(target=self.reader, daemon=True)
         self.thread.start()
@@ -250,6 +255,7 @@ class Pty:
         self.pid, self.fd = pty.fork()
         if not self.pid:
             time.sleep(0.1)
+            signal.signal(signal.SIGINT, signal.SIG_DFL)  # not ignored, as it is for what a script starts with &
             os.chdir(cwd)
             os.execve(args[0], args, env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -321,6 +327,7 @@ class Pty:
                 if b"\x1b[6n" in now:
                     self.write(b"\x1b[1;1R")
                 self.text += whole.sub(b" ", now)
+                self.all += now
                 self.cv.notify_all()
 
     def until(self, what, seconds=10):
@@ -406,6 +413,9 @@ def terminal():
     t.type("echo typed ahead; sleep 0.3\recho second\r", rb"\styped ahead\s")
     t.until(rb"\ssecond\s")
     t.until(p)
+    t.type("read -r -s -p k$((3))' ' x; echo =${#x}=\r", rb"\sk3 ")
+    t.type("TopSecret123\r", rb"=12=\s")
+    t.until(p)
     t.resize(40, 20)
     t.type("echo %s\r" % ("0123456789" * 6), rb"0123456789\s")
     t.until(p)
@@ -415,10 +425,78 @@ def terminal():
     check(t.end() == 3, "the terminal: ^D ends with another status")
     with open(hist, encoding="utf-8") as f:
         lines = f.read().split("\n")
+    check(b"Secret" not in t.all and "Secret" not in "\n".join(lines), "read -s: on the terminal or in the history")
     check(lines[0] == "echo one$((1+1))" and "(exit 3)" in lines and "not this" not in lines and "for i in a b\\" in lines, "the history: %r" % lines)
 
 
 # ------------------------------------------------------------------ a portable root
+
+
+# what the terminal does with a key: ECHO, and a line at a time
+MODE = b"""import sys
+if sys.platform == "win32":
+    import ctypes
+    k, m = ctypes.windll.kernel32, ctypes.c_uint()
+    k.CreateFileW.restype = ctypes.c_void_p
+    ok = k.GetConsoleMode(ctypes.c_void_p(k.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)), ctypes.byref(m))
+    print("mode %d%d" % (m.value >> 2 & 1, m.value >> 1 & 1) if ok else "no console")
+else:
+    import os, termios
+    a = termios.tcgetattr(os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY))[3]
+    print("mode %d%d" % (bool(a & termios.ECHO), bool(a & termios.ICANON)))
+"""
+
+
+def hidden():
+    key = "TopSecret123"
+    parts = [key[i : i + 3].encode() for i in range(len(key) - 2)]
+    mode = "mode() { '%s' '%s'; }; " % (sys.executable.replace("\\", "/"), write("mode.py", MODE).replace("\\", "/"))
+    env = dict(os.environ, TERM="xterm", SELF=CLI)
+    if WIN:
+        import ctypes
+
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)  # what starts from here is to get ^C, whoever started this
+
+    def on(script, *steps):
+        """types when it is asked to; the secret is seen nowhere"""
+        t = Pty([CLI, "-c", mode + script], env, WORK)
+        for what, keys in steps:
+            t.until(what)
+            t.type(keys)
+        t.until(rb"\send\s")
+        check(not any(x in t.all for x in parts), "read -s: %s shows %r" % (script, t.all[-300:]))
+        check(t.end() == 0, "read -s: %s: another status" % script)
+        return re.sub(rb"\s+", b" ", re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)", b" ", t.all))
+
+    every = "read -r -s -p 'k1 ' a; echo; read -s -n 12 -p 'k2 ' b; echo; read -s -t 9 -N 12 -p 'k3 ' c; echo; IFS= read -rs -d q -p 'k4 ' d; echo; read -s -p 'k5 ' e </dev/tty; echo; x=$(read -s -p 'k6 ' f; echo $f); echo; "
+    got = on(every + "[ $a$b$c$d$e$x = %s ] && echo same; mode; read -p 'k7 ' g; echo \"<$g>\"; read -s -t 0.5 -p 'k8 ' h; echo \"st $? <$h>\"; mode; echo end" % (key * 6),
+             (rb"k1 ", key + "\r"), (rb"k2 ", key), (rb"k3 ", key), (rb"k4 ", key + "q"), (rb"k5 ", key + "\r"), (rb"k6 ", key + "\r"), (rb"k7 ", "seen\r"), (rb"k8 ", key))
+    check(re.search(rb" same mode 11 k7 seen <seen> k8 st 142 <> mode 11 end ", got), "read -s: %r" % got[-300:])
+    # ^C: the terminal is as before when the trap runs, when the script goes on, when it has ended
+    for how in ("-s", "-s -n 99", "-s -t 99", "-s -d q -t 99"):
+        got = on("trap 'echo trapped; mode' INT; read %s -p 'k1 ' x; echo \"st $?\"; mode; trap - INT; echo end" % how, (rb"k1 ", key[:9]), (rb"", "\x03"))
+        check(re.search(rb"trapped mode 11 .*mode 11 end ", got) and b" st 130 " in got, "read %s, ^C: %r" % (how, got[-300:]))
+    for script in ("read -s -p 'k1 ' x", "read -s -n 99 -p 'k1 ' x", "x=$(read -s -p 'k1 ' y)", "{ read -s -p 'k1 ' x; } </dev/tty & wait", "read -s -p 'k1 ' x | cat", "timeout 99 read -s -p 'k1 ' x", "(read -s -t 99 -p 'k1 ' x)"):
+        got = on("trap : INT; \"$SELF\" -c \"$1\"; echo \"st $?\"; mode; echo end".replace("$1", script.replace("$", "\\$")), (rb"k1 ", key[:9]), (rb"", "\x03"))
+        check(re.search(rb" st 130 mode 11 end ", got), "%s, ^C: %r" % (script, got[-300:]))
+    t = time.time()  # nor does it wait for a job that has not been asked
+    got = on("trap : INT; \"$SELF\" -c \"printf 'k1 '; sleep 30 & wait; echo never\"; echo \"st $?\"; echo end", (rb"k1 ", "\x03"))
+    check(b"st 130" in got and b" never " not in got and time.time() - t < 15, "sleep & wait, ^C: %r" % got[-300:])
+    if WIN:
+        return
+    import termios
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # and when it is told to end
+        t = Pty([CLI, "-c", "read -s -p 'k1 ' x"], env, WORK)
+        t.until(rb"k1 ")
+        was = termios.tcgetattr(t.fd)[3]
+        t.type(key[:9])
+        os.kill(t.pid, sig)
+        end = time.time() + 10
+        while time.time() < end and not termios.tcgetattr(t.fd)[3] & termios.ECHO:
+            time.sleep(0.01)
+        check(not was & termios.ECHO and termios.tcgetattr(t.fd)[3] & termios.ECHO, "read -s, signal %d: the terminal stays silent" % sig)
+        check(t.end() == -sig and not any(x in t.all for x in parts), "read -s, signal %d" % sig)
 
 
 def root():
@@ -911,7 +989,7 @@ def twins():
 def main():
     global CLI, CLI2, WORK
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "root": root, "exec_json": exec_json, "installers": installers, "twins": twins}
+    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "hidden": hidden, "root": root, "exec_json": exec_json, "installers": installers, "twins": twins}
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", required=True)
     ap.add_argument("--cli2")

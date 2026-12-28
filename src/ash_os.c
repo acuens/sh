@@ -35,6 +35,7 @@
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -766,7 +767,8 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     }
     hold(sh, &b, this_thread());
     if (ash_i_stopped(sh)) e = E_INTR;
-    else if (f->tty) e = read_console(f, (char *)p, n, got);
+    else if (f->tty)
+        for (e = read_console(f, (char *)p, n, got); e == E_INTR && k < 100 && !ash_i_stopped(sh); k++) nap(1000000); /* the thread that hears of a ^C comes later */
     else if (ReadFile((HANDLE)f->os, p, (DWORD)n, &k, NULL)) *got = k;
     else e = werr(GetLastError());
     CloseHandle(let_go(sh, &b));
@@ -1301,9 +1303,36 @@ int ash_i_block_pipe_signal(void *saved, int on) {
     (void)saved, (void)on;
     return 0;
 }
+int ash_i_quiet(ash_file *f, int how) {
+    ash_fam *const fam = f->fam;
+    DWORD *const was = (DWORD *)fam->was;
+    int ok;
+    typedef char fits[ENABLE_LINE_INPUT == 1 << 1 && ENABLE_ECHO_INPUT == 2 << 1 ? 1 : -1];
+    (void)sizeof(fits);
+    INPUT_RECORD r[8];
+    DWORD n;
+    if (how > 0) {
+        ash_i_lock(&fam->quiet_m);
+        *was = 0;
+        GetConsoleMode((HANDLE)f->os, was);
+    }
+    while (how < 0 && PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n) && n) ReadConsoleInputW((HANDLE)f->os, r, n, &n);
+    ok = SetConsoleMode((HANDLE)f->os, *was & ~(DWORD)(how & 2 ? how << 1 : 0));
+    f->quiet = (uint8_t)how;
+    if (how <= 0 || !ok) ash_i_unlock(&fam->quiet_m);
+    return ok ? 0 : E_IO;
+}
 int ash_i_os_ready(ash_file *f) {
-    DWORD n = 0;
-    if (f->tty) return WaitForSingleObject((HANDLE)f->os, 0) == WAIT_OBJECT_0;
+    DWORD n = 0, i;
+    if (f->tty) { /* a mouse that moves is no input, nor is a key that goes up. A line that nobody sees being typed is there when it is complete */
+        INPUT_RECORD r[128];
+        PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n);
+        for (i = 0; i < n; i++) {
+            const WCHAR c = r[i].Event.KeyEvent.uChar.UnicodeChar;
+            if (r[i].EventType == KEY_EVENT && r[i].Event.KeyEvent.bKeyDown && (f->quiet == 2 ? c == '\r' : c != 0)) return 1;
+        }
+        return n == COUNT(r);
+    }
     return !PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &n, NULL) || n;
 }
 unsigned ash_i_umask(int set) {
@@ -1952,6 +1981,23 @@ size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
 int ash_i_columns(ash_file *f) {
     struct winsize w;
     return f && A_GET(&f->kind) == F_OS && IS_TTY(f) && !ioctl((int)f->os, TIOCGWINSZ, &w) ? w.ws_col : 0;
+}
+int ash_i_quiet(ash_file *f, int how) {
+    ash_fam *const fam = f->fam;
+    struct termios *const was = (struct termios *)fam->was, m;
+    int e;
+    typedef char fits[sizeof m <= sizeof fam->was ? 1 : -1];
+    (void)sizeof(fits);
+    if (how > 0) ash_i_lock(&fam->quiet_m);
+    e = how > 0 ? tcgetattr((int)f->os, was) : 0;
+    if (how < 0) tcflush((int)f->os, TCIFLUSH);
+    m = *was;
+    if (how & 2) m.c_lflag &= ~(tcflag_t)(ECHO | ECHONL);
+    if (how & 1) m.c_lflag &= ~(tcflag_t)ICANON, m.c_cc[VMIN] = 1, m.c_cc[VTIME] = 0;
+    while (!e && (e = tcsetattr((int)f->os, TCSANOW, &m)) != 0 && errno == EINTR) e = 0;
+    if (e) e = perr(errno);
+    if (how <= 0 || e) ash_i_unlock(&fam->quiet_m);
+    return e;
 }
 int ash_i_os_ready(ash_file *f) {
     struct pollfd q;

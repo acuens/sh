@@ -78,17 +78,15 @@ static void ends(sed *s) { /* a command must be over */
     ch = next(s);
     if (ch != '\n' && ch != ';') bad(s, "extra characters after command");
 }
-static int hex(int ch) { return IS_DIGIT(ch) ? ch - '0' : IS_ALPHA(ch) ? (ch | 32) - 'a' + 10 : 99; }
 static int escape(sed *s) { /* behind a backslash: \a \f \n \r \t \v \cX \dNNN \oNNN \xHH: the byte, and s->at behind it; -1: none of these */
-    ASH_TABLE(char) F[] = "afnrtv", T[] = "\a\f\n\r\t\v";
     const char *const p = s->at, *q;
-    const int base = *p == 'd' ? 10 : *p == 'o' ? 8 : *p == 'x' ? 16 : 0;
-    int v = 0, k = 1;
+    const unsigned base = *p == 'd' ? 10 : *p == 'o' ? 8 : *p == 'x' ? 16 : 0;
+    int v = ash_i_letter((uint8_t)*p);
     if (!*p) return -1;
-    if ((q = strchr(F, *p)) != NULL) return s->at++, T[q - F];
+    if (v && *p != 'b') return s->at++, v;
     if (*p == 'c' && p[1]) return s->at += 2, TO_UPPER(p[1]) ^ 64;
-    for (; base && k < (base == 16 ? 3 : 4) && hex(p[k]) < base; k++) v = v * base + hex(p[k]);
-    return k > 1 ? s->at += k, v & 255 : -1;
+    q = p + 1, v = (int)ash_i_digits(&q, base == 16 ? 2 : 3, base) & 255;
+    return q > p + 1 ? s->at = q, v : -1;
 }
 static const char *class_end(const char *p) { /* p at [: behind its ], or NULL */
     p += p[1] == '^' ? 2 : 1;
@@ -115,7 +113,7 @@ static ash_buf *pattern(sed *s, int delim, const char *unterminated) { /* what i
         int byte;
         if (!ch) bad(s, unterminated);
         if (ch == delim) break;
-        if (ch == '[' && ash_i_spend(s->c->sh, strlen(s->at))) ash_i_quit(s->c, 1);
+        if (ch == '[') ash_i_xspend(s->c, strlen(s->at));
         if (ch == '[' && (end = class_end(s->at - 1)) != NULL) {
             ash_i_putc(b, '[');
             while (s->at < end) {
@@ -404,7 +402,7 @@ static void parse(sed *s) {
 
 static void check(sed *s, const ash_buf *b) { /* how much it has become */
     if (b->err || b->n > s->c->sh->fam->max_expand * 8) ash_i_xoom(s->c);
-    if (ash_i_tick(s->c->sh, 1 + (unsigned)(b->n >> 10))) ash_i_quit(s->c, 1);
+    ash_i_xtick(s->c, 1 + (unsigned)(b->n >> 10));
 }
 static void put(sed *s, sout *o, const char *p, size_t n) { /* as it is; at most the newline that is due before it */
     if (o->missing) ash_i_putc(o->b, s->eol), o->missing = 0;
@@ -461,7 +459,7 @@ static void close_in(sed *s) {
     c->to = NULL;
     if (e) return;
     if (s->suffix) {
-        const char *const base = ash_i_base(s->name), *to = ash_i_replace(c, ash_i_xdup(c, s->suffix, strlen(s->suffix)), "*", base);
+        const char *const base = ash_i_base(s->name), *to = ash_i_replace(c, ash_i_xcopy(c, s->suffix), "*", base);
         int k;
         if (!strchr(s->suffix, '*')) to = ash_i_xfmt(c, "%s%s", base, to);
         if (!strchr(s->suffix, '/')) to = ash_i_xfmt(c, "%s%s", ash_i_xdup(c, s->name, (size_t)(base - s->name)), to);
@@ -551,7 +549,7 @@ static int search(sed *s, ash_re *re, size_t from, ptrdiff_t *cap) {
     s->c->bad = 4;
     r = ash_i_re_exec(re, ash_i_str(s->p), s->p->n, from, cap);
     if (r < 0) ash_i_die(s->c, "the regular expression takes too long or too much memory");
-    if (ash_i_tick(s->c->sh, ash_i_re_cost(re))) ash_i_quit(s->c, 1);
+    ash_i_xtick(s->c, ash_i_re_cost(re));
     return r;
 }
 static int is(sed *s, const addr *a) {
@@ -665,18 +663,17 @@ static void do_map(sed *s, const cmd *c) {
     swap(s);
 }
 static void do_list(sed *s, int64_t wrap) {
-    ASH_TABLE(char) F[] = "\\\a\b\f\n\r\t\v", T[] = "\\abfnrtv";
     ash_buf *const b = s->acc;
     size_t i;
     int64_t col = 0;
     b->n = 0;
     for (i = 0; i < s->p->n; i++) {
         const uint8_t ch = (uint8_t)s->p->p[i];
-        const char *const q = ch ? strchr(F, ch) : NULL;
-        const int k = q ? 2 : ch >= 32 && ch < 127 ? 1 : 4;
+        const char as = ch == '\\' ? '\\' : ch >= '\a' && ch <= '\r' ? ASH_LETTERS[ch - '\a'] : 0;
+        const int k = as ? 2 : ch >= 32 && ch < 127 ? 1 : 4;
         if (wrap > 1 && col + k > wrap - 1) ash_i_puts(b, "\\\n"), col = 0;
         if (k == 4) ash_i_fmt(b, "\\%03o", (unsigned)ch);
-        else ash_i_fmt(b, k == 1 ? "%c" : "\\%c", q ? T[q - F] : ch);
+        else ash_i_fmt(b, k == 1 ? "%c" : "\\%c", as ? as : ch);
         col += k;
     }
     ash_i_puts(b, "$\n");

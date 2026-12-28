@@ -4,8 +4,10 @@
  * Built with -DASH_TRACK_ALLOC, which counts allocations and lets the nth one fail.
  *   test_sh [PART]   everything, or one part of it, in a directory it makes below the current one and removes again
  *   test_sh --argv   prints its other arguments in hexadecimal, one a line (what the test itself runs)
+ *   test_sh --console  the part `hidden` on the console it was given, into the file `console`
  *   test_sh --sleep  runs for 20 seconds; --umask prints the umask it was started with
  */
+#define _XOPEN_SOURCE 700 /* posix_openpt */
 #include "ash_internal.h"
 
 #include <stdio.h>
@@ -16,6 +18,7 @@
 #include <shellapi.h>
 #else
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -487,6 +490,259 @@ static void cancelling(void) {
     IS(run(0, "echo $(sleep 0.2; echo late) & echo now; wait", NULL), 0, "now\nlate\n");
     IS(run(0, "exec 2>&1; sleep 9 | timeout 0.02 cat & timeout 0.02 yes | sleep 0.1; yes | timeout 0.02 sort >/dev/null; echo ${PIPESTATUS[1]}; kill %1", NULL), 0, "124\n"); /* what is stopped says nothing */
 }
+
+/* ------------------------------------------------------------------ read -s: a real terminal, on which nothing is to be seen */
+
+#if ASH_WIN /* the console of a process of its own, which has no window: --console */
+#define TTY_NAME "/dev/tty"
+static HANDLE g_keys, g_screen;
+static DWORD g_was;
+static int tty_open(void) {
+    g_keys = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    g_screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    return g_keys != INVALID_HANDLE_VALUE && g_screen != INVALID_HANDLE_VALUE && GetConsoleMode(g_keys, &g_was) && g_was & ENABLE_ECHO_INPUT && g_was & ENABLE_LINE_INPUT;
+}
+static int tty_echoes(void) {
+    DWORD m = 0;
+    return !GetConsoleMode(g_keys, &m) || m & ENABLE_ECHO_INPUT;
+}
+static int tty_as_before(void) {
+    DWORD m = 0;
+    return GetConsoleMode(g_keys, &m) && m == g_was;
+}
+static int tty_type(const char *s) {
+    for (; *s; s++) {
+        INPUT_RECORD r[2];
+        DWORD n;
+        memset(r, 0, sizeof r);
+        r[0].EventType = r[1].EventType = KEY_EVENT;
+        r[0].Event.KeyEvent.bKeyDown = TRUE;
+        r[0].Event.KeyEvent.wRepeatCount = r[1].Event.KeyEvent.wRepeatCount = 1;
+        r[0].Event.KeyEvent.uChar.UnicodeChar = r[1].Event.KeyEvent.uChar.UnicodeChar = (WCHAR)(uint8_t)*s;
+        r[0].Event.KeyEvent.wVirtualKeyCode = r[1].Event.KeyEvent.wVirtualKeyCode = *s == '\r' ? VK_RETURN : 0;
+        if (!WriteConsoleInputW(g_keys, r, 2, &n) || n != 2) return 0;
+    }
+    return 1;
+}
+static int tty_seen(char *s, int max) { /* what the screen shows, without blanks; it is empty then, and nothing is typed any more */
+    WCHAR w[2000];
+    const COORD top = {0, 0};
+    DWORD n = 0, i;
+    int k = 0;
+    ReadConsoleOutputCharacterW(g_screen, w, COUNT(w), top, &n);
+    for (i = 0; i < n; i++)
+        if (w[i] != ' ' && w[i] && k < max - 1) s[k++] = (char)w[i];
+    s[k] = 0;
+    FillConsoleOutputCharacterW(g_screen, ' ', COUNT(w), top, &n);
+    SetConsoleCursorPosition(g_screen, top);
+    FlushConsoleInputBuffer(g_keys);
+    return k;
+}
+static void a_moment(void) { Sleep(1); }
+#else
+#define TTY_NAME g_tty
+static char g_tty[64];
+static int g_far = -1, g_near = -1; /* the end that types and sees; that of the shell */
+static struct termios g_was;
+static int tty_open(void) {
+    const char *name;
+    if (g_near >= 0) close(g_near);
+    g_far = posix_openpt(O_RDWR | O_NOCTTY);
+    if (g_far < 0 || grantpt(g_far) || unlockpt(g_far) || !(name = ptsname(g_far)) || strlen(name) >= sizeof g_tty) return 0;
+    strcpy(g_tty, name);
+    g_near = open(g_tty, O_RDWR | O_NOCTTY);
+    return g_near >= 0 && !fcntl(g_far, F_SETFL, O_NONBLOCK) && !tcgetattr(g_near, &g_was) && g_was.c_lflag & ECHO && g_was.c_lflag & ICANON;
+}
+static int tty_echoes(void) {
+    struct termios m;
+    return tcgetattr(g_near, &m) || m.c_lflag & ECHO;
+}
+static int tty_as_before(void) {
+    struct termios m;
+    return !tcgetattr(g_near, &m) && (m.c_lflag & ECHO) != 0 && m.c_lflag == g_was.c_lflag && m.c_iflag == g_was.c_iflag && m.c_oflag == g_was.c_oflag && !memcmp(m.c_cc, g_was.c_cc, sizeof m.c_cc);
+}
+static int tty_type(const char *s) { return write(g_far, s, strlen(s)) == (ptrdiff_t)strlen(s); }
+static void a_moment(void) { poll(NULL, 0, 1); }
+static int tty_seen(char *s, int max) { /* all of it: the system shows what is typed in its own time, but before what is written now */
+    const int64_t until = ash_i_mono() + 5000000000;
+    int n = 0, end = -1;
+    if (write(g_near, "\036", 1) == 1) {
+        while (end < 0 && n < max - 1 && ash_i_mono() < until) {
+            const ptrdiff_t k = read(g_far, s + n, (size_t)(max - 1 - n));
+            if (k <= 0) a_moment();
+            else if (memchr(s + n, '\036', (size_t)k)) end = (int)((char *)memchr(s + n, '\036', (size_t)k) - s);
+            if (k > 0) n += (int)k;
+        }
+        if (CHECK(end >= 0)) n--, memmove(s + end, s + end + 1, (size_t)(n - end));
+    }
+    s[n] = 0;
+    tcflush(g_near, TCIFLUSH);
+    return n;
+}
+#endif
+
+typedef struct typist {
+    ash_shell *sh;
+    const char *keys;
+    int then;            /* 'c': cancels; 'i': interrupts; 'x': the terminal goes away; 'v': does not wait until it shows nothing */
+    int32_t over, *left; /* over: it need not wait any more */
+    int saw, bad;        /* the terminal showing nothing; it could not type */
+} typist;
+static void typist_main(void *p) {
+    typist *const t = (typist *)p;
+    const int64_t until = ash_i_mono() + 5000000000;
+    while (t->then != 'v' && !A_GET(&t->over) && tty_echoes() && ash_i_mono() < until) a_moment();
+    if (!A_GET(&t->over)) {
+        t->saw = !tty_echoes();
+        if (t->then != 'x') t->bad = !tty_type(t->keys);
+        if (t->then == 'c' || t->then == 'i') { /* once what was typed has been read, or some of it */
+            a_moment();
+            if (t->then == 'c') ash_cancel(t->sh);
+            else ash_i_signal(t->sh, T_INT);
+        }
+#if !ASH_WIN
+        if (t->then == 'x') close(g_far);
+#endif
+    }
+    A_ADD(t->left, -1);
+}
+static int host_as_before(ash_call *c, int argc, char **argv, void *user) { /* whether the terminal is as it was */
+    (void)argc, (void)argv, (void)user;
+    return ash_call_write(c, tty_as_before() ? "back " : "LEFT ", 5);
+}
+/* fail >= 0: that allocation of the script. How the script ended, what it printed; 1: the typist saw the terminal show nothing */
+static int hidden_run(const char *script, const char *keys, int then, int64_t fail, int max_steps, int *st, char *out, size_t size, char *seen, int seen_max) {
+    ash_opts o = opts_of(0);
+    ash_mem m;
+    ash_io io;
+    typist t;
+    int32_t left = 1;
+    memset(&m, 0, sizeof m), memset(&t, 0, sizeof t);
+    ash_io_memory(&io, &m);
+    o.max_steps = max_steps;
+    t.keys = keys, t.then = then, t.left = &left;
+    if (!CHECK(!ash_open(&t.sh, &o) && !ash_set_io(t.sh, &io) && !ash_set_var(t.sh, "T", TTY_NAME, 0) && !ash_register_builtin(t.sh, "as_before", host_as_before, NULL))) return 0;
+    if (!CHECK(!ash_i_thread(typist_main, &t))) A_SET(&left, 0);
+    if (fail >= 0) ash_i_alloc_fail_at(fail);
+    *st = ash_eval(t.sh, script, ASH_NTS);
+    ash_i_alloc_fail_at(-1);
+    A_SET(&t.over, 1);
+    while (A_GET(&left)) a_moment();
+    CHECK(!t.bad);
+    if (then != 'x') CHECK(tty_as_before()); /* whatever happened */
+    m.out_n = m.out_n < size ? m.out_n : size - 1;
+    memcpy(out, m.out_n ? m.out : "", m.out_n), out[m.out_n] = 0;
+    if (m.err_n && fail < 0 && then != 'x') printf("%s: %.200s\n", script, m.err);
+    m.out_n = 0;
+    CHECK(ash_set_io(t.sh, &io) == 0 && ash_eval(t.sh, "echo on", ASH_NTS) == 0 && m.out && !strncmp(m.out, "on\n", 3)); /* and the shell goes on */
+    ash_close(t.sh);
+    ash_mem_free(&m);
+    tty_seen(seen, seen_max);
+    return t.saw;
+}
+#define SHOW "; echo \"$? <$x>\"; as_before"
+static void hidden(void) {
+    /* read -s and more, what is typed, what is done then, how it ends, what comes out */
+    static const struct {
+        const char *read, *keys;
+        int then, st;
+        const char *out;
+    } H[] = {{"read -r -s x <$T", "TopSecret123\r", 0, 0, "0 <TopSecret123>\nback "}, {"IFS= read -r -s x <$T", "  TopSecret123 \r", 0, 0, "0 <  TopSecret123 >\nback "},
+             {"read -s -p 'Token: ' x <$T 2>/dev/null", "TopSecret123\r", 0, 0, "0 <TopSecret123>\nback "}, {"read -s x <$T", "Top\\Secret123\r", 0, 0, "0 <TopSecret123>\nback "},
+             {"exec 3<$T; read -rs -u 3 x", "TopSecret123\r", 0, 0, "0 <TopSecret123>\nback "}, {"read -s -a a <$T; x=${a[1]}", "Top Secret123\r", 0, 0, "0 <Secret123>\nback "},
+             {"read -s a x <$T", "Top Secret123\r", 0, 0, "0 <Secret123>\nback "}, {"read -s -t 9 x <$T", "TopSecret123\r", 0, 0, "0 <TopSecret123>\nback "},
+             {"read -s -n 12 x <$T", "TopSecret123", 0, 0, "0 <TopSecret123>\nback "}, {"read -s -n 3 -t 9 x <$T", "TopSecret123", 0, 0, "0 <Top>\nback "}, {"read -s -n 99 x <$T", "TopSecret123\r", 0, 0, "0 <TopSecret123>\nback "},
+             {"read -s -N 12 x <$T", "Top\rSecret12", 0, 0, "0 <Top\nSecret12>\nback "}, {"read -s -d 3 x <$T", "TopSecret123", 0, 0, "0 <TopSecret12>\nback "}, {"read -s -n 1 x <$T", "\r", 0, 0, "0 <>\nback "},
+             {"exec 3<$T; read -s -n 3 y <&3; read -s -N 6 x <&3; read -s z <&3; x=$z$x$y", "TopSecret123\r", 0, 0, "0 <123SecretTop>\nback "},
+             {"read -s -t 0.1 x <$T", "TopSecret123", 0, 0, "142 <>\nback "}, {"read -s -n 99 -t 0.1 x <$T", "TopSecret123", 0, 0, "142 <TopSecret123>\nback "}, {"read -s -d x -t 0.1 x <$T", "", 0, 0, "142 <>\nback "},
+             {"x=$(read -s y <$T; as_before; echo $y)", "TopSecret123\r", 0, 0, "0 <back TopSecret123>\nback "}, {"{ read -s y; as_before; } <$T | { read x; }; x=", "TopSecret123\r", 0, 0, "0 <>\nback "},
+             {"{ read -s -n 6 y <$T; echo $y; } >s1 & read -s -n 6 z <$T; wait; x=$(echo $z | sort - s1); rm s1", "TopSecSecTop", 0, 0, "0 <SecTop\nTopSec>\nback "}, /* one after the other */
+             {"timeout 0.1 read -s x <$T", "TopSecret123", 0, 0, "124 <>\nback "},
+             {"read -s x <$T", "TopSecret123", 'c', ASH_ERR_CANCELLED, ""}, {"read -s -n 99 x <$T", "TopSecret123", 'c', ASH_ERR_CANCELLED, ""}, {"read -s -t 99 x <$T", "", 'c', ASH_ERR_CANCELLED, ""},
+             {"x=$(read -s y <$T)", "TopSecret123", 'c', ASH_ERR_CANCELLED, ""}, {"read -s x <$T & wait", "TopSecret123", 'c', ASH_ERR_CANCELLED, ""},
+             {"read -s -n 99 x <$T", "TopSecret123", 'i', 130, ""}, {"trap 'as_before; echo trapped' INT; read -s -n 99 y <$T", "TopSecret123", 'i', 0, "back trapped\n130 <>\nback "},
+             {"trap 'as_before; exit 7' INT; read -s -t 99 x <$T", "", 'i', 7, "back "},
+#if !ASH_WIN /* there it is the console that ends the wait for a line when ^C is typed: test/cli_test.py does */
+             {"read -s x <$T", "TopSecret123", 'i', 130, ""}, {"trap 'as_before; echo trapped' INT; read -s x <$T", "TopSecret123", 'i', 0, "back trapped\n130 <>\nback "},
+             {"read -s x <$T", "\004", 0, 0, "1 <>\nback "},
+#endif
+             {"read -s x <$T | cat", "TopSecret123\r", 0, 0, "0 <>\nback "}};
+    char out[200], seen[400], s[300];
+    int st, i;
+    int64_t n, before, calls, base, now;
+    if (!CHECK(tty_open())) return;
+    ash_i_alloc_stats(&base, NULL);
+    for (i = 0; i < (int)COUNT(H); i++) {
+        snprintf(s, sizeof s, "%s" SHOW, H[i].read);
+        CHECK(hidden_run(s, H[i].keys, H[i].then, -1, 0, &st, out, sizeof out, seen, sizeof seen));
+        if (!CHECK(st == H[i].st && !strcmp(out, H[i].out) && !*seen)) printf("%s: %d, \"%s\"; on the terminal: \"%s\"\n", s, st, out, seen);
+    }
+    /* it would have been seen here */
+    CHECK(!hidden_run("read x <$T" SHOW, "TopSecret123\r", 'v', -1, 0, &st, out, sizeof out, seen, sizeof seen));
+    if (!CHECK(!st && !strcmp(out, "0 <TopSecret123>\nback ") && strstr(seen, "TopSecret123"))) printf("read: %d, \"%s\"; on the terminal: \"%s\"\n", st, out, seen);
+    /* it does not even begin */
+    CHECK(!hidden_run("read -s -t 0 x <$T" SHOW, "", 0, -1, 0, &st, out, sizeof out, seen, sizeof seen) && !strcmp(out, "1 <>\nback "));
+    CHECK(!hidden_run("echo Top | { read -s x; echo \"$?$x\"; }; read -s -p no x <<< Secret 2>&1; echo $x; echo 123 >s1; read -r -s -n 2 x <s1; rm s1" SHOW, "", 0, -1, 0, &st, out, sizeof out, seen, sizeof seen) && !strcmp(out, "0Top\nSecret\n0 <12>\nback "));
+    /* no memory, no steps: at every place once */
+    ash_i_alloc_stats(NULL, &before);
+    hidden_run("read -r -s x <$T; read -s -n 3 x <$T", "TopSecret123\rTop", 0, -1, 0, &st, out, sizeof out, seen, sizeof seen);
+    ash_i_alloc_stats(NULL, &calls);
+    for (n = 0; n < calls - before; n++) {
+        hidden_run("read -r -s x <$T; read -s -n 3 x <$T", "TopSecret123\rTop", 0, n, 0, &st, out, sizeof out, seen, sizeof seen);
+        CHECK(!*seen);
+    }
+    for (i = 1; i < 60; i++) {
+        hidden_run("x=1; read -s -N 9 x <$T; read -s x <$T", "TopSecret123\r", 0, -1, i, &st, out, sizeof out, seen, sizeof seen);
+        CHECK(!*seen);
+    }
+    CHECK(!st);
+#if !ASH_WIN
+    /* the terminal goes away while somebody types, and before: it says so, and the next one is another matter */
+    for (i = 0; i < 2; i++) {
+        hidden_run(i ? "exec 3<$T; read -s -n 9 x <&3; read -s x <&3" SHOW : "exec 3<$T; read -s x <&3; read -s x <&3" SHOW, "", 'x', -1, 0, &st, out, sizeof out, seen, 0 + (int)sizeof seen);
+        CHECK(!strncmp(out, "1 <>\n", 5));
+        CHECK(tty_open());
+    }
+    CHECK(hidden_run("read -s x <$T" SHOW, "TopSecret123\r", 0, -1, 0, &st, out, sizeof out, seen, sizeof seen) && !strcmp(out, "0 <TopSecret123>\nback ") && !*seen);
+    close(g_far), close(g_near);
+#else
+    CloseHandle(g_keys), CloseHandle(g_screen);
+#endif
+    ash_i_alloc_stats(&now, NULL);
+    CHECK(now == base);
+}
+#if ASH_WIN
+#define HIDDEN hidden_apart
+static void hidden_apart(void) { /* in a process that has a console nobody sees */
+    WCHAR self[4096], line[4200];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD st = 99;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    GetModuleFileNameW(NULL, self, COUNT(self));
+    line[0] = '"', line[1] = 0;
+    lstrcatW(line, self), lstrcatW(line, L"\" --console");
+    if (CHECK(CreateProcessW(self, line, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))) {
+        FILE *f;
+        CHECK(WaitForSingleObject(pi.hProcess, 300000) == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &st));
+        CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+        f = fopen("console", "r");
+        if (CHECK(f)) {
+            char s[1000];
+            int n = 0;
+            while (fgets(s, sizeof s, f))
+                if (sscanf(s, "checks %d", &n) != 1) printf("%s", s);
+            fclose(f);
+            CHECK(n > 300);
+            g_checks += n;
+        }
+        CHECK(!st && !remove("console"));
+    }
+}
+#else
+#define HIDDEN hidden
+#endif
 
 /* ------------------------------------------------------------------ closing while somebody waits, and no more threads */
 
@@ -1094,7 +1350,56 @@ static void jq_tool(void) {
 #define AWK_MEMORY                                                                                                                                                              \
     "printf 'b 2\\na 1\\nb 3\\n' | awk -v 'p=x\\ty' '{ s[$1] += $2; $3 = p; n = split($0, w); t = t w[n] } function f(m, k) { m[k, 1]; return k k } END { for (k in s) print k, s[k] | \"sort\"; close(\"sort\"); print t f(fresh, 7), length(fresh) }'", \
         "awk 'BEGIN { print \"b\" > \"s1\"; print \"a c\" > \"s1\"; close(\"s1\"); while ((getline l < \"s1\") > 0) x = x l; \"echo q r\" | getline; $4 = x; gsub(/[a-c]/, \"<&>\"); sub(\"r\", \"\\\\&&\"); print; print toupper(substr($0, 2, 5)) sprintf(\"%5.1f|%s\", 2.25, x); system(\"echo z\") }'; rm s1", \
+        "printf 'header\\r\\na\\tb\\r\\n' | awk 'BEGIN { RS = \"\\\\r\\n\"; p = \"\\\\x09|\\\\\" } /\\t/ { n = split($0, w, p); print n w[2] } { sub(/[\\r\\015]?r$/, \"!\"); print; print match($0, \"\\\\141\") }'",                              \
         "echo 'BEGIN { RS = \"\"; FS = \"[:;]\" } /x/, /y/ { print NR, $2; delete a; a[NR] = $2; if (match($0, \"b+\")) print RSTART }' >s1; printf 'x:b\\n\\ny;bb\\n' | awk -f s1 -; rm s1",
+/* a \\ and what stands behind it in a pattern: a character, whichever way the pattern comes, and never the letter */
+static void awk_escapes(void) {
+    static const struct {
+        const char *s;
+        int ch;
+    } E[] = {{"\\t", 9}, {"\\n", 10}, {"\\v", 11}, {"\\f", 12}, {"\\r", 13}, {"\\a", 7}, {"\\b", 8}, {"\\7", 7}, {"\\11", 9}, {"\\015", 13}, {"\\x0d", 13}, {"\\xD", 13}, {"\\x1F", 31}, {"\\037", 31}, {"\\177", 127}};
+    static const char *const P[] = {"/%s/", "/[%s]/", "/(%s)/", "/x?%s{1,3}/", "\"%s\"", "\"[%s]\"", "\"\\%s\"", "\"[\\%s]\"", "\"\\%s+\""};
+    /* there is nothing behind the last \\, or not what should be; numbers that are too big; pairs */
+    static const char *const ODD[] = {"\\", "a\\", "a|\\", "(\\", "[\\", "[a\\", "\\\\\\", "\\x", "\\xZZ", "[\\x]", "\\x0", "\\777", "\\400", "\\377", "[\\377]", "\\0", "\\00", "\\000", "\\0123", "[\\0]", "\\8", "\\9a", "\\303\\251", "\\xc3", "\\r{1,100000}", "\\r{32767}", "(\\r{255}){255}", "\\r{,}", "\\r{", "[\\r-\\t]", "[\\t-\\r]", "[\\]", "[\\]]", "[^\\]", "[[:\\a:]]", "\\\n", "\\\303\251", "\\\303", "\\\377"};
+    char s[700], pat[40];
+    size_t i, k;
+    uint32_t seed = 1;
+    for (i = 0; i < COUNT(E); i++) {
+        for (k = 0; k < COUNT(P); k++) {
+            snprintf(pat, sizeof pat, P[k], E[i].s);
+            snprintf(s, sizeof s, "awk 'BEGIN { c = sprintf(\"%%c\", %d); s = \"header cat fun off verb cab x0d 015\"; t = u = \"a\" c \"b\"; print c ~ %s, s ~ %s, c !~ %s, sub(%s, \"-\", t) t, gsub(%s, \"&&\", u) length(u), match(\"ab\" c, %s), split(\"r\" c \"t\", w, %s) w[2], sub(%s, \"\", s) }'", E[i].ch, pat, pat, pat, pat, pat, pat, pat, pat);
+            if (!IS(run(0, s, NULL), 0, "1 0 0 1a-b 14 3 2t 0\n")) printf("%s\n", s);
+            if (k < 4) continue; /* the same between fields and between records */
+            snprintf(s, sizeof s, "printf 'r\\%03o1t\\%03o2n' | tee s1 | awk 'BEGIN { FS = %s } { print NF, $2 }'; awk 'BEGIN { RS = %s } END { print NR, $0 }' s1; rm s1", E[i].ch, E[i].ch, pat, pat);
+            if (!IS(run(0, s, NULL), 0, E[i].ch == '\n' ? "1 \n1 \n1 \n3 2n\n" : "3 1t\n3 2n\n")) printf("%s\n", s); /* a line is a record */
+        }
+        /* four of them: one, and the letters behind it */
+        snprintf(s, sizeof s, "awk 'BEGIN { c = sprintf(\"%%c\", %d); print c ~ \"\\\\\\%s\", \"a\\%s\" ~ \"a\\\\\\%s$\", \"a%s\" ~ /\\%s/ }'", E[i].ch, E[i].s, E[i].s, E[i].s, E[i].s, E[i].s);
+        if (!IS(run(0, s, NULL), 0, "0 1 0\n")) printf("%s\n", s);
+    }
+    IS(run(0, "awk 'BEGIN { print \"\\\\\" ~ \"\\\\\", \"x\" ~ \"\\\\\", \"a/b\" ~ /\\//, \"ab\" ~ /\\//, \"\\303\\251\" ~ /^.$/, \"\\303\\251\" ~ /^\\303\\251$/, \"\\303\\251\" ~ /^\\xc3\\xa9+$/ }'", NULL), 0, "1 0 1 0 1 1 1\n");
+    /* the end of a line behind one; the last of a text; in what the command line gives */
+    IS(run(0, "awk 'BEGIN { print \"a\\\nb\", \"c\\\\\" }'; awk -v 'x=a\\' -v 'y=\\r\\/\\\"\\q' 'BEGIN { print x, length(x), length(y), y ~ /^\\r\\/\"\\\\q$/ }'", NULL), 0, "ab c\\\na\\ 2 5 1\n");
+    for (i = 0; i < COUNT(ODD) + 3000; i++) { /* it ends, with an answer or with an error */
+        static const char SOME[] = "\\\\\\\\\\\\0123789xrtbfaZ[]{},()|*+?^$.-:\303\377";
+        const int listed = i < COUNT(ODD);
+        run_t r;
+        ash_opts o = opts_of(0);
+        if (listed) {
+            snprintf(pat, sizeof pat, "%s", ODD[i]);
+        } else {
+            size_t n;
+            seed = seed * 1103515245u + 12345u;
+            for (k = 0, n = 1 + (seed >> 16) % 12; k < n; k++) seed = seed * 1103515245u + 12345u, pat[k] = SOME[(seed >> 16) % (sizeof SOME - 1)];
+            pat[k] = 0;
+        }
+        o.max_steps = 100000;
+        snprintf(s, sizeof s, "p='%s'; awk '{ n += gsub($1, \"&\", $2) + split(\"a\\r\\tb\", w, $1) } END { exit 0 }' <<<\"$p rtx0\"; [ $? = 0 -o $? = 2 ] && awk 'BEGIN { x = \"a\\rb\"; exit x ~ /%s/ ? 0 : 1 }'; [ $? -lt 3 ]", pat, strchr(pat, '/') || strchr(pat, '\n') ? "\\\\" : pat);
+        r = run_with(&o, s, NULL);
+        if (!CHECK(!r.st)) printf("\"%s\": %d, %s\n", pat, r.st, err_of(&r));
+        ash_mem_free(&r.m);
+    }
+}
 static void awk_tool(void) {
     /* each starts a program, or writes a file */
     static const char *const W[] = {"print \"x\" > \"f\"", "print \"x\" >> \"f\"", "printf \"x\" > (\"f\" 1)", "print \"x\" | \"cat\"", "print | \"cat >f\"", "\"echo x\" | getline", "\"echo x\" | getline y", "system(\"echo x\")",
@@ -1112,6 +1417,7 @@ static void awk_tool(void) {
     size_t i, k;
     ash_opts o;
     int64_t t;
+    awk_escapes();
     IS(run(0, "echo keep >keep", NULL), 0, "");
     for (i = 0; i < 2 * COUNT(W); i++) {
         run_t r;
@@ -2040,7 +2346,7 @@ int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*fn)(void);
-    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"long_programs", long_programs}, {"cancelling", cancelling}, {"closing", closing}, {"edges", edges}, {"texts", texts}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"program", program}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
+    } PARTS[] = {{"api", api}, {"limits", limits}, {"hostile", hostile}, {"long_programs", long_programs}, {"cancelling", cancelling}, {"hidden", HIDDEN}, {"closing", closing}, {"edges", edges}, {"texts", texts}, {"restricted", restricted}, {"rg", rg_tool}, {"jq", jq_tool}, {"awk", awk_tool}, {"tar", tar_tool}, {"terminal", terminal}, {"at_home", at_home}, {"program", program}, {"arguments", arguments}, {"side_by_side", side_by_side}, {"together", together}, {"interrupted", interrupted}, {"memory_term", memory_term}, {"memory", memory}};
     ash_shell *sh;
     char dir[64], script[200];
     static char self[4096];
@@ -2070,6 +2376,15 @@ int main(int argc, char **argv) {
     }
 #if !ASH_WIN
     if (argc > 1 && !strcmp(argv[1], "--umask")) return printf("%o\n", (unsigned)umask(0)) < 0;
+#endif
+#if ASH_WIN
+    if (argc > 1 && !strcmp(argv[1], "--console")) {
+        if (!freopen("console", "w", stdout)) return 2;
+        g_part = "hidden";
+        hidden();
+        printf("checks %d\n", g_checks);
+        return g_bad != 0;
+    }
 #endif
     if (argc > 1 && !strcmp(argv[1], "--sleep")) {
         const int64_t until = ash_i_mono() + 20000000000;

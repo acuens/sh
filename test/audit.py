@@ -251,9 +251,9 @@ ALLOWED = {
     "src/ash_util.c": {"ash_internal.h", "stdlib.h"},
     "src/ash_builtins_pack.c": {"ash_internal.h", "acuens_pack.h"},
     "src/ash_tar.c": {"ash_internal.h", "acuens_pack.h"},
-    "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h", "mach-o/dyld.h"} | POSIX,
+    "src/ash_os.c": {"ash_internal.h", "stdio.h", "stdlib.h", "windows.h", "winioctl.h", "mach-o/dyld.h", "termios.h"} | POSIX,
     "src/ash_cli.c": {"ash_internal.h", "stdlib.h", "errno.h", "poll.h", "signal.h", "sys/ioctl.h", "termios.h", "unistd.h", "windows.h"},
-    "test/test_sh.c": {"ash_internal.h", "../src/ash_cli.c", "test_term.h", "dirent.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
+    "test/test_sh.c": {"ash_internal.h", "../src/ash_cli.c", "test_term.h", "dirent.h", "fcntl.h", "stdio.h", "stdlib.h", "sys/stat.h", "unistd.h", "windows.h", "shellapi.h"},
     "test/embed_test.c": {"acuens_sh.h", "stdio.h", "string.h"},
     "test/fuzz_entry.c": {"ash_internal.h", "stdlib.h"},
 }
@@ -288,7 +288,7 @@ def invariants(root, h):
     want = {"max_call_depth": "ASH_MAX_CALL_DEPTH", "max_parse_depth": "ASH_MAX_PARSE_DEPTH", "max_tree_depth": "ASH_MAX_TREE_DEPTH",
             "max_expand_bytes": "ASH_MAX_EXPAND_BYTES", "max_pipe_bytes": "ASH_MAX_PIPE_BYTES", "max_regex_backtrack_steps": "ash_i_re_max_steps",
             "max_exec_output_bytes": "ASH_EXEC_OUTPUT_MOST"}
-    check(inv.get("schema") == "acuens-invariants/1" and inv.get("library") == "acuens-sh" and inv.get("version") == "1.1.0", "source: invariants.json: head")
+    check(inv.get("schema") == "acuens-invariants/1" and inv.get("library") == "acuens-sh" and inv.get("version") == "1.1.1", "source: invariants.json: head")
     for k, name in want.items():
         check(inv.get(k) == value(name), "source: invariants.json: %s is %r, the sources say %r" % (k, inv.get(k), value(name)))
     check(read(os.path.join(root, "test/invariants.json")).count(b"\n") <= 80, "source: invariants.json has more than 80 lines")
@@ -329,7 +329,7 @@ def audit_source(root):
         check(not (f.startswith("src/") and f not in ("src/ash_os.c", "src/ash_cli.c", "src/ash_util.c") and re.search(r"(?<![\w.>])(?:f?printf|fopen|malloc|calloc|realloc|free|time|getenv|qsort)\s*\(", code)),
               "source: %s calls the C library directly (only ash_os.c, ash_util.c and the CLI may)" % f)
     h = read(os.path.join(root, "include/acuens_sh.h")).decode()
-    check('#define ASH_VERSION "1.1.0"' in h and '#define ASH_SCHEMA "acuens-sh/1"' in h and 'extern "C"' in h, "source: version, schema, extern C")
+    check('#define ASH_VERSION "1.1.1"' in h and '#define ASH_SCHEMA "acuens-sh/1"' in h and 'extern "C"' in h, "source: version, schema, extern C")
     for fn in ("ash_version", "ash_strerror", "ash_opts_init", "ash_open", "ash_close", "ash_eval", "ash_eval_file", "ash_set_args", "ash_set_var", "ash_get_var",
                "ash_last_status", "ash_exited", "ash_finish", "ash_cancel", "ash_set_io", "ash_io_memory", "ash_mem_free", "ash_register_builtin",
                "ash_call_read", "ash_call_write", "ash_call_error", "ash_call_shell", "ash_selftest"):
@@ -369,7 +369,7 @@ def audit_source(root):
     skill = read(os.path.join(root, "skills/acuens-sh/SKILL.md")).decode()
     check(80 <= skill.count("\n") <= 130, "source: SKILL.md has %d lines (80 to 130)" % skill.count("\n"))
     log = read(os.path.join(root, "CHANGELOG.md")).decode()
-    check(re.search(r"^## v1\.1\.0\b", log, re.M), "source: CHANGELOG.md lacks ## v1.1.0")
+    check(re.search(r"^## v1\.1\.1\b", log, re.M), "source: CHANGELOG.md lacks ## v1.1.1")
     if not FAILS:
         print("audit source: layout of %d files; headers on the allow-list (the public header: stddef.h and stdint.h); no math.h, libm call or -lm; no fork, "
               "exec, system(), network, dlopen or change of the process's directory or environment; programs started by ash_os.c only; no third_party/; "

@@ -42,8 +42,7 @@ static void number(arith *a) {
         if (p[1] == 'x' || p[1] == 'X') base = 16, p += 2;
     } else {
         const char *q = p;
-        unsigned b = 0;
-        while (IS_DIGIT(*q) && b < 100) b = b * 10 + (unsigned)(*q++ - '0');
+        const unsigned b = (unsigned)ash_i_digits(&q, 3, 10);
         if (*q == '#') {
             base = b, p = q + 1;
             if (b < 2 || b > 64) {
@@ -54,7 +53,7 @@ static void number(arith *a) {
     }
     for (; IS_NAME(*p) || (*p == '@' && base > 62); p++) {
         const int c = *p;
-        const unsigned d = IS_DIGIT(c) ? (unsigned)(c - '0') : IS_LOWER(c) ? (unsigned)(c - 'a') + 10 : IS_UPPER(c) ? (unsigned)(c - 'A') + (base <= 36 ? 10 : 36) : c == '@' ? 62 : 63;
+        const unsigned d = IS_ALNUM(c) ? ash_i_digit(c) + (IS_UPPER(c) && base > 36 ? 26 : 0) : c == '@' ? 62 : 63;
         if (d >= base) {
             fail(a, "value too great for base");
             return;
