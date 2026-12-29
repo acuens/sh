@@ -550,6 +550,12 @@ def hidden():
     check(b"st 0 <a1> st 142 mode 111 end " in got, "read -n 1, then ^^ twice: %r" % got[-300:])
     got = on("read -p 'k1 ' x; echo \"st $? <${x: -4}>\"; echo end", (rb"k1 ", "\x1enext\r"))
     check(b"st 0 <next> end " in got, "read, ^^: %r" % got[-300:])
+    # a program starts (mode is one) while something is given back to the terminal: that stays one, before a `read -s` and during it
+    for how, more in (("read -r -d : a", "al|rest"), ("a=$(head -c 2)", "al|:rest")):
+        got = on("printf 'k1 '; %s; mode; [ -t 0 ]; echo \"t $?\"; read -r b; read -r -s -p 'k2 ' x; echo; echo \"<$a|$b> ${#x}\"; mode; echo end" % how, (rb"k1 ", "al:rest\r"), (rb"k2 ", key + "\r"))
+        check(re.search(rb"mode 111 t 0 k2 <%s> 12 mode 111 end " % re.escape(more.encode()), got), "%s, a program, read -s: %r" % (how, got[-300:]))
+    got = on("exec 3<&0; p=$(head -c 131072 /dev/zero | tr '\\0' p); printf 'k1 '; head -c 1 >/dev/null; read -r -s -t 9 -p \"$p\" x 2> >(sleep 0.2; mode <&3 >/dev/null; cat >/dev/null); echo \"st $? ${#x}\"; [ -t 3 ]; echo \"t $?\"; mode; echo end", (rb"k1 ", "a" * 600 + "\r"))
+    check(b"st 0 599 t 0 mode 111 end " in got, "a program during read -s: %r" % got[-300:])
     # two jobs wait for a line: kill ends the one it is for, the line is for the other
     for a, b in ((2, 1), (1, 2)):
         got = on("exec 3<&0; { read -r -u 3 x && [ $x = next ]; } & sleep 0.2; { read -r -u 3 x && [ $x = next ]; } & sleep 0.2; kill %%%d; wait %%%d; echo \"st $?\"; echo k2; wait %%%d; echo \"st $?\"; mode; echo end" % (a, a, b), (rb"\sk2\s", "next\r"))

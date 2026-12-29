@@ -496,6 +496,7 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         while ((raw > 1 || until) && (r = ash_i_ready(f)) < 1 && (!r || raw > 1))
             if ((r = linger(sh, until)) != 0) return r;
         if (console && raw > 5) want = console; /* what is behind it stays there, and Enter is not \r\n */
+        else if (!ASH_WIN && IS_TTY(f) && (max || delim != '\n')) want = 1; /* what is behind it is there for a program, too */
         else if (max && max < want && !(console && until)) want = max | console;
         if (ash_i_is_pipe(f, &os)) {
             if (ash_i_os_peek(os, t, want, &got) || !got) got = 1, *t = (char)delim;

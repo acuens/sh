@@ -33,6 +33,10 @@ All notable user-facing changes to this project are documented here.
   A `read -s` in a job leaves the screen and what is typed alone until it is its turn, also when it is ended before; `-t`, ^C and `kill`
   end every wait, whatever was typed before (Ctrl+^ in the rest of a line made one that nothing ended), and Ctrl+^ is not lost when `-t` is
   over at that moment; half an emoji as the last that `read -n 1024` has room for is not the end of the input.
+- Fixed: **the terminal became a pipe** when a program started while part of a line was left over (`read -d :` or `head -c 1`, then `git`).
+  From then on `read -s` showed what was typed, `[ -t 0 ]` said no and programs had no terminal; when it came during a `read -s`, the terminal
+  stayed silent, and on Windows that `read` did not end. What `read -d` and `-n` leave of a line is there for programs as well, but on the
+  console of Windows, and after `head -c` everywhere, for the next command of the shell only.
 - Fixed: `ash_cancel` in one thread while another closed the shell, once the cancelled script had ended, could use memory that was given back.
 - Fixed: `ash_call_read` of 4 GiB or more at once from `/dev/urandom` on Windows said that all of it was there and had written less, or nothing.
   Whatever it reads from, it returns at most 1 GiB now.

@@ -455,6 +455,7 @@ static void trade(ash_file *f, ash_file *g) {
 /* Every command that shares f sees the change: after a program took its part, the next `read` goes on
  * where the pipe is, not where memory was. At most what a pipe holds is read ahead of them. For the same
  * reason the pump goes on when `timeout` or `kill` stops sh alone; it ends with f, or with the first shell.
+ * A terminal stays one: what a reader gave back is for the next command of sh, as in Bash, and never for a program.
  * What f was stays as long as f does: another thread may be waiting in there. The lock is held to the end: nobody
  * gives a program a pipe that is taken back because there is no thread to fill it. */
 int ash_i_osify(ash_shell *sh, ash_file *f) {
@@ -462,7 +463,7 @@ int ash_i_osify(ash_shell *sh, ash_file *f) {
     int e;
     if (!f) return E_BADF;
     ash_i_lock(&f->m);
-    if (f->kind == F_OS && f->mem.n <= f->at) {
+    if (f->kind == F_OS && (f->tty || f->mem.n <= f->at)) {
         ash_i_unlock(&f->m);
         return 0;
     }

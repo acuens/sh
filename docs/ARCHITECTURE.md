@@ -55,12 +55,15 @@ each `timeout` has one, whose parent is the token around it. Everything that loo
 waits is woken. The programs a token has started are ended with it: on Windows each is in a job object, with all it
 started itself; elsewhere in a process group.
 
-A thread may also wait in the system: for a pipe to have room or data, for the other end of a FIFO. On Windows it is on a
-list meanwhile, and `ash_i_unblock` cancels its call; elsewhere it asks `poll` first and looks at its token every 100 ms, and
-an `open` of a FIFO is ended by opening the other end. When a program is to read from memory or a ring, `ash_i_osify` puts
-a pipe and a thread that fills it in its place. That thread belongs to the first shell, not to the `timeout` around the
-program: what comes after goes on reading where the program stopped. `ash_close` first stops the tokens, then drops the
-shell's own files, so that whoever writes to them is told that nobody reads, and only then waits for the threads.
+A thread may also wait in the system: for a pipe to have room or data, for the other end of a FIFO. On Windows it is on
+a list meanwhile, and `ash_i_unblock` cancels its call; elsewhere it asks `poll` first and looks at its token every 100
+ms, and an `open` of a FIFO is ended by opening the other end. When a program is to read from memory or a ring,
+`ash_i_osify` puts a pipe and a thread that fills it in its place. That thread belongs to the first shell, not to the
+`timeout` around the program: what comes after goes on reading where the program stopped. A terminal is never exchanged:
+`read -s` needs it, and so do programs. What a reader gave back to it is for the next command of the shell alone;
+therefore `read -d` and `-n` take one byte at a time there, as in Bash, and leave the rest to whoever comes (the console
+of Windows gives whole lines). `ash_close` first stops the tokens, then drops the shell's own files, so that whoever
+writes to them is told that nobody reads, and only then waits for the threads.
 
 What is stopped is not waited for by whoever waits inside the script, so a job may be past its last look at the token and just
 before its write. Therefore `$(...)` takes its text with the lock of the file and leaves it closed (`ash_i_alone`), and

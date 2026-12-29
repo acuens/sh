@@ -718,6 +718,52 @@ static void several(void) {
         tty_seen(seen, sizeof seen);
     }
 }
+/* a program starts while something that was read is given back to the terminal: that stays one, before a `read -s` and during it */
+static void programs(void) {
+    static const struct {
+        int pad; /* so many letters are typed first */
+        const char *keys, *script, *out;
+    } P[] = {{0, "al:rest\r", "read -r -d : -u 3 u; \"$SELF\" --argv && [ -t 3 ]; echo $?; read -r -u 3 v; echo $u.$v; as_before", "0\nal.rest\nback "},
+             {0, "al:rest\r", "u=$(head -c 2 <&3); \"$SELF\" --argv </dev/null && [ -t 3 ]; echo $?; read -r -u 3 v; echo $u.$v; as_before", "0\nal.:rest\nback "},
+             /* 128 KiB of a prompt wait until the program was there; the end of the line is still in the console of Windows, for whoever has it */
+             {512, "b\r", "head -c 1 <&3 >/dev/null; read -r -s -t 15 -p \"$P\" -u 3 v 2> >(sleep 0.03; \"$SELF\" --argv <&3 || echo never; cat >/dev/null); echo $?.${#v}; as_before; [ -t 3 ]; echo $?", "0.512\nback 0\n"},
+#if !ASH_WIN /* where one key can be read: what is behind it is there for a program, too */
+             {0, "al:rest\r", "read -r -d : -u 3 u; timeout 5 /usr/bin/head -n 1 <&3; echo $u; as_before", "rest\nal\nback "},
+             {0, "al:rest\r", "read -r -n 2 -u 3 u; timeout 5 /usr/bin/head -n 1 <&3; echo $u; as_before", ":rest\nal\nback "},
+             {0, "al:rest\r", "read -r -N 3 -u 3 u; timeout 5 /usr/bin/head -n 1 <&3; echo $u; as_before", "rest\nal:\nback "},
+#endif
+    };
+    char *const big = (char *)malloc((1 << 17) + 1);
+    char seen[1000];
+    size_t i, k;
+    if (!CHECK(big)) return;
+    memset(big, 'p', 1 << 17), big[1 << 17] = 0;
+    for (i = 0; i < COUNT(P); i++) {
+        int32_t left = 1;
+        typist t;
+        ash_mem m;
+        ash_io io;
+        memset(&m, 0, sizeof m), memset(&t, 0, sizeof t);
+        ash_io_memory(&io, &m);
+        t.keys = "TopSecret123\r", t.left = &left;
+        if (!CHECK(!ash_open(&t.sh, NULL) && !ash_set_io(t.sh, &io) && !ash_set_var(t.sh, "T", TTY_NAME, 0) && !ash_set_var(t.sh, "SELF", g_self, 0) && !ash_set_var(t.sh, "P", big, 0) && !ash_register_builtin(t.sh, "as_before", host_as_before, NULL))) break;
+        for (k = 0; k < (size_t)P[i].pad; k++) CHECK(tty_type("a"));
+        CHECK(tty_type(P[i].keys) && !ash_eval(t.sh, "exec 3<$T", ASH_NTS));
+        ash_eval(t.sh, P[i].script, ASH_NTS);
+        if (!CHECK(m.out && !strcmp(m.out, P[i].out))) printf("%s: \"%s\" %.200s\n", P[i].script, m.out ? m.out : "", m.err ? m.err : "");
+        tty_seen(seen, sizeof seen);
+        m.out_n = 0;
+        if (!CHECK(!ash_i_thread(typist_main, &t))) A_SET(&left, 0);
+        ash_eval(t.sh, "read -r -s -t 9 -u 3 x; echo $?$x; as_before", ASH_NTS);
+        A_SET(&t.over, 1);
+        while (A_GET(&left)) a_moment();
+        CHECK(t.saw && !t.bad && m.out && !strcmp(m.out, "0TopSecret123\nback ") && !tty_seen(seen, sizeof seen));
+        ash_close(t.sh);
+        ash_mem_free(&m);
+        tty_seen(seen, sizeof seen);
+    }
+    free(big);
+}
 #if ASH_WIN
 static void late_enter(void *p) {
     Sleep((DWORD)*(int32_t *)p);
@@ -858,6 +904,7 @@ static void hidden(void) {
     CHECK(!st);
     taken();
     several();
+    programs();
 #if ASH_WIN
     halves();
 #endif
@@ -2627,6 +2674,7 @@ int main(int argc, char **argv) {
 #if ASH_WIN
     if (argc > 1 && !strcmp(argv[1], "--console")) {
         if (!freopen("console", "w", stdout)) return 2;
+        g_self = argv[0];
         g_part = "hidden";
         hidden();
         printf("checks %d\n", g_checks);
