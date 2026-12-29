@@ -439,6 +439,7 @@ typedef struct ash_blocked {
     ash_os tty; /* Windows: a console, or 0 */
     int64_t until;
     int32_t woken, over;
+    ash_shell *sh; /* Windows: whose signals end it, too */
     ash_token *tok;
     struct ash_blocked *next;
 } ash_blocked;
@@ -481,6 +482,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
     int32_t tty_taken; /* a terminal is changed by one at a time: a `read`, which found it as in `was`, the editor, the end of the program */
     int32_t tty_please; /* the prompt waits for it and there is a signal: a `read` gives it back */
+    int32_t reading; /* Windows: somebody reads from the console */
     uint64_t was[16];
 };
 
@@ -531,7 +533,7 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int top;   /* the shell of ash_open itself */
     int loops; /* loops around */
     int in_trap; /* how many are around; IN_PROMPT more: PS4 is expanded */
-    int finished;
+    int finished; /* 1: its trap on EXIT runs or has run; more: ^C at the terminal ended that, all of it, and the status stays */
     int interactive;
     int pipe_n;
     int *pipe_status;

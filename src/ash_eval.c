@@ -1077,10 +1077,11 @@ void ash_i_signals(ash_shell *sh) {
         if (*sh->trap[t]) ash_i_run_trap(sh, t);
         return;
     }
-    if (sh->interactive) {
-        if (t == T_INT) sh->jump = J_DISCARD, sh->status = 130;
+    if (sh->interactive && t == T_INT) {
+        sh->jump = J_DISCARD, sh->status = 130, sh->finished <<= 1;
         return;
     }
+    if (sh->interactive && !sh->finished && t != T_HUP) return;
     if (sh->jump != J_EXIT) sh->jump = J_EXIT, sh->status = 128 + ash_i_signo(t), sh->fam->ended_by = t;
 }
 
@@ -1149,7 +1150,7 @@ int ash_i_run_text(ash_shell *sh, const char *s, size_t n, int line) {
         st = ash_i_run(sh, g->root);
         sh->prog = old;
         ash_i_prog_unref(g);
-        if (sh->jump == J_DISCARD) {
+        if (sh->jump == J_DISCARD && sh->finished < 2) {
             sh->jump = sh->sub ? J_EXIT : J_NONE;
             if (!sh->status) sh->status = 1;
             st = sh->status;

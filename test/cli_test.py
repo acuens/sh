@@ -10,7 +10,8 @@ other programs, signals, the terminal.
     signals    traps, cancelled children, closed pipes (POSIX)
     terminal   the interactive shell on a pseudo terminal: editing, history, ^C, ^D, what programs find
     hidden     read -s on a pseudo terminal: nothing of it is seen, and however it ends the terminal is as before
-    shared     the terminal when a job's read -s has it, or wants it, and the editor or the end of the shell does too
+    shared     the terminal when a job's read -s has it, or wants it, and the end of the shell does too
+    editor     the same with the prompt; signals there, in what is pasted, in a command in front and in the trap on EXIT
     root       a portable root: its environment, the start-up files, and that scripts see nothing of it
     exec_json  --exec-json: the JSON, what it keeps, --timeout and everything that was started
     installers what scripts for MSYS2 say of tool.exe; the installers of uv and Bun, offline
@@ -539,6 +540,18 @@ def hidden():
     check(b"k1 seen <seen> end " in got, "read -t shows what is typed: %r" % got[-300:])
     got = on("trap : INT; read -p 'k1 ' x; read -p 'k2 ' y; echo \"<$y>\"; echo end", (rb"k1 ", "\x03"), (rb"k2 ", "next\r"))
     check(b"<next> end " in got, "the line after ^C: %r" % got[-300:])
+    # a signal ends the wait for a line at once, not Enter, and leaves nothing behind
+    got = on("trap 'echo T$((1))' TERM; (sleep 0.5; kill -TERM $$) & read -p 'k1 ' x; echo \"st $?\"; mode; read -p 'k2 ' y; echo \"<$y>\"; echo end", (rb"k2 ", "next\r"))
+    check(re.search(rb"k1 T1 st 130 mode 111 k2 next <next> end ", got), "read, then TERM: %r" % got[-300:])
+    # one key after another from a line that is there; ^^ is no end of anything
+    got = on("read -n 1 -p 'k1 ' a; read -s -n 1 b; read -s -n 1 c; read -s d; echo \"<$a|$b|$c|$d>\"; echo end", (rb"k1 ", "abcde\r"))
+    check(b"<a|b|c|de> end " in got, "read -n 1, then read -s -n 1 twice: %r" % got[-300:])
+    got = on("read -p 'k1 ' x; echo \"st $? <${x: -4}>\"; echo end", (rb"k1 ", "\x1enext\r"))
+    check(b"st 0 <next> end " in got, "read, ^^: %r" % got[-300:])
+    # two jobs wait for a line: kill ends the one it is for, the line is for the other
+    for a, b in ((2, 1), (1, 2)):
+        got = on("exec 3<&0; { read -r -u 3 x && [ $x = next ]; } & sleep 0.2; { read -r -u 3 x && [ $x = next ]; } & sleep 0.2; kill %%%d; wait %%%d; echo \"st $?\"; echo k2; wait %%%d; echo \"st $?\"; mode; echo end" % (a, a, b), (rb"\sk2\s", "next\r"))
+        check(re.search(rb"st 143 k2 .*st 0 mode 111 end ", got), "two jobs read, kill %%%d: %r" % (a, got[-300:]))
     if WIN:
         return
     import termios
@@ -583,7 +596,10 @@ def shared():
              S=BY_TRAP + "'%s' '%s' is & sleep 1; kill -TERM $$; echo never" % (sys.executable.replace("\\", "/"), alive))
     check(re.search(rb"k1 st 143 mode 111 alive end ", got), "a program in the background: %r" % got[-300:])
     check(time.time() - t < 40, "the end waits for a job that reads")
-    # the editor. S: what is typed first; then `exit`, or a signal
+
+
+def editor():
+    # S: what is typed first; then `exit`, or a signal
     run = "trap : INT; \"$SELF\" --norc --noprofile; echo \"st $?\"; mode; echo end"
     env = dict(PS1="@ ", NO_COLOR="1", HISTFILE=os.path.join(WORK, "history2"), XDG_DATA_HOME=os.path.join(WORK, "data"))
     p, bye = rb"@ \s*$", (rb"@ \s*$", "exit\r")
@@ -604,12 +620,29 @@ def shared():
                          ("trap 'echo I$((1))' INT; (sleep 0.8; kill -INT $$) &", [(p, "echo ab"), (rb"\sI1\s", ""), bye], 130),
                          ("trap 'echo T$((1))' TERM; (sleep 0.8; kill -TERM $$) &", [(p, "echo ab"), (rb"\sT1\s", ""), bye], 130),
                          ("trap 'echo U$((1))' USR1; (sleep 0.8; kill -USR1 $$) &", [(p, "echo ab"), (rb"", 1.2), (rb"", "cd$?\r"), (rb"\sU1\s", ""), (rb"\sabcd0\s", ""), bye], 0),
+                         ("trap 'echo U$((1))' USR1; (sleep 0.8; kill -USR1 $$) &", [(p, 1.2), (rb"", "\r"), (rb"\sU1\s", ""), bye], 0),  # an empty one, too
                          ("trap 'echo H$((1))' HUP; (sleep 0.8; kill -HUP $$) &", [(p, "echo ab")], None),
+                         # what is pasted is text; when its end does not come, ^C or a signal gives it up, and what comes late of it is not typed at the next prompt
+                         ("true", [(p, "\x1b[200~echo pa$((1))\recho st$((2))\x1b[201~"), (rb"st\$\(\(2\)\)", "\r"), (rb"\spa1\s+st2\s", ""), bye], 0),
+                         ("true", [(p, "\x1b[200~echo no$((1))\recho n"), (rb"", 0.3), (rb"", "\x03"), (rb"\^C", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0),
+                         ("true", [(p, "\x1b[200~echo no$((1))\r"), (rb"", 0.3), (rb"", "\x03"), (rb"", 0.05), (rb"", "echo no$((1))\r\x1b[201~"), (rb"\^C", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0),
+                         ("trap 'echo T$((1))' TERM; (sleep 1; kill -TERM $$) &", [(p, "\x1b[200~echo no$((1))\r"), (rb"\sT1\s", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0),
+                         ("trap 'exit 7' TERM; (sleep 1; kill -TERM $$) &", [(p, "\x1b[200~echo no$((1))")], 7),
+                         # what it does at its end is ended by a signal, all of it; by ^C as well, and then it ends as it was to
+                         ("trap 'read -s -p k$((1))\" \" a; echo no$((1)); read -s b' EXIT; (sleep 1; kill -TERM $$) & exit 3", [(rb"k1 ", KEY[:9])], 143),
+                         ("trap 'read -s -p k$((1))\" \" a; echo no$((1)); read -s b' EXIT; (sleep 1; kill -HUP $$) & exit 3", [(rb"k1 ", KEY[:9])], 129),
+                         ("trap 'while :; do sleep 0.1; done' EXIT; (sleep 0.5; kill -TERM $$) & exit 3", [], 143),
+                         ("trap $'read -s -p k$((1))\" \" a\\necho no$((1))\\nread -s b' EXIT; exit 3", [(rb"k1 ", KEY[:9]), (rb"", "\x03")], 3),
+                         ("trap $'echo A$((1))\\n: ${none?bad}\\necho B$((1))' EXIT; exit 3", [(rb"A1\s[^@]*B1\s", "")], 3),  # what goes wrong ends its line only
+                         ("trap 'echo T$((1))' TERM; trap 'read -s -p k$((1))\" \" a; echo A$((1))' EXIT; (sleep 1; kill -TERM $$) & exit 3", [(rb"k1 ", KEY[:9]), (rb"T1\s+A1\s", "")], 3),
+                         # nobody is there any more: the command in front ends, and so does the shell
+                         ("trap 'echo X$((1))' EXIT; (sleep 0.8; kill -HUP $$) & while :; do sleep 0.1; done", [(rb"\sX1\s", "")], 129),
+                         ("trap 'echo H$((1))' HUP; (sleep 0.8; kill -HUP $$) & sleep 1.2; echo we$((1))ll", [(rb"\sH1\s+we1ll\s", ""), bye], 0),
                          # so does the second `read`, when the first was too late for half a line
                          ("trap 'echo T$((1))' TERM; (trap \"{ read -t 0.6 -p 'k$((0)) ' x; read -s -p 'k$((1)) ' y; } </dev/tty\" EXIT; :) & (sleep 2; kill -TERM $$) & sleep 1.2",
                           [(rb"k0 ", "ab"), (rb"k1 ", KEY[:9]), (rb"\sT1\s", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0)):
         got = on(run, (p, s + "\r"), *steps, S=s, **env)
-        check(re.search(rb"st %s mode 111 end " % (rb"\d+" if st is None else b"%d" % st), got), "the editor and %s: %r" % (s, got[-400:]))
+        check(re.search(rb"st %s mode 111 end " % (rb"\d+" if st is None else b"%d" % st), got) and b"no1" not in got, "the editor and %s, %r: %r" % (s, steps[:1], got[-400:]))
     with open(env["HISTFILE"], encoding="utf-8") as f:
         text = f.read()
     check("read -s" in text and not any(x.decode() in text for x in PARTS), "read -s: in the history")
@@ -1105,7 +1138,7 @@ def twins():
 def main():
     global CLI, CLI2, WORK
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "hidden": hidden, "shared": shared, "root": root, "exec_json": exec_json, "installers": installers, "twins": twins}
+    parts = {"options": options, "arguments": arguments, "programs": programs, "signals": signals, "terminal": terminal, "hidden": hidden, "shared": shared, "editor": editor, "root": root, "exec_json": exec_json, "installers": installers, "twins": twins}
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", required=True)
     ap.add_argument("--cli2")

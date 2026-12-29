@@ -13,7 +13,10 @@ All notable user-facing changes to this project are documented here.
   programs in the background go on.
 - Fixed: **a signal was not heard while a trap ran**, so that ^C and `kill` could not end a script that hung in what it does on `EXIT`.
   Now one that has no trap ends it there too, as in Bash, and one that has a trap runs it. The signal that ended the script does not
-  cut its `EXIT` trap short; a second one does.
+  cut its `EXIT` trap short; a second one does. In a shell at the terminal, too, `kill`, HUP and ^C end what it does on `EXIT` (after ^C
+  the status is the one it was to end with), and HUP ends a command in front, and then the shell.
+- Fixed: a signal with a trap that came at the prompt was lost when Enter was typed on an empty line, or while text was pasted; and
+  a paste whose end did not come took ^C and every key after it. Now ^C or such a signal gives up what was pasted.
 - Fixed: **`awk` took a letter behind a `\` in a pattern for the letter itself**, so that `sub(/\r$/, "")` made `heade` of
   `header`. `\t \r \n \f \v \a \b`, `\015` and `\x0d` are characters now, in brackets and outside, in `/.../` and in a string
   (`"\\r$"`), wherever a pattern goes: `~ !~ sub gsub match split FS RS -F`. `\b` was the edge of a word there and `\1` an
@@ -22,7 +25,11 @@ All notable user-facing changes to this project are documented here.
   Windows only with `-s`). There `-n` and `-N` said `Invalid argument`, and `-t` did not end once part of a line was typed.
 - Fixed, on the console of Windows: what is typed behind the `:` of `read -d :` is there for the next `read`, Enter included; a line of
   more than 512 characters for `read -s` needs Enter once, not twice; a character typed with Alt and digits, or an emoji, ends
-  `read -s -n 1`; the line after a `read` that `timeout` ended is not lost.
+  `read -s -n 1`; the line after a `read` that `timeout` ended is not lost. Nor does `-t` leave anything to the next `read` when Enter comes just
+  as the time is over; jobs that read at the same time take turns, and `kill` ends the one it is for; half an emoji in front of another
+  character is `U+FFFD`, not the end of the input; Ctrl+^ does not end a line; one key after another (`read -n 1`, then `read -s -n 1`)
+  comes from a line that was typed at once; ^C or `kill` just before the console begins to wait is not left lying until Enter.
+- Fixed: `ash_cancel` in one thread while another closed the shell, once the cancelled script had ended, could use memory that was given back.
 - Fixed: ^C at a `read` on Windows let the script run its next command before it ended. A script that ^C or `kill` ends while it
   waits for a job of built-in commands does not wait for that job any more.
 

@@ -685,29 +685,29 @@ enum { NATIVES(AS_ENUM) F_FORMAT, F_OP /* those in OPS follow */ };
 ASH_TABLE(char) NAMES[] = NATIVES(AS_TEXT), TYPES[] = NATIVES(AS_TYPE) " ";
 
 /* and in its own language, where names with _ are known that a program does not know: the name with the number of arguments, then what follows it behind def; no text of C99 is longer than 4095 bytes */
-ASH_TABLE(char) LIB[] =
-    "map1\0(f):[.[]|f];\0" "select1\0(f):if f then . else empty end;\0" "values0\0:select(.!=null);\0" "not0\0:if . then false else true end;\0"
-    "recurse0\0:recurse(.[]?);\0" "recurse1\0(f):def r:.,(f|r);r;\0" "error0\0:error(.);\0" "env0\0:$ENV;\0"
-    "add0\0:add(.[]);\0" "add1\0(f):reduce f as $x(null;.+$x);\0"
-    "join1\0($x):reduce .[]as $i(null;(if . then .+$x else\"\"end)+($i|if type|.==\"number\"or.==\"boolean\"then tojson else . end))//\"\";\0"
-    "flatten0\0:flatten(99);\0"
-    "flatten1\0($n):reduce .[]as $x([];.+if($x|type)==\"array\"and $n!=0 then $x|flatten($n-1)else[$x]end);\0"
-    "reverse0\0:[.[length-1-range(length)]];\0" "scalars0\0:select(type|.!=\"array\"and.!=\"object\");\0"
-    "paths0\0:paths(1);\0" "paths1\0(f):path(..|select(f))|select(.[0]);\0" "del1\0(f):f|=empty;\0"
-    "to_entries0\0:[keys_unsorted[]as $k|{key:$k,value:.[$k]}];\0" "with_entries1\0(f):to_entries|map(f)|from_entries;\0"
-    "from_entries0\0:reduce .[]as $x({};.+{($x|.key//.name//.Name//.Key):($x|if has(\"value\")then .value else .Value end)});\0"
-    "map_values1\0(f):.[]|=f;\0" "in1\0(o):. as $x|o|has($x);\0"
-    "sort0\0:_sort(.);\0" "sort_by1\0(f):_sort(map([f]));\0" "group_by1\0(f):_group(map([f]));\0" "unique_by1\0(f):[group_by(f)[]|.[0]];\0"
-    "min_by1\0(f):sort_by(f)|.[0];\0" "max_by1\0(f):sort_by(f)|last;\0" "min0\0:sort|.[0];\0" "max0\0:sort|last;\0" "unique0\0:[_group(.)[]|.[0]];\0"
-    "any0\0:any(.);\0" "any1\0(f):[first(.[]|f|select(.))]!=[];\0" "all0\0:all(.);\0" "all1\0(f):any(f|not)|not;\0"
-    "first0\0:.[0];\0" "last0\0:.[-1];\0" "first1\0(f):limit(1;f);\0" "last1\0(f):reduce f as $x([];[$x])|.[];\0"
-    "limit2\0($n;f):if $n>0 then _limit(f;$n)elif $n==0 then empty else error(\"limit doesn't support negative count\")end;\0"
-    "range1\0($n):range(0;$n);\0" "range2\0($a;$b):def r:if $b-.>0 then .,(.+1|r)else empty end;$a|r;\0"
-    "inputs0\0:def r:input|.,r;try r catch if .==\"break\"then empty else error end;\0"
-    "ltrimstr1\0($x):if startswith($x)then .[$x|length:]else . end;\0" "rtrimstr1\0($x):if endswith($x)then .[:length-($x|length)]else . end;\0"
+ASH_TABLE(char) LIB[] = /* without the ; at the end of each */
+    "map1\0(f):[.[]|f]\0" "select1\0(f):if f then . else empty end\0" "values0\0:select(.!=null)\0" "not0\0:if . then false else true end\0"
+    "recurse0\0:recurse(.[]?)\0" "recurse1\0(f):def r:.,(f|r);r\0" "error0\0:error(.)\0" "env0\0:$ENV\0"
+    "add0\0:add(.[])\0" "add1\0(f):reduce f as $x(null;.+$x)\0"
+    "join1\0($x):reduce .[]as $i(null;(if . then .+$x else\"\"end)+($i|if type|.==\"number\"or.==\"boolean\"then tojson else . end))//\"\"\0"
+    "flatten0\0:flatten(99)\0"
+    "flatten1\0($n):reduce .[]as $x([];.+if($x|type)==\"array\"and $n!=0 then $x|flatten($n-1)else[$x]end)\0"
+    "reverse0\0:[.[length-1-range(length)]]\0" "scalars0\0:select(type|.!=\"array\"and.!=\"object\")\0"
+    "paths0\0:paths(1)\0" "paths1\0(f):path(..|select(f))|select(.[0])\0" "del1\0(f):f|=empty\0"
+    "to_entries0\0:[keys_unsorted[]as $k|{key:$k,value:.[$k]}]\0" "with_entries1\0(f):to_entries|map(f)|from_entries\0"
+    "from_entries0\0:reduce .[]as $x({};.+{($x|.key//.name//.Name//.Key):($x|if has(\"value\")then .value else .Value end)})\0"
+    "map_values1\0(f):.[]|=f\0" "in1\0(o):. as $x|o|has($x)\0"
+    "sort0\0:_sort(.)\0" "sort_by1\0(f):_sort(map([f]))\0" "group_by1\0(f):_group(map([f]))\0" "unique_by1\0(f):[group_by(f)[]|.[0]]\0"
+    "min_by1\0(f):sort_by(f)|.[0]\0" "max_by1\0(f):sort_by(f)|last\0" "min0\0:sort|.[0]\0" "max0\0:sort|last\0" "unique0\0:[_group(.)[]|.[0]]\0"
+    "any0\0:any(.)\0" "any1\0(f):[first(.[]|f|select(.))]!=[]\0" "all0\0:all(.)\0" "all1\0(f):any(f|not)|not\0"
+    "first0\0:.[0]\0" "last0\0:.[-1]\0" "first1\0(f):limit(1;f)\0" "last1\0(f):reduce f as $x([];[$x])|.[]\0"
+    "limit2\0($n;f):if $n>0 then _limit(f;$n)elif $n==0 then empty else error(\"limit doesn't support negative count\")end\0"
+    "range1\0($n):range(0;$n)\0" "range2\0($a;$b):def r:if $b-.>0 then .,(.+1|r)else empty end;$a|r\0"
+    "inputs0\0:def r:input|.,r;try r catch if .==\"break\"then empty else error end\0"
+    "ltrimstr1\0($x):if startswith($x)then .[$x|length:]else . end\0" "rtrimstr1\0($x):if endswith($x)then .[:length-($x|length)]else . end\0"
     "index1\0($x):if type==\"array\"then . as $a|([$x]|flatten(1))as $y|first(range(length)|select($a[.:.+($y|length)]==$y))//null "
-    "elif .==null then . else(split($x)|select(.[1])|.[0]|length)//null end;\0"
-    "_op3\0(p;v;g):v as $v|p|=([.,$v]|g);\0"; /* p op= v */
+    "elif .==null then . else(split($x)|select(.[1])|.[0]|length)//null end\0"
+    "_op3\0(p;v;g):v as $v|p|=([.,$v]|g)\0"; /* p op= v */
 
 typedef struct prog { /* a text that is parsed */
     jq *j;
@@ -828,7 +828,7 @@ static const def *define(prog *p, int lib) { /* the token is its name */
     if (lib) f->next = p->j->defs, p->j->defs = f;
     need(p, ':');
     *hole = expr(p, 1);
-    need(p, ';');
+    if (!lib) need(p, ';');
     p->names = lib ? names : x, p->at = f->at;
     return f;
 }

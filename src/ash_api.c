@@ -290,7 +290,11 @@ static int finish(ash_shell *sh, int wait) {
 }
 int ash_finish(ash_shell *sh) { return sh && sh->top ? finish(sh, 1) : ASH_ERR_ARG; }
 void ash_cancel(ash_shell *sh) {
-    if (sh) ash_i_token_stop(sh->fam, sh->tok, 143);
+    ash_fam *const fam = sh ? sh->fam : NULL;
+    if (!fam) return;
+    A_INC(&fam->refs); /* who hears of it may close sh at once: ash_close waits for this one */
+    ash_i_token_stop(fam, sh->tok, 143);
+    (void)A_DEC(&fam->refs);
 }
 void ash_i_signal(ash_shell *sh, int t) {
     if (A_GET(&sh->fam->ignored) >> t & 1) return;

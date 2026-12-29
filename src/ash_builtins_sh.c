@@ -493,12 +493,8 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         ptrdiff_t n;
         ash_os os;
         /* nothing else ends a wait for one key; but a line is seen being typed only when it is read */
-        if (console && f->rest) {
-            if (until && ash_i_mono() >= until) return 2;
-        } else {
-            while ((raw > 1 || until) && (r = ash_i_ready(f)) < 1 && (!r || raw > 1))
-                if ((r = linger(sh, until)) != 0) return r;
-        }
+        while ((raw > 1 || until) && (r = ash_i_ready(f)) < 1 && (!r || raw > 1))
+            if ((r = linger(sh, until)) != 0) return r;
         if (console && raw > 5) want = console; /* what is behind it stays there, and Enter is not \r\n */
         else if (max && max < want && !(console && until)) want = max | console;
         if (ash_i_is_pipe(f, &os)) {
@@ -511,12 +507,11 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
         n = ash_i_read(sh, f, t, want);
         sh->until = 0;
         if (n <= 0) return n && (r = linger(sh, until)) ? r : (int)n;
-        if (ASH_WIN && raw > 5) f->rest = 0;
         if (ash_i_spend(sh, (size_t)n + 256)) return -E_INTR; /* it may be one byte at a time */
         for (i = 0; more && i < (size_t)n; i++) {
             char ch = t[i];
             if (console && ch == '\r') { /* \r\n is what ends a line there, \r what the key says */
-                if (raw < 6) continue;
+                if (raw < 6 || A_GET(&f->rest)) continue;
                 ch = '\n';
             }
             if (!esc && (uint8_t)ch == delim) {

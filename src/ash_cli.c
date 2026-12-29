@@ -487,11 +487,7 @@ static int run(int argc, char **argv) {
         return st & 255;
     }
     ash_i_let_go(sh->fam); /* programs in the background go on */
-#if ASH_WIN
-    ExitProcess((UINT)(st & 255));
-#else
     _exit(st & 255);
-#endif
 }
 
 #if ASH_WIN

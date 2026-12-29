@@ -234,9 +234,15 @@ ptrdiff_t ash_i_read(ash_shell *sh, ash_file *f, void *p, size_t n) {
     ash_i_unlock(&f->m);
     switch (e) {
         case F_OS:
-            s.rest = 0;
+#if ASH_WIN /* one at a time: what wakes one that waits for a line is a key, which any other might get */
+            while (s.tty && A_SWAP(&sh->fam->reading, 1))
+                if (ash_i_sleep(sh, 2000000) || (sh->until && ash_i_mono() >= sh->until)) return -E_INTR;
+            s.rest = A_GET(&f->rest);
+#endif
             e = ash_i_os_read(sh, &s, p, n, &got);
-            if (ASH_WIN) f->rest = s.rest;
+#if ASH_WIN
+            if (s.tty) A_SET(&f->rest, s.rest), A_SET(&sh->fam->reading, 0);
+#endif
             return e ? -e : (ptrdiff_t)got;
         case F_RING_R: return ring_read(sh, s.ring, p, n);
         case F_ZERO: memset(p, 0, n); return (ptrdiff_t)n;
@@ -315,7 +321,7 @@ int ash_i_ready(ash_file *f) {
     ash_i_lock(&f->m);
     if (f->mem.n > f->at) {
     } else if (f->kind == F_OS) {
-        r = f->seek ? 1 : ash_i_os_ready(f);
+        r = f->seek || A_GET(&f->rest) ? 1 : ash_i_os_ready(f);
     } else if (f->kind == F_RING_R) {
         ash_i_lock(&f->ring->m);
         r = f->ring->n || f->ring->no_writer;

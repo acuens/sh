@@ -1113,7 +1113,7 @@ static int key(ash_edit *e) { /* a character's first byte, a control character, 
     int c = byte(e, -1), v[2] = {0, 0}, i = 0;
     if (c != 27) return c;
     c = byte(e, 50);
-    if (c < 0 || c == 27) return e->ahead = c, K_ESC;
+    if (c < 4 || c == 27) return e->ahead = c, K_ESC; /* 3 may be a signal: it is not to be lost */
     if (c != '[' && c != 'O') {
         c = c == '\n' ? '\r' : c == 8 ? 127 : c < 128 ? TO_LOWER(c) : 0;
         return one_of("fbd\177\r", c, K_WRIGHT);
@@ -1122,7 +1122,7 @@ static int key(ash_edit *e) { /* a character's first byte, a control character, 
         if (c == ';') i = 1;
         else if (IS_DIGIT(c) && v[i] < 1000) v[i] = v[i] * 10 + c - '0';
     }
-    if (c < 0) return e->ahead = c, K_OTHER_KEY;
+    if (c < 4) return e->ahead = c, K_OTHER_KEY;
     if (c == '~') c = v[0] == 200 ? 2 : v[0] < 9 ? "\0H\0\1F\0\0HF"[v[0]] : 0;
     if (v[1] > 2 && (i = one_of("CD\1", c, K_WRIGHT)) != K_OTHER_KEY) return i; /* with Alt or Ctrl */
     return one_of("ABCDHFZ\1\2", c, K_UP);
@@ -1191,20 +1191,21 @@ static size_t last_word(const ash_buf *b, size_t at, int blanks) {
     while (at && IN_WORD(b->p[at - 1])) at--;
     return at;
 }
-/* What is pasted is text: no line of it runs before Enter. Newlines and tabs stay, other controls do not. */
-static void paste(ash_edit *e) {
+/* What is pasted is text: no line of it runs before Enter. Newlines and tabs stay, other controls do not. KEY_NONE; or 3, ^C or a
+ * signal: then nothing of it stays, nor of what is still on its way and would be typed at the next prompt. */
+static int paste(ash_edit *e) {
     ASH_TABLE(char) END[] = "\x1b[201~";
     ash_buf t = {0};
     size_t i, k, m = 0, n = 0;
-    int c;
+    int c, r = KEY_NONE;
     t.max = LINE_MOST;
-    while (m < 6 && (c = byte(e, -1)) != KEY_END) {
-        if (c == KEY_NONE || c == 3) continue; /* a signal, which may come in the middle of the end */
-        ash_i_putc(&t, c), n++;
-        m = c == END[m] ? m + 1 : c == END[0];
+    while (m < 6 && (c = byte(e, r == 3 ? 200 : -1)) != KEY_END) {
+        if (c == 3) r = 3;
+        else if (c != KEY_NONE) ash_i_putc(&t, c), n++, m = c == END[m] ? m + 1 : c == END[0];
+        else if (r == 3) break;
     }
-    if (m < 6) e->ahead = KEY_END;
-    if (!t.err && t.n == n) { /* all of it, or nothing */
+    if (m < 6 && c == KEY_END) e->ahead = c;
+    if (r != 3 && !t.err && t.n == n) { /* all of it, or nothing */
         for (i = k = 0; i < n - m; i++) {
             c = t.p[i];
             if (c == '\r') c = i + 1 < n && t.p[i + 1] == '\n' ? 0 : '\n';
@@ -1214,6 +1215,7 @@ static void paste(ash_edit *e) {
         insert(e, ash_i_str(&t), k);
     }
     ash_i_bfree(&t);
+    return r;
 }
 
 /* ------------------------------------------------------------------ completion */
@@ -1599,7 +1601,9 @@ static int edit(ash_edit *e, int more) { /* 1: a line, 0: that was all, -1: forg
             case '\t':
                 k = complete(e);
                 continue;
-            case K_PASTE: paste(e); break;
+            case K_PASTE:
+                k = paste(e);
+                continue;
             case K_NEWLINE: insert(e, "\n", 1); break;
             default:
                 if (k >= 32 && k < K_ESC) {
@@ -1636,7 +1640,9 @@ int ash_i_edit_line(ash_shell *sh, void *ctx, ash_buf *out, int more) {
         return 0;
     }
     if (!e->loaded) hist_load(e), e->loaded = 1;
-    A_SET(&sh->fam->sig, 0);
+    ash_i_signals(sh); /* one that came since: its trap runs now, and what has none is over */
+    if (sh->jump == J_EXIT) return -1;
+    sh->jump = J_NONE;
     memset(e->seen, 0, sizeof e->seen);
     prompts(e, more);
     e->ran = 0, e->row = 0, b->err = 0;

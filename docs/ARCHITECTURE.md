@@ -71,6 +71,7 @@ steps, the umask of the process) are read and written with `A_GET` and `A_SET`.
 A signal waits while a trap runs only if it has a trap itself, and while `PS4` is expanded: `ash_i_deaf` is the one place that says so,
 for whoever loops, waits or reads. The signals are counted (`sigs`), so that the trap on `EXIT` is deaf to the one that ended the
 script and to no other: it notes the count when it begins (`seen`), in its subshells as well, and the next signal ends it.
+At the terminal ^C gives up a line and TERM is nothing; but once the shell is `finished`, what runs is the trap on `EXIT`, and all three end it.
 
 A command in the background is waited for until it is known whether it is a program, whose number `$!` is; not when it
 is built in, not while it opens a FIFO, and never for more than two seconds.
@@ -119,6 +120,8 @@ The console of Windows is read in one call that ends with Enter, and to cancel i
 clock and at the token, and when it is time puts one key into the queue, `^^`, that ends the call with what is there. What a line has
 beyond the call stays in the console, where no `Peek` sees it: `rest` says that there is some. Whether a line is complete is seen by the
 Enter in the queue, all of it; with `-d` and the like one character is taken at a time, for what is behind the end is the next one's.
+The key is for one call: only one thread is in it at a time (`reading`), and when that ended by itself, `unwake` takes the key out of the queue
+again. A `^^` with a virtual key code is somebody's own. The same thread looks for signals, since ^C ends the call only when it is under way.
 
 Aliases are put into the text while it is read, as POSIX describes it: the lexer goes on in the text of the alias, remembers which are open, and
 the line numbers stay those of the file: all that an alias stands for is on the line of its name, however many it has itself.

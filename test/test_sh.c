@@ -459,6 +459,16 @@ static void cancelling(void) {
         ash_close(sh);
         ash_mem_free(&m);
     }
+    for (i = 0; i < 300; i++) { /* it is closed while ash_cancel has not yet returned */
+        canceller c;
+        if (!CHECK(!ash_open(&c.sh, &o))) return;
+        c.after = 0, c.done = 0;
+        if (!CHECK(!ash_i_thread(cancel_main, &c))) A_SET(&c.done, 1), ash_cancel(c.sh);
+        CHECK(ash_eval(c.sh, "while :; do :; done", ASH_NTS) == ASH_ERR_CANCELLED);
+        ash_close(c.sh);
+        while (!A_GET(&c.done)) {
+        }
+    }
     for (i = 0; i < 2; i++) { /* what waits in a function of the host's is not waited for */
         int32_t typed = 0;
         ash_shell *sh;
@@ -510,19 +520,25 @@ static int tty_as_before(void) {
     DWORD m = 0;
     return GetConsoleMode(g_keys, &m) && m == g_was;
 }
-static int tty_type(const char *s) {
-    for (; *s; s++) {
+static int tty_keys(const WCHAR *s, size_t len) {
+    for (; len--; s++) {
         INPUT_RECORD r[2];
         DWORD n;
         memset(r, 0, sizeof r);
         r[0].EventType = r[1].EventType = KEY_EVENT;
         r[0].Event.KeyEvent.bKeyDown = TRUE;
         r[0].Event.KeyEvent.wRepeatCount = r[1].Event.KeyEvent.wRepeatCount = 1;
-        r[0].Event.KeyEvent.uChar.UnicodeChar = r[1].Event.KeyEvent.uChar.UnicodeChar = (WCHAR)(uint8_t)*s;
-        r[0].Event.KeyEvent.wVirtualKeyCode = r[1].Event.KeyEvent.wVirtualKeyCode = *s == '\r' ? VK_RETURN : 0;
+        r[0].Event.KeyEvent.uChar.UnicodeChar = r[1].Event.KeyEvent.uChar.UnicodeChar = *s;
+        r[0].Event.KeyEvent.wVirtualKeyCode = r[1].Event.KeyEvent.wVirtualKeyCode = *s == '\r' ? VK_RETURN : *s == 30 ? '6' : 0;
         if (!WriteConsoleInputW(g_keys, r, 2, &n) || n != 2) return 0;
     }
     return 1;
+}
+static int tty_type(const char *s) {
+    WCHAR w[200];
+    size_t n = 0;
+    for (; *s && n < COUNT(w); s++) w[n++] = (WCHAR)(uint8_t)*s;
+    return tty_keys(w, n);
 }
 static int tty_seen(char *s, int max) { /* what the screen shows, without blanks; it is empty then, and nothing is typed any more */
     WCHAR w[2000];
@@ -640,6 +656,12 @@ static int hidden_run(const char *script, const char *keys, int then, int64_t fa
     tty_seen(seen, seen_max);
     return t.saw;
 }
+#if ASH_WIN
+static int host_type(ash_call *c, int argc, char **argv, void *user) {
+    (void)c, (void)argc, (void)argv, (void)user;
+    return !tty_type("next\r");
+}
+#endif
 static int host_free(ash_call *c, int argc, char **argv, void *user) { /* the editor is done with it */
     (void)c, (void)argc, (void)argv;
     A_SET(&(*(ash_shell **)user)->fam->tty_taken, 0);
@@ -671,6 +693,94 @@ static void taken(void) { /* the editor has the terminal, say: it is waited for,
         ash_mem_free(&m);
     }
 }
+/* jobs that read from one terminal without -s, and one of them is told to end: that one does, and the line is the other's */
+static void several(void) {
+    static const char *const S[] = {"exec 3<$T; read -r -u 3 a && [ $a = line ] & sleep 0.03; read -r -u 3 b & sleep 0.03; kill %2; wait %2; echo $?", "wait %1; echo $?; as_before",
+                                    "exec 3<$T; read -r -u 3 a & sleep 0.03; read -r -u 3 b && [ $b = line ] & sleep 0.03; read -r -t 0.03 -u 3 c; echo $?; kill %1; wait %1; echo $?", "wait %2; echo $?; as_before"};
+    char seen[400];
+    int i;
+    for (i = 0; i < 4; i += 2) {
+        const int64_t t = ash_i_mono();
+        ash_shell *sh;
+        ash_mem m;
+        ash_io io;
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        if (!CHECK(!ash_open(&sh, NULL) && !ash_set_io(sh, &io) && !ash_set_var(sh, "T", TTY_NAME, 0) && !ash_register_builtin(sh, "as_before", host_as_before, NULL))) return;
+        CHECK(!ash_eval(sh, S[i], ASH_NTS) && tty_type("line\r") && !ash_eval(sh, S[i + 1], ASH_NTS));
+        if (!CHECK(m.out && !strcmp(m.out, i ? "142\n143\n0\nback " : "143\n0\nback ") && ms_since(t) < 3000 * SLOW)) printf("several %d: %s\n", i, m.out ? m.out : "");
+        ash_close(sh);
+        ash_mem_free(&m);
+        tty_seen(seen, sizeof seen);
+    }
+}
+#if ASH_WIN
+static void late_enter(void *p) {
+    Sleep((DWORD)*(int32_t *)p);
+    tty_type("\r");
+    A_SET((int32_t *)p, 0);
+}
+static void halves(void) { /* characters in two halves, one half alone, the key that ends a wait */
+#define PAIR 0xd83d, 0xde00
+#define LONE "\xef\xbf\xbd"
+    static const struct {
+        const char *script;
+        int pad; /* so many letters first */
+        WCHAR keys[9];
+        const char *out;
+    } K[] = {{"read -r -s -d : x; read -r -s y; echo $x.$y", 0, {PAIR, ':', 'o', 'k', '\r'}, "\xf0\x9f\x98\x80.ok\n"},
+             {"read -r -s -d : x; read -r -s y; echo $x.$y", 0, {0xd800, 0x4e2d, ':', 'o', 'k', '\r'}, LONE "\xe4\xb8\xad.ok\n"},
+             {"read -r -s -d : x; read -r -s y; echo $x.$y", 0, {0xd800, ':', '\r'}, LONE ".\n"},
+             {"read -r -s -d : x; read -r -s y; echo $x.$y", 0, {0xd800, PAIR, 0xde00, ':', '\r'}, LONE "\xf0\x9f\x98\x80" LONE ".\n"},
+             {"read -r -s -t 0.2 -d : x; echo $?$x", 0, {0xd800}, "142" LONE "\n"},
+             {"read -r -s -n 4 x; read -r -s y; echo $x.$y", 0, {PAIR, 'o', 'k', '\r'}, "\xf0\x9f\x98\x80.ok\n"},
+             {"read -r -n 4 x; read -r -s y; echo $x.$y", 0, {PAIR, 'o', 'k', '\r'}, "\xf0\x9f\x98\x80.ok\n"},
+             {"read -r -n 4 x; read -r -s y; echo $x.$y", 0, {0xd800, 0x4e2d, 'o', 'k', '\r'}, "?\xe4\xb8\xad.ok\n"},
+             {"read -r -s x; echo ${x: -2}.${#x}", 511, {PAIR, 'e', '\r'}, "\xf0\x9f\x98\x80" "e.513\n"},
+             {"read -r -s x; echo ${x: -2}.${#x}", 511, {0xd800, 0x4e2d, '\r'}, LONE "\xe4\xb8\xad.513\n"},
+             /* ^^ as somebody types it ends nothing; the one that ends a wait is never in what comes next, not even when it stood alone behind 512 letters */
+             {"read -r x; echo $?$x", 0, {30, 'o', 'k', '\r'}, "0ok\n"},
+             {"read -r -s -n 1 x; [ \"$x\" = $'\\x1e' ]; echo $?", 0, {30}, "0\n"},
+             {"read -r -t 0.05 x; echo $?${#x}; late; read -r y; echo $?$y", 512, {0}, "142512\n0next\n"},
+             /* one after the other from a line that is there */
+             {"read -n 1 a; read -s -n 1 b; read -s -n 1 c; read -t 0; echo $?; read -s -n 9 d; read -s -t 0.03 e; echo $?$a$b$c$d", 0, {'a', 'b', 'c', 'd', 'e', '\r'}, "0\n142abcde\n"}};
+    size_t i, k;
+    ash_shell *sh;
+    ash_mem m;
+    ash_io io;
+    INPUT_RECORD r[64];
+    DWORD n;
+    char seen[400];
+    for (i = 0; i < COUNT(K); i++) {
+        const int64_t t = ash_i_mono();
+        memset(&m, 0, sizeof m);
+        ash_io_memory(&io, &m);
+        if (!CHECK(!ash_open(&sh, NULL) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "late", host_type, NULL))) return;
+        CHECK(!ash_eval(sh, "exec </dev/tty", ASH_NTS));
+        for (k = 0; k < (size_t)K[i].pad; k++) CHECK(tty_type("a"));
+        for (k = 0; k < COUNT(K[i].keys) && K[i].keys[k]; k++) {
+        }
+        CHECK(tty_keys(K[i].keys, k) && !ash_eval(sh, K[i].script, ASH_NTS));
+        if (!CHECK(m.out && !strcmp(m.out, K[i].out) && !m.err_n && ms_since(t) < 2000 * SLOW)) printf("%s (%d): \"%s\" %s\n", K[i].script, (int)i, m.out ? m.out : "", m.err ? m.err : "");
+        CHECK(tty_as_before());
+        ash_close(sh);
+        ash_mem_free(&m);
+        tty_seen(seen, sizeof seen);
+    }
+    /* Enter comes when the time is over: whoever is first, nothing is left */
+    if (!CHECK(!ash_open(&sh, NULL) && !ash_eval(sh, "exec </dev/tty", ASH_NTS))) return;
+    for (i = 0; i < 40; i++) {
+        int32_t ms = 12 + (int32_t)i % 8;
+        CHECK(tty_type("A") && !ash_i_thread(late_enter, &ms));
+        ash_eval(sh, "read -r -t 0.015 x", ASH_NTS);
+        while (A_GET(&ms)) a_moment();
+        if (PeekConsoleInputW(g_keys, r, COUNT(r), &n))
+            for (k = 0; k < n; k++) CHECK(ash_i_typed(r + k) != 30);
+        tty_seen(seen, sizeof seen);
+    }
+    ash_close(sh);
+}
+#endif
 #define SHOW "; echo \"$? <$x>\"; as_before"
 static void hidden(void) {
     /* read -s and more, what is typed, what is done then, how it ends, what comes out */
@@ -728,6 +838,10 @@ static void hidden(void) {
     }
     CHECK(!st);
     taken();
+    several();
+#if ASH_WIN
+    halves();
+#endif
 #if !ASH_WIN
     /* the terminal goes away while somebody types, and before: it says so, and the next one is another matter */
     for (i = 0; i < 2; i++) {
