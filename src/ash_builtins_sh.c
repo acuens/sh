@@ -503,9 +503,9 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
             }
             want += want < got;
         }
-        sh->until = until;
+        sh->until = until, sh->quiet = raw > 1;
         n = ash_i_read(sh, f, t, want);
-        sh->until = 0;
+        sh->until = sh->quiet = 0;
         if (n <= 0) return n && (r = linger(sh, until)) ? r : (int)n;
         if (ash_i_spend(sh, (size_t)n + 256)) return -E_INTR; /* it may be one byte at a time */
         for (i = 0; more && i < (size_t)n; i++) {

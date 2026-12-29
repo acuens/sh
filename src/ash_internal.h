@@ -440,6 +440,11 @@ typedef struct ash_blocked {
     int64_t until;
     int32_t woken, over;
     ash_shell *sh; /* Windows: whose signals end it, too */
+#if ASH_WIN
+    ash_mutex m;
+    ash_cond c; /* it is over */
+    int32_t there; /* the key that ends a read is in the queue */
+#endif
     ash_token *tok;
     struct ash_blocked *next;
 } ash_blocked;
@@ -482,7 +487,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
     int32_t tty_taken; /* a terminal is changed by one at a time: a `read`, which found it as in `was`, the editor, the end of the program */
     int32_t tty_please; /* the prompt waits for it and there is a signal: a `read` gives it back */
-    int32_t reading; /* Windows: somebody reads from the console */
+    int32_t reading; /* Windows: somebody reads from the console, or has changed it */
     uint64_t was[16];
 };
 
@@ -522,7 +527,8 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int stop; /* ASH_ERR_*: memory, a limit or ash_cancel ended it */
     unsigned spent; /* bytes gone through since the last step they made */
     int64_t until; /* Windows: a line that is being typed ends then, or 0 */
-    int seen; /* while the trap on EXIT runs: ~fam->sigs when that began, it may run because of them; 1: there was a trapped one, no job is waited for */
+    int quiet; /* Windows: `reading` is this one's own: its `read` has changed the console */
+    int seen; /* while the trap on EXIT runs: ~fam->sigs when that began, it may run because of them; 1: there was a trapped one or ^C, no job is waited for */
     char *cwd;
     ash_params *par;
     ash_token *tok;
@@ -533,7 +539,7 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int top;   /* the shell of ash_open itself */
     int loops; /* loops around */
     int in_trap; /* how many are around; IN_PROMPT more: PS4 is expanded */
-    int finished; /* 1: its trap on EXIT runs or has run; more: ^C at the terminal ended that, all of it, and the status stays */
+    int finished; /* 1: its trap on EXIT runs or has run; 2: ^C at the terminal ends that, with the traps in it, and the status stays */
     int interactive;
     int pipe_n;
     int *pipe_status;

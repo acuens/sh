@@ -695,11 +695,15 @@ static void taken(void) { /* the editor has the terminal, say: it is waited for,
 }
 /* jobs that read from one terminal without -s, and one of them is told to end: that one does, and the line is the other's */
 static void several(void) {
-    static const char *const S[] = {"exec 3<$T; read -r -u 3 a && [ $a = line ] & sleep 0.03; read -r -u 3 b & sleep 0.03; kill %2; wait %2; echo $?", "wait %1; echo $?; as_before",
+    static const char *const S[] = {
+#if ASH_WIN /* there the screen and what is typed are left to who reads, and so when it is ended before its turn; elsewhere it is as with Bash */
+                                    "exec 3<$T; read -r -u 3 a && [ $a = line ] & sleep 0.03; read -r -s -u 3 b & sleep 0.03; as_before; kill %2; wait %2; echo $?", "wait %1; echo $?; as_before",
+#endif
+                                    "exec 3<$T; read -r -u 3 a && [ $a = line ] & sleep 0.03; read -r -u 3 b & sleep 0.03; kill %2; wait %2; echo $?", "wait %1; echo $?; as_before",
                                     "exec 3<$T; read -r -u 3 a & sleep 0.03; read -r -u 3 b && [ $b = line ] & sleep 0.03; read -r -t 0.03 -u 3 c; echo $?; kill %1; wait %1; echo $?", "wait %2; echo $?; as_before"};
     char seen[400];
     int i;
-    for (i = 0; i < 4; i += 2) {
+    for (i = 0; i < (int)COUNT(S); i += 2) {
         const int64_t t = ash_i_mono();
         ash_shell *sh;
         ash_mem m;
@@ -708,7 +712,7 @@ static void several(void) {
         ash_io_memory(&io, &m);
         if (!CHECK(!ash_open(&sh, NULL) && !ash_set_io(sh, &io) && !ash_set_var(sh, "T", TTY_NAME, 0) && !ash_register_builtin(sh, "as_before", host_as_before, NULL))) return;
         CHECK(!ash_eval(sh, S[i], ASH_NTS) && tty_type("line\r") && !ash_eval(sh, S[i + 1], ASH_NTS));
-        if (!CHECK(m.out && !strcmp(m.out, i ? "142\n143\n0\nback " : "143\n0\nback ") && ms_since(t) < 3000 * SLOW)) printf("several %d: %s\n", i, m.out ? m.out : "");
+        if (!CHECK(m.out && !strcmp(m.out, i == COUNT(S) - 2 ? "142\n143\n0\nback " : i == COUNT(S) - 4 ? "143\n0\nback " : "back 143\n0\nback ") && ms_since(t) < 3000 * SLOW)) printf("several %d: %s\n", i, m.out ? m.out : "");
         ash_close(sh);
         ash_mem_free(&m);
         tty_seen(seen, sizeof seen);
@@ -725,7 +729,7 @@ static void halves(void) { /* characters in two halves, one half alone, the key 
 #define LONE "\xef\xbf\xbd"
     static const struct {
         const char *script;
-        int pad; /* so many letters first */
+        int pad; /* so many letters first; below 0: characters of three bytes */
         WCHAR keys[9];
         const char *out;
     } K[] = {{"read -r -s -d : x; read -r -s y; echo $x.$y", 0, {PAIR, ':', 'o', 'k', '\r'}, "\xf0\x9f\x98\x80.ok\n"},
@@ -743,8 +747,12 @@ static void halves(void) { /* characters in two halves, one half alone, the key 
              {"read -r -s -n 1 x; [ \"$x\" = $'\\x1e' ]; echo $?", 0, {30}, "0\n"},
              {"read -r -t 0.05 x; echo $?${#x}; late; read -r y; echo $?$y", 512, {0}, "142512\n0next\n"},
              /* one after the other from a line that is there */
-             {"read -n 1 a; read -s -n 1 b; read -s -n 1 c; read -t 0; echo $?; read -s -n 9 d; read -s -t 0.03 e; echo $?$a$b$c$d", 0, {'a', 'b', 'c', 'd', 'e', '\r'}, "0\n142abcde\n"}};
-    size_t i, k;
+             {"read -n 1 a; read -s -n 1 b; read -s -n 1 c; read -t 0; echo $?; read -s -n 9 d; read -s -t 0.03 e; echo $?$a$b$c$d", 0, {'a', 'b', 'c', 'd', 'e', '\r'}, "0\n142abcde\n"},
+             /* the most that 1,024 bytes take, and half a character at the end of it */
+             {"read -r -n 1024 x; echo $? ${#x} \"${x: -2}\"; read -r -s y; echo $y", -341, {0xd800, 0x4e2d, 'o', 'k', '\r'}, "0 342 \xe4\xb8\xad?\n\xe4\xb8\xad" "ok\n"},
+             /* ^^ in the rest of a line: it is no reason to wait for the end of another, for ever */
+             {"read -r -n 1 a; read -r -s -t 0.1 -n 1 b; echo $?; [ \"$a$b\" = $'a\\x1e' ]; echo $?; read -r -t 0.05 c; echo $?", 0, {'a', 30, 30}, "0\n0\n142\n"}};
+    static const WCHAR WIDE = 0x4e2d;    size_t i, k;
     ash_shell *sh;
     ash_mem m;
     ash_io io;
@@ -757,7 +765,7 @@ static void halves(void) { /* characters in two halves, one half alone, the key 
         ash_io_memory(&io, &m);
         if (!CHECK(!ash_open(&sh, NULL) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "late", host_type, NULL))) return;
         CHECK(!ash_eval(sh, "exec </dev/tty", ASH_NTS));
-        for (k = 0; k < (size_t)K[i].pad; k++) CHECK(tty_type("a"));
+        for (k = 0; k < (size_t)abs(K[i].pad); k++) CHECK(K[i].pad < 0 ? tty_keys(&WIDE, 1) : tty_type("a"));
         for (k = 0; k < COUNT(K[i].keys) && K[i].keys[k]; k++) {
         }
         CHECK(tty_keys(K[i].keys, k) && !ash_eval(sh, K[i].script, ASH_NTS));
@@ -767,8 +775,19 @@ static void halves(void) { /* characters in two halves, one half alone, the key 
         ash_mem_free(&m);
         tty_seen(seen, sizeof seen);
     }
+    /* what was typed for somebody else is still there when a `read -s` is ended before its turn */
+    if (!CHECK(!ash_open(&sh, NULL) && !ash_eval(sh, "exec </dev/tty 3<&0", ASH_NTS))) return;
+    A_SET(&sh->fam->reading, 1);
+    CHECK(tty_type("keep\r") && ash_eval(sh, "read -r -s -u 3 x & sleep 0.03; kill %1; wait %1", ASH_NTS) == 143 && tty_as_before());
+    A_SET(&sh->fam->reading, 0);
+    CHECK(!ash_eval(sh, "read -r -t 1 x && [ $x = keep ]", ASH_NTS) && !A_GET(&sh->fam->reading) && !A_GET(&sh->fam->tty_taken));
+    /* the time is over at once, but the key is there: also when it is the one that ends a wait, which nobody may take for that */
+    for (i = 0; i < 40; i++) {
+        static const WCHAR KEYS[] = {'a', 30, 30};
+        CHECK(tty_keys(KEYS, 3) && !ash_eval(sh, "read -r -n 1 x && read -r -s -t 0.000001 -n 1 y && [ \"$x$y\" = $'a\\x1e' ]", ASH_NTS) && tty_as_before());
+        tty_seen(seen, sizeof seen);
+    }
     /* Enter comes when the time is over: whoever is first, nothing is left */
-    if (!CHECK(!ash_open(&sh, NULL) && !ash_eval(sh, "exec </dev/tty", ASH_NTS))) return;
     for (i = 0; i < 40; i++) {
         int32_t ms = 12 + (int32_t)i % 8;
         CHECK(tty_type("A") && !ash_i_thread(late_enter, &ms));
@@ -1000,6 +1019,28 @@ static int host_raise(ash_call *c, int argc, char **argv, void *user) { /* ^C, o
     if (!++*(int *)user) ash_i_signal(ash_call_shell(c), T_INT);
     return 0;
 }
+#if ASH_WIN
+static void much(void) { /* 8 GiB are asked for: what comes is there. A small piece of memory, many times in a row, is the place for it */
+    enum { PIECE = 1 << 24, N = 64 };
+    const HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, PIECE, NULL);
+    char *const p = (char *)VirtualAlloc(NULL, (SIZE_T)PIECE * N, MEM_RESERVE, PAGE_NOACCESS);
+    ash_opts o = opts_of(0);
+    ash_shell *sh;
+    int i, ok = map && p && VirtualFree(p, 0, MEM_RELEASE);
+    for (i = 0; i < N && ok; i++) ok = MapViewOfFileEx(map, FILE_MAP_WRITE, 0, 0, PIECE, p + (size_t)i * PIECE) != NULL;
+    if (CHECK(ok) && CHECK(!ash_open(&sh, &o))) {
+        ash_file *const f = ash_i_file(sh->fam, F_RANDOM);
+        CHECK(f && ash_i_read(sh, f, p, ((size_t)1 << 31) * 4) == 1 << 30);
+        for (i = 0; i < 64 && !p[i]; i++) {
+        }
+        CHECK(i < 64);
+        ash_i_file_unref(f);
+        ash_close(sh);
+    }
+    for (i = 0; i < N && ok; i++) UnmapViewOfFile(p + (size_t)i * PIECE);
+    CloseHandle(map);
+}
+#endif
 static void edges(void) {
     /* what a script does before PS4 brings a ^C, how it ends, what it says */
     static const struct {
@@ -1017,6 +1058,12 @@ static void edges(void) {
         {"echo a & sleep 0.05; signal 4; echo never", 143, "a\n"}, /* the job looks at nothing of the end of the script: seen by TSan */
         /* and in any other trap */
         {"trap 'echo a; signal 2; echo never' TERM; signal 4; echo never", 130, "a\n"}, {"trap 'echo a; signal 2; echo b' TERM; trap 'echo T' INT; signal 4; echo c", 0, "a\nb\nT\nc\n"}},
+      ASK[] = { /* somebody types: ^C ends all of the trap on EXIT, whatever runs in it and however often it comes. It is no reason to wait for a job, and the status stays */
+        {"trap 'kill -INT $$' USR1; trap 'while ((i++ < 40)); do kill -USR1 $$; done; echo never' EXIT; exit 5", 5, ""}, {"trap $'while ((i++ < 40)); do signal 2; done\necho never\nsignal 2\necho never' EXIT; exit 5", 5, ""},
+        {"trap 'echo b; signal 2; echo never' USR1; trap $'echo a; kill -USR1 $$; echo never\necho never' EXIT; exit 5", 5, "a\nb\n"},
+        {"trap 'signal 2; echo never' USR1; trap 'kill -USR1 $$; echo c' USR2; trap 'kill -USR2 $$; echo never' EXIT; exit 5", 5, "c\n"}, /* one that has a trap waits for the end of another */
+        {"trap 'sleep 9 & signal 2; echo never' EXIT; exit 5", 5, ""}, {"sleep 9 & trap 'signal 2 & sleep 9; echo never' EXIT; exit 5", 5, ""},
+        {"trap 'echo T' INT; trap 'echo a; signal 2; echo b' EXIT; exit 5", 5, "a\nT\nb\n"}, {"trap 'echo b; signal 4; echo never' USR1; trap 'echo a; kill -USR1 $$; echo never' EXIT; exit 5", 143, "a\nb\n"}},
       RAISE[] = {{"", 130, ""}, {"trap 'echo T; exit 3' INT", 3, "T\n"}, {"trap 'echo T' INT", 0, "T\nafter\n"}, {"trap '' INT", 0, "after\n"}};
     static const char *const READ[] = {"cat", "cat -A", "tee", "tee nosuch/a", "head -n 9", "head -c -1", "tail -n 1", "tail -c +2", "wc", "wc -m", "wc -l", "grep b", "grep -c x", "grep -r b -",
         "sort", "uniq", "cut -c 1", "tr a b", "cmp - <(printf 'b\\nab\\342\\202c')", "cmp <(printf 'b\\nab\\342\\202c') -", "diff - /dev/null", "sed p", "sed -n '$p'", "xargs echo", "sha256sum", "crc32", "gzip -c", "zstd -c", "zcat -f"};
@@ -1096,6 +1143,28 @@ static void edges(void) {
         if (r.st != ENDS[i].st || strcmp(out_of(&r), ENDS[i].out)) printf("%s\n", ENDS[i].first);
         IS(r, ENDS[i].st, ENDS[i].out);
     }
+    for (i = 0; i < COUNT(ASK); i++) {
+        run_t r;
+        o = opts_of(0);
+        memset(&r, 0, sizeof r);
+        ash_io_memory(&io, &r.m);
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "signal", host_signal, NULL))) return;
+        sh->interactive = 1;
+        t = ash_i_mono();
+        ash_eval(sh, ASK[i].first, ASH_NTS);
+        r.st = ash_finish(sh);
+        CHECK(ms_since(t) < 2000 * SLOW && !sh->in_trap);
+        if (r.st != ASK[i].st || strcmp(out_of(&r), ASK[i].out)) printf("%s\n", ASK[i].first);
+        CHECK(r.st == ASK[i].st && !strcmp(out_of(&r), ASK[i].out));
+        /* the host goes on with it: another trap ends nothing */
+        r.m.out_n = 0;
+        CHECK(!ash_eval(sh, "trap 'echo U' USR1; kill -USR1 $$; echo on", ASH_NTS) && !strcmp(out_of(&r), "U\non\n"));
+        ash_close(sh);
+        ash_mem_free(&r.m);
+    }
+#if ASH_WIN
+    much();
+#endif
     /* no number is that of a <( ) */
     IS(run(0, "f() { for u in bogus -1 10 19 99999999999999999999 ''; do read -u \"$u\" x 2>/dev/null; echo -n $?; done; cat ${10}; read -u 3 x 3<<< y; echo $x; }; f <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(echo last)", NULL), 0, "111111last\ny\n");
     IS(run(0, "mktemp -u 'dirXXX\\no' >/dev/null 2>&1; echo $?; mktemp -u --suffix='\\evil' tXXX >/dev/null 2>&1; echo $?; mktemp -u dirXXX/no 2>/dev/null; echo $?; mktemp -u --suffix=/evil tXXX 2>/dev/null; echo $?", NULL), 0, ASH_WIN ? "1\n1\n1\n1\n" : "0\n0\n1\n1\n");

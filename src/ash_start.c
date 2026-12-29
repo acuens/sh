@@ -27,6 +27,8 @@ static char *plain_path(ash_shell *sh, const char *s) {
     for (i = strlen(p); i > ash_i_root_len(p) && p[i - 1] == '/';) p[--i] = 0;
     return p;
 }
+static const char *in(ash_shell *sh, const char *dir, const char *name) { return dir ? ash_i_afmt(sh, "%s%s", dir, name) : NULL; }
+static int filled(ash_shell *sh, const char *root) { return is(sh, in(sh, root, "/etc/profile"), 'f') || is(sh, in(sh, root, "/opt/mingw64/bin"), 'd'); }
 static const char *root_of(ash_shell *sh) { /* the portable root, or NULL */
     const char *s = value(sh, "ACUENS_ROOT");
     ash_buf b = {0};
@@ -41,10 +43,10 @@ static const char *root_of(ash_shell *sh) { /* the portable root, or NULL */
         n = (size_t)(base - root);
         if (n > 5 && !strncmp(base - 5, ASH_WIN && base[-4] == 'B' ? "/Bin/" : "/bin/", 5)) root[n - 5] = 0;
         else root = NULL;
-        if (root && !is(sh, s = ash_i_afmt(sh, "%s/etc/profile", root), 'f') && !is(sh, s = ash_i_afmt(sh, "%s/opt/mingw64/bin", root), 'd')) root = NULL;
-        if (root && s) {
+        if (root && !filled(sh, root)) root = NULL;
+        if (root) {
             give(sh, "ACUENS_ROOT", root);
-            give(sh, "SHELL", ash_i_afmt(sh, ASH_WIN ? "%s/bin/acuens-sh.exe" : "%s/bin/acuens-sh", root));
+            give(sh, "SHELL", in(sh, root, ASH_WIN ? "/bin/acuens-sh.exe" : "/bin/acuens-sh"));
         }
     }
     ash_i_bfree(&b);
@@ -60,6 +62,7 @@ static void add_path(ash_shell *sh, ash_buf *b, const char *dir) {
 static void environment(ash_shell *sh) {
     ASH_TABLE(char) XDG[] = "XDG_CONFIG_HOME\0.config\0XDG_DATA_HOME\0.local/share\0XDG_CACHE_HOME\0.cache\0";
     ASH_TABLE(char) MSYS[] = "MSYSTEM\0MSYSTEM_PREFIX\0MSYSTEM_CARCH\0MSYSTEM_CHOST\0MINGW_PREFIX\0MINGW_CHOST\0MSYS2_PATH_TYPE\0LOGINSHELL\0";
+    ASH_TABLE(char) DIRS[] = "/bin\0/opt/mingw64/bin\0/opt/git/cmd\0";
     const char *const root = root_of(sh), *host, *user, *s, *home;
     const char *const mode = value(sh, "ACUENS_HOME_MODE"), *const keep = value(sh, "ACUENS_KEEP_ENV");
     ash_buf b = {0};
@@ -67,7 +70,7 @@ static void environment(ash_shell *sh) {
     /* where the system thinks home is; a shell inside such a shell was told already */
     if (!ASH_WIN || !(host = value(sh, "USERPROFILE"))) {
         host = value(sh, "HOME");
-        s = root ? ash_i_afmt(sh, "%s/home/", root) : NULL;
+        s = in(sh, root, "/home/");
         if (s && host && !strncmp(host, s, strlen(s)) && value(sh, "HOST_HOME")) host = value(sh, "HOST_HOME");
     }
     if (host && (host = plain_path(sh, host)) != NULL) give(sh, "HOST_HOME", host);
@@ -88,7 +91,7 @@ static void environment(ash_shell *sh) {
         give(sh, "HOME", home);
         for (s = XDG; home && *s; s = ash_i_nth(s, 2))
             if (!value(sh, s)) give(sh, s, ash_i_afmt(sh, "%s/%s", home, ash_i_nth(s, 1)));
-        s = ash_i_afmt(sh, "%s/var/tmp", root);
+        s = in(sh, root, "/var/tmp");
         if (s && !ash_i_mkdirs(sh, s, 0700)) {
             give(sh, "TMPDIR", s);
             if (ASH_WIN && !ash_i_native(sh, s, &b)) {
@@ -100,14 +103,12 @@ static void environment(ash_shell *sh) {
             ash_i_bfree(&b);
         }
     }
-    if (ASH_WIN && !(keep && !strcmp(keep, "1")) && (is(sh, ash_i_afmt(sh, "%s/opt/mingw64/bin", root), 'd') || is(sh, ash_i_afmt(sh, "%s/etc/profile", root), 'f')) && !sh->stop) {
+    if (ASH_WIN && !(keep && !strcmp(keep, "1")) && filled(sh, root) && !sh->stop) {
         const char *win = value(sh, "SYSTEMROOT");
         for (s = MSYS; *s; s = ash_i_nth(s, 1)) ash_i_flag(sh, s, 0, V_READONLY), ash_i_unset(sh, s);
         if (!win || !(win = plain_path(sh, win)) || (strlen(win) == 10 && (*win | 32) == 'c' && (win[3] | 32) == 'w')) win = "C:/Windows";
-        add_path(sh, &b, ash_i_afmt(sh, "%s/bin", root));
-        add_path(sh, &b, ash_i_afmt(sh, "%s/opt/mingw64/bin", root));
-        add_path(sh, &b, ash_i_afmt(sh, "%s/opt/git/cmd", root));
-        add_path(sh, &b, ash_i_afmt(sh, "%s/System32", win));
+        for (s = DIRS; *s; s = ash_i_nth(s, 1)) add_path(sh, &b, in(sh, root, s));
+        add_path(sh, &b, in(sh, win, "/System32"));
         add_path(sh, &b, win);
         if (b.err) ash_i_oom(sh);
         else give(sh, "PATH", ash_i_str(&b));
@@ -143,17 +144,15 @@ void ash_i_start(ash_shell *sh, int how) {
     const ash_mark m = ash_i_mark(&sh->mem);
     if (!login && !rc) return;
     environment(sh);
-    home = value(sh, "HOME");
     if (login) {
-        if ((s = value(sh, "ACUENS_ROOT")) != NULL) run_file(sh, ash_i_afmt(sh, "%s/etc/profile", s));
-        home = value(sh, "HOME");
-        if (home) run_file(sh, ash_i_afmt(sh, "%s/.profile", home));
-        home = value(sh, "HOME");
+        run_file(sh, in(sh, value(sh, "ACUENS_ROOT"), "/etc/profile"));
+        run_file(sh, in(sh, value(sh, "HOME"), "/.profile"));
     }
+    home = value(sh, "HOME");
     if (rc) {
-        s = home ? ash_i_afmt(sh, "%s/.ashrc", home) : NULL;
+        s = in(sh, home, "/.ashrc");
         run_file(sh, s);
-        t = (env = value(sh, "XDG_CONFIG_HOME")) != NULL ? ash_i_afmt(sh, "%s/acuens/shrc", env) : home ? ash_i_afmt(sh, "%s/.config/acuens/shrc", home) : NULL;
+        t = (env = value(sh, "XDG_CONFIG_HOME")) != NULL ? in(sh, env, "/acuens/shrc") : in(sh, home, "/.config/acuens/shrc");
         if (!same_file(sh, s, t)) run_file(sh, t);
         if ((env = value(sh, "ENV")) != NULL && (env = ash_i_expand_text(sh, env)) != NULL && !same_file(sh, env, s) && !same_file(sh, env, t)) run_file(sh, env);
     }

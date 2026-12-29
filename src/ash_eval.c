@@ -1064,7 +1064,7 @@ int ash_i_run_trap(ash_shell *sh, int t) {
     ash_i_free(s);
     sh->line = line, sh->cond = cond;
     if (sh->jump == J_EXIT) return 1;
-    sh->jump = jump, sh->jump_n = n, sh->status = st;
+    sh->jump = sh->finished > 1 ? J_DISCARD : jump, sh->jump_n = n, sh->status = st;
     return 0;
 }
 
@@ -1078,7 +1078,8 @@ void ash_i_signals(ash_shell *sh) {
         return;
     }
     if (sh->interactive && t == T_INT) {
-        sh->jump = J_DISCARD, sh->status = 130, sh->finished <<= 1;
+        sh->jump = J_DISCARD, sh->status = 130;
+        if (sh->seen) sh->finished = 2, sh->seen = 1;
         return;
     }
     if (sh->interactive && !sh->finished && t != T_HUP) return;
@@ -1245,7 +1246,7 @@ int ash_i_finish(ash_shell *sh, int wait) {
             sh->seen = ~A_GET(&sh->fam->sigs);
             if (ash_i_run_trap(sh, T_EXIT)) st = sh->status;
             wait &= sh->seen < 1;
-            sh->seen = 0;
+            sh->seen = 0, sh->finished = 1;
         }
     }
     for (j = wait && !sh->fam->ended_by ? sh->jobs : NULL; j; j = j->next) { /* threads end with the process; programs do not */

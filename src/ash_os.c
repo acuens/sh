@@ -199,7 +199,7 @@ static int dev_kind(const char *p, int *fd) {
     int k;
     *fd = -1;
 #if ASH_WIN
-    if ((TO_LOWER(p[0]) == 'n') && (TO_LOWER(p[1]) == 'u') && (TO_LOWER(p[2]) == 'l') && !p[3]) return F_NULL;
+    if ((p[0] | 32) == 'n' && (p[1] | 32) == 'u' && (p[2] | 32) == 'l' && !p[3]) return F_NULL;
 #endif
     if (strncmp(p, "/dev/", 5)) return -1;
     p += 5;
@@ -217,11 +217,10 @@ static int open_dev(ash_shell *sh, const char *path, ash_file **f, int *e) {
     if (fd >= 0) {
         *f = fd < ASH_NFD ? sh->fd[fd] : NULL;
         ash_i_file_ref(*f);
-        *e = *f ? 0 : E_NOENT;
     } else {
         *f = ash_i_file(sh->fam, k);
-        *e = *f ? 0 : E_NOMEM;
     }
+    *e = *f ? 0 : fd < 0 ? E_NOMEM : E_NOENT;
     return 1;
 }
 
@@ -435,7 +434,7 @@ int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
     int e, fd;
     const int k = dev_kind(path, &fd);
     if (k >= 0) {
-        if (fd >= 0) return sh->fd[fd < ASH_NFD ? fd : 0] && fd < ASH_NFD ? ash_i_os_fstat(sh->fd[fd], st) : E_NOENT;
+        if (fd >= 0) return fd < ASH_NFD && sh->fd[fd] ? ash_i_os_fstat(sh->fd[fd], st) : E_NOENT;
         device(st, 'c');
         return 0;
     }
@@ -649,7 +648,7 @@ int ash_i_readlink(ash_shell *sh, const char *path, ash_buf *b) {
             if (base + off + len <= got) {
                 const WCHAR *s = (const WCHAR *)(const void *)(u->b + base + off);
                 len /= 2;
-                if (len > 4 && s[0] == '\\' && s[1] == '?' && s[2] == '?' && s[3] == '\\') s += 4, len -= 4;
+                if (len > 4 && !memcmp(s, L"\\??\\", 4 * sizeof *s)) s += 4, len -= 4;
                 narrow(b, s, (int)len);
                 slashes(b);
                 e = b->err ? ash_i_oom(sh), E_NOMEM : 0;
@@ -671,6 +670,11 @@ int ash_i_utimes(ash_shell *sh, const char *path, int64_t at, int64_t mt) {
     return e;
 }
 
+static int dir_done(ash_buf *b) { /* C:/x */
+    slashes(b);
+    b->p[0] = (char)TO_UPPER(b->p[0]);
+    return 0;
+}
 int ash_i_cwd(ash_buf *b) {
     WCHAR *w;
     const DWORD n = GetCurrentDirectoryW(0, NULL);
@@ -679,9 +683,7 @@ int ash_i_cwd(ash_buf *b) {
     narrow(b, w, -1);
     ash_i_free(w);
     if (b->err || !b->n) return E_NOMEM;
-    slashes(b);
-    if (b->n > 1 && b->p[1] == ':') b->p[0] = (char)TO_UPPER(b->p[0]);
-    return 0;
+    return dir_done(b);
 }
 int ash_i_tmpdir(ash_shell *sh, ash_buf *b) {
     WCHAR w[MAX_PATH + 2];
@@ -694,10 +696,8 @@ int ash_i_tmpdir(ash_shell *sh, ash_buf *b) {
         narrow(b, w, (int)n);
     }
     if (b->err) return E_NOMEM;
-    slashes(b);
-    while (b->n > 3 && b->p[b->n - 1] == '/') b->p[--b->n] = 0;
-    b->p[0] = (char)TO_UPPER(b->p[0]);
-    return 0;
+    while (b->n > 3 && IS_SEP(b->p[b->n - 1])) b->p[--b->n] = 0;
+    return dir_done(b);
 }
 
 /* ------------------------------------------------------------------ handles */
@@ -742,11 +742,11 @@ int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got) {
 }
 
 /* what was typed and nobody has read: n of them, 0 as well when there is no memory */
-static INPUT_RECORD *queue(const ash_file *f, DWORD *n) {
+static INPUT_RECORD *queue(const ash_file *f, DWORD *n, int take) {
     INPUT_RECORD *r = NULL;
     *n = 0;
     GetNumberOfConsoleInputEvents((HANDLE)f->os, n);
-    if (*n && (r = (INPUT_RECORD *)ash_i_alloc(*n * sizeof *r)) != NULL) PeekConsoleInputW((HANDLE)f->os, r, *n, n);
+    if (*n && (r = (INPUT_RECORD *)ash_i_alloc(*n * sizeof *r)) != NULL) (take ? ReadConsoleInputW : PeekConsoleInputW)((HANDLE)f->os, r, *n, n);
     else *n = 0;
     return r;
 }
@@ -762,27 +762,40 @@ static int half_next(const ash_file *f) { /* whether the next key is the other h
     }
     return low_half(c);
 }
+static int unwake(const ash_file *f, int take) { /* whether the key of wake is in the queue; it is taken out, and the others put back, in their order */
+    DWORD n, i, k = 0;
+    INPUT_RECORD *const r = queue(f, &n, take);
+    for (i = 0; i < n; i++)
+        if (ash_i_typed(r + i) != 30 || r[i].Event.KeyEvent.wVirtualKeyCode) r[k++] = r[i];
+    if (take && k) WriteConsoleInputW((HANDLE)f->os, r, k, &i);
+    ash_i_free(r);
+    return k < n;
+}
 static int read_console(ash_file *f, const ash_blocked *b, char *p, size_t n, size_t *got) {
     WCHAR w[513];
-    DWORD k = 0, j = 0, line = 0;
-    int woken;
+    DWORD k = 0, j = 0, mode = 0;
+    int woken, line;
     const DWORD want = (DWORD)MIN((n - (n > 3)) / 3, 512); /* four bytes: one that is in two halves */
     CONSOLE_READCONSOLE_CONTROL c = {sizeof c, 0, 1u << 30, 0}; /* wake: ^^ ends a line, too */
     if (!want) return E_INVAL;
-    GetConsoleMode((HANDLE)f->os, &line);
-    line = f->rest || line & ENABLE_LINE_INPUT;
+    GetConsoleMode((HANDLE)f->os, &mode);
 again:
+    line = f->rest || mode & ENABLE_LINE_INPUT;
     if (!ReadConsoleW((HANDLE)f->os, w, want, &k, &c)) return last();
     if (!k) return E_INTR; /* Ctrl-C */
-    woken = A_GET(&b->woken);
-    f->rest = line && k == want && w[k - 1] != '\n' && w[k - 1] != 30;
-    if (w[k - 1] == 30 && (line || woken) && !--k) { /* one key: it may be meant */
-        if (woken) return E_INTR;
-        goto again; /* somebody typed it */
+    if (k == want && n > 3 && (w[k - 1] & 0xfc00) == 0xd800 && (line || half_next(f)) && ReadConsoleW((HANDLE)f->os, w + k, 1, &j, NULL) && j) {
+        if (!low_half(w[k]) && n < COUNT(w) * 3) w[k - 1] = '?'; /* U+FFFD and what is behind it may be too long */
+        k++;
     }
-    if (k == want && n > 3 && (w[k - 1] & 0xfc00) == 0xd800 && (line || half_next(f)) && ReadConsoleW((HANDLE)f->os, w + k, 1, &j, NULL)) {
-        if (!low_half(w[k]) && n < sizeof w) w[k - 1] = '?'; /* U+FFFD and what is behind it may be too long */
-        k += j;
+    f->rest = line && k >= want && w[k - 1] != '\n' && w[k - 1] != 30;
+    if (w[k - 1] == 30) {
+        woken = A_GET(&b->woken);
+        while (woken && !A_GET(&b->there)) nap(1000000);
+        woken = woken && !unwake(f, 0); /* as long as the key of wake is there, this one is somebody's */
+        if ((line || woken) && !--k) { /* one key: it may be meant */
+            if (woken) return E_INTR;
+            goto again;
+        }
     }
     if (k && w[0] == 26) k = 0; /* Ctrl-Z in front of a line */
     *got = k ? (size_t)WideCharToMultiByte(CP_UTF8, 0, w, (int)k, p, (int)n, NULL, NULL) : 0;
@@ -798,27 +811,17 @@ static void wake(ash_blocked *b) {
         CancelSynchronousIo((HANDLE)b->what);
     } else if (!A_SWAP(&b->woken, 1)) {
         WriteConsoleInputW((HANDLE)b->tty, &R, 1, &n);
+        A_SET(&b->there, 1);
     }
 }
 static DWORD WINAPI too_late(void *p) { /* ends a line that is still being typed then, or when there is a signal: ^C a moment before the read does not end it */
     ash_blocked *const b = (ash_blocked *)p;
+    ash_i_lock(&b->m);
     while (!A_GET(&b->over)) {
         if ((b->until && ash_i_mono() >= b->until) || ash_i_stopped(b->sh)) wake(b);
-        nap(1000000);
+        SleepConditionVariableSRW((PCONDITION_VARIABLE)&b->c, (PSRWLOCK)&b->m, 1, 0);
     }
     return 0;
-}
-static void unwake(const ash_file *f) { /* the read had ended by itself: the key of wake is not for the next one */
-    DWORD n, i, j;
-    INPUT_RECORD *const r = queue(f, &n);
-    for (i = n; i--;) {
-        if (ash_i_typed(r + i) != 30 || r[i].Event.KeyEvent.wVirtualKeyCode) continue;
-        ReadConsoleInputW((HANDLE)f->os, r, n--, &j); /* the others stay, in their order */
-        memmove(r + i, r + i + 1, (n - i) * sizeof *r);
-        if (n) WriteConsoleInputW((HANDLE)f->os, r, n, &j);
-        break;
-    }
-    ash_i_free(r);
 }
 int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     ash_blocked b;
@@ -826,12 +829,11 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     DWORD k = 0, have = 0;
     int e = 0, at_once;
     *got = 0;
-    if (n > 1u << 30) n = 1u << 30;
     at_once = f->seek || (f->pipe && PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &have, NULL) && have);
-    b.sh = sh, b.tty = f->tty ? f->os : 0, b.until = sh->until, b.woken = b.over = 0;
+    b.sh = sh, b.tty = f->tty ? f->os : 0, b.until = sh->until, b.woken = b.there = b.over = 0, b.m.p = b.c.p = NULL;
     if (!at_once) hold(sh, &b, this_thread());
     if (!at_once && ash_i_stopped(sh)) e = E_INTR;
-    else if ((f->tty || b.until) && ash_i_os_ready(f) < 1 && !(t = CreateThread(NULL, 65536, too_late, &b, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL))) e = E_AGAIN;
+    else if ((f->tty || (b.until && ash_i_os_ready(f) < 1)) && !(t = CreateThread(NULL, 65536, too_late, &b, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL))) e = E_AGAIN;
     else if (f->tty)
         for (e = read_console(f, &b, (char *)p, n, got); e == E_INTR && k < 100 && !A_GET(&b.woken) && !ash_i_sleep(sh, 1000000); k++) {
         } /* the thread that hears of a ^C comes later */
@@ -840,10 +842,11 @@ int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     if (!at_once) CloseHandle(let_go(sh, &b));
     if (t) {
         A_SET(&b.over, 1);
+        ash_i_wake(&b.c);
         WaitForSingleObject(t, INFINITE);
         CloseHandle(t);
     }
-    if (f->tty && b.woken) unwake(f);
+    if (f->tty && b.woken && unwake(f, 0)) unwake(f, 1); /* the read had ended by itself: that key is not for the next one */
     return e == E_PIPE ? 0 : e;
 }
 
@@ -1019,7 +1022,7 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     HANDLE h[3], uniq[3], job;
     ash_running *run = (ash_running *)ash_i_zalloc(sizeof *run);
     ash_buf line = {0}, t = {0};
-    WCHAR *wline = NULL, *wapp = NULL, *wenv = NULL, *wdir = NULL;
+    WCHAR *wline = NULL, *wapp = NULL, *wenv = NULL, *wdir = NULL, s[MAX_PATH];
     SIZE_T size = 0;
     int i, e, nu = 0;
     DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
@@ -1031,15 +1034,13 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
     if (!e) wapp = widen(mem, t.p, t.n, 0, &e);
     if (wapp) backslashes(wapp);
     if (batch && wapp) {
-        WCHAR s[MAX_PATH];
         const UINT k = GetSystemDirectoryW(s, MAX_PATH - 8);
         ash_i_puts(&line, "cmd.exe /e:ON /v:OFF /d /c \"\"");
         narrow(&line, wapp, -1);
         ash_i_putc(&line, '"');
         if (!k || k >= MAX_PATH - 8) e = E_NOENT;
         else memcpy(s + k, L"\\cmd.exe", 9 * sizeof *s);
-        t.n = 0;
-        if (!e) narrow(&t, s, -1), wapp = widen(mem, t.p, t.n, 0, &e);
+        wapp = s;
     } else {
         quote_arg(&line, argv[0], 0);
     }
@@ -1366,16 +1367,18 @@ int ash_i_quiet(ash_file *f, int how) {
     int ok;
     typedef char fits[ENABLE_LINE_INPUT == 1 << 1 && ENABLE_ECHO_INPUT == 2 << 1 ? 1 : -1];
     (void)sizeof(fits);
-    INPUT_RECORD r[8];
-    DWORD n;
     if (how > 0) {
-        if (A_SWAP(&fam->tty_taken, 1)) return E_BUSY;
+        if (A_SWAP(&fam->reading, 1)) return E_BUSY; /* somebody who wants to see what is typed */
+        if (A_SWAP(&fam->tty_taken, 1)) {
+            A_SET(&fam->reading, 0);
+            return E_BUSY;
+        }
         *was = 0;
         GetConsoleMode((HANDLE)f->os, was);
     }
-    while (how < 0 && PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n) && n) ReadConsoleInputW((HANDLE)f->os, r, n, &n);
+    if (how < 0) FlushConsoleInputBuffer((HANDLE)f->os);
     ok = SetConsoleMode((HANDLE)f->os, *was & ~(DWORD)(how & 2 ? how << 1 : 0));
-    if (how <= 0 || !ok) A_SET(&fam->tty_taken, 0);
+    if (how <= 0 || !ok) A_SET(&fam->tty_taken, 0), A_SET(&fam->reading, 0);
     return ok ? 0 : E_IO;
 }
 int ash_i_typed(const void *event) { /* a character, or 0. Alt and digits: when Alt goes up */
@@ -1389,7 +1392,7 @@ int ash_i_os_ready(ash_file *f) {
     if (!f->tty) return !PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &n, NULL) || n;
     /* a mouse that moves is no input, nor is a key that goes up. A line is there when it is complete, however long it is */
     GetConsoleMode((HANDLE)f->os, &mode);
-    r = queue(f, &n); /* no memory: it is asked again */
+    r = queue(f, &n, 0); /* no memory: it is asked again */
     while (n-- && yes < 1)
         if ((c = ash_i_typed(r + n)) != 0) yes = c == '\r' || !(mode & ENABLE_LINE_INPUT) ? 1 : -1;
     ash_i_free(r);
@@ -1713,7 +1716,6 @@ int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got) {
 int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     const int fd = (int)f->os;
     *got = 0;
-    if (n > 1u << 30) n = 1u << 30;
     for (;;) {
         ssize_t k;
         if (!f->seek) { /* never blocked for longer than a tenth of a second */

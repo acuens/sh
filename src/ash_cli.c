@@ -349,7 +349,7 @@ static int bench(int json) {
         if (!json) ash_i_fmt(&b, i == TREE ? " (at most %d)\n" : "\n", GATE_US);
         m.out_n = m.err_n = 0;
     }
-    if (ash_get_var(sh, "d") && *ash_get_var(sh, "d")) bad |= ash_eval(sh, "cd /&&rm -r \"$d\"", ASH_NTS) != 0;
+    if ((name = ash_get_var(sh, "d")) != NULL && *name) bad |= ash_eval(sh, "cd /&&rm -r \"$d\"", ASH_NTS) != 0;
     if (json) ash_i_fmt(&b, "},\"tree_max_us\":%d,\"gates_met\":%s}\n", GATE_US, us <= GATE_US ? "true" : "false");
     else ash_i_puts(&b, us <= GATE_US ? "all gates met\n" : "gate missed\n");
     ash_set_io(sh, NULL);
@@ -379,11 +379,9 @@ static int selftest(void) {
     return bad != 0;
 }
 
+static void tell(const char *s) { say(2, s, strlen(s)); }
 static int complain(const char *s, const char *more) {
-    say(2, "acuens-sh: ", 11);
-    say(2, s, strlen(s));
-    say(2, more, strlen(more));
-    say(2, "\n", 1);
+    tell("acuens-sh: "), tell(s), tell(more), tell("\n");
     return 2;
 }
 static int run(int argc, char **argv) {

@@ -546,6 +546,8 @@ def hidden():
     # one key after another from a line that is there; ^^ is no end of anything
     got = on("read -n 1 -p 'k1 ' a; read -s -n 1 b; read -s -n 1 c; read -s d; echo \"<$a|$b|$c|$d>\"; echo end", (rb"k1 ", "abcde\r"))
     check(b"<a|b|c|de> end " in got, "read -n 1, then read -s -n 1 twice: %r" % got[-300:])
+    got = on("read -n 1 -p 'k1 ' a; read -s -t 0.5 -n 1 b; echo; echo \"st $? <$a${#b}>\"; read -s -t 0.3 b; echo \"st $?\"; mode; echo end", (rb"k1 ", "a\x1e\x1e"))
+    check(b"st 0 <a1> st 142 mode 111 end " in got, "read -n 1, then ^^ twice: %r" % got[-300:])
     got = on("read -p 'k1 ' x; echo \"st $? <${x: -4}>\"; echo end", (rb"k1 ", "\x1enext\r"))
     check(b"st 0 <next> end " in got, "read, ^^: %r" % got[-300:])
     # two jobs wait for a line: kill ends the one it is for, the line is for the other
@@ -633,6 +635,9 @@ def editor():
                          ("trap 'read -s -p k$((1))\" \" a; echo no$((1)); read -s b' EXIT; (sleep 1; kill -HUP $$) & exit 3", [(rb"k1 ", KEY[:9])], 129),
                          ("trap 'while :; do sleep 0.1; done' EXIT; (sleep 0.5; kill -TERM $$) & exit 3", [], 143),
                          ("trap $'read -s -p k$((1))\" \" a\\necho no$((1))\\nread -s b' EXIT; exit 3", [(rb"k1 ", KEY[:9]), (rb"", "\x03")], 3),
+                         # wherever in it the ^C comes: in the trap of another signal, or when a job is running that nobody waits for then
+                         ("trap 'echo U$((1)); sleep 9' USR1; trap $'kill -USR1 $$; read -s -p no$((1)) a\necho no$((1))' EXIT; exit 3", [(rb"\sU1\s", 0.1), (rb"", "\x03")], 3),
+                         ("trap 'while :; do sleep 0.2; done & echo J$((1)); sleep 9; echo no$((1))' EXIT; exit 3", [(rb"\sJ1\s", 0.1), (rb"", "\x03")], 3),
                          ("trap $'echo A$((1))\\n: ${none?bad}\\necho B$((1))' EXIT; exit 3", [(rb"A1\s[^@]*B1\s", "")], 3),  # what goes wrong ends its line only
                          ("trap 'echo T$((1))' TERM; trap 'read -s -p k$((1))\" \" a; echo A$((1))' EXIT; (sleep 1; kill -TERM $$) & exit 3", [(rb"k1 ", KEY[:9]), (rb"T1\s+A1\s", "")], 3),
                          # nobody is there any more: the command in front ends, and so does the shell
