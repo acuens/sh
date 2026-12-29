@@ -876,6 +876,11 @@ static int listens(void *ctx, int fd, const void *p, size_t n) {
     if (fd == 2 && n < sizeof f->err - (size_t)f->n) memcpy(f->err + f->n, p, n), f->n += (int)n;
     return 0;
 }
+static int host_signal(ash_call *c, int argc, char **argv, void *user) {
+    (void)user;
+    ash_i_signal(ash_call_shell(c), argc > 1 ? argv[1][0] - '0' : T_INT);
+    return 0;
+}
 static int host_raise(ash_call *c, int argc, char **argv, void *user) { /* ^C, once */
     (void)argc, (void)argv;
     if (!++*(int *)user) ash_i_signal(ash_call_shell(c), T_INT);
@@ -887,7 +892,18 @@ static void edges(void) {
         const char *first;
         int st;
         const char *out;
-    } RAISE[] = {{"", 130, ""}, {"trap 'echo T; exit 3' INT", 3, "T\n"}, {"trap 'echo T' INT", 0, "T\nafter\n"}, {"trap '' INT", 0, "after\n"}};
+    } ENDS[] = {{"trap 'echo a; signal 2; echo never' EXIT", 130, "a\n"}, {"trap 'echo a; signal 4; echo never' EXIT", 143, "a\n"}, {"trap 'echo a; signal 1; echo never' EXIT", 129, "a\n"},
+        {"trap 'echo a; (signal 2; echo never); echo never' EXIT", 130, "a\n"}, {"trap 'echo a; x=$(signal 4; echo never >&2); echo never' EXIT", 143, "a\n"}, {"trap 'echo a; signal 2 & sleep 999; echo never' EXIT", 130, "a\n"},
+        {"trap 'echo a; signal 2 & wait; echo never' EXIT; exit 3", 130, "a\n"}, {"trap 'echo a; { read x < <(signal 2; sleep 999); echo never; } | cat; echo never' EXIT", 130, "a\n"},
+        /* what ended the script does not cut short what it does at the end; the next one does */
+        {"trap 'echo a; echo $(echo b; echo c); (echo d) | cat; sleep 0.01; echo e' EXIT; signal 4; echo never", 143, "a\nb c\nd\ne\n"}, {"trap 'echo a; signal 2; echo never' EXIT; signal 4; echo never", 130, "a\n"},
+        {"trap 'echo a; signal 4; echo never' EXIT; signal 4; echo never", 143, "a\n"},
+        /* one that has a trap runs it, one that is ignored is nothing */
+        {"trap 'echo T' INT; trap 'echo a; signal 2; echo b' EXIT; exit 7", 7, "a\nT\nb\n"}, {"trap 'echo T; exit 5' TERM; trap 'echo a; signal 4; echo never' EXIT", 5, "a\nT\n"}, {"trap '' TERM; trap 'echo a; signal 4; echo b' EXIT", 0, "a\nb\n"},
+        {"echo a & sleep 0.05; signal 4; echo never", 143, "a\n"}, /* the job looks at nothing of the end of the script: seen by TSan */
+        /* and in any other trap */
+        {"trap 'echo a; signal 2; echo never' TERM; signal 4; echo never", 130, "a\n"}, {"trap 'echo a; signal 2; echo b' TERM; trap 'echo T' INT; signal 4; echo c", 0, "a\nb\nT\nc\n"}},
+      RAISE[] = {{"", 130, ""}, {"trap 'echo T; exit 3' INT", 3, "T\n"}, {"trap 'echo T' INT", 0, "T\nafter\n"}, {"trap '' INT", 0, "after\n"}};
     static const char *const READ[] = {"cat", "cat -A", "tee", "tee nosuch/a", "head -n 9", "head -c -1", "tail -n 1", "tail -c +2", "wc", "wc -m", "wc -l", "grep b", "grep -c x", "grep -r b -",
         "sort", "uniq", "cut -c 1", "tr a b", "cmp - <(printf 'b\\nab\\342\\202c')", "cmp <(printf 'b\\nab\\342\\202c') -", "diff - /dev/null", "sed p", "sed -n '$p'", "xargs echo", "sha256sum", "crc32", "gzip -c", "zstd -c", "zcat -f"};
     static const char *const TIME[] = {"999999999999999999999d", "2300000001", "9223372036", "106751d", "99999999h", "999999999999m"};
@@ -949,6 +965,22 @@ static void edges(void) {
         CHECK(sh->fam->ended_by == (i ? 0 : T_INT) && !sh->in_trap);
         ash_close(sh);
         IS(r, RAISE[i].st, RAISE[i].out);
+    }
+    /* a signal while a trap runs */
+    for (i = 0; i < COUNT(ENDS); i++) {
+        run_t r;
+        o = opts_of(0);
+        memset(&r, 0, sizeof r);
+        ash_io_memory(&io, &r.m);
+        if (!CHECK(!ash_open(&sh, &o) && !ash_set_io(sh, &io) && !ash_register_builtin(sh, "signal", host_signal, NULL))) return;
+        t = ash_i_mono();
+        ash_eval(sh, ENDS[i].first, ASH_NTS);
+        r.st = ash_finish(sh);
+        CHECK(ms_since(t) < 5000 * SLOW);
+        CHECK(!sh->in_trap);
+        ash_close(sh);
+        if (r.st != ENDS[i].st || strcmp(out_of(&r), ENDS[i].out)) printf("%s\n", ENDS[i].first);
+        IS(r, ENDS[i].st, ENDS[i].out);
     }
     /* no number is that of a <( ) */
     IS(run(0, "f() { for u in bogus -1 10 19 99999999999999999999 ''; do read -u \"$u\" x 2>/dev/null; echo -n $?; done; cat ${10}; read -u 3 x 3<<< y; echo $x; }; f <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(:) <(echo last)", NULL), 0, "111111last\ny\n");

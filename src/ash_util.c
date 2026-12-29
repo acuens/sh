@@ -542,3 +542,8 @@ const char *ash_i_num(ash_shell *sh, int64_t v) {
     if (v < 0) *--p = '-';
     return p;
 }
+
+int ash_i_in_name(unsigned c) { return IS_ALNUM(c) || c == '_'; }
+int ash_i_is_space(unsigned c) { return SPACE_HERE(c); }
+int ash_i_down(int c) { return IS_UPPER(c) ? c + 32 : c; }
+int ash_i_up(int c) { return UPPER_HERE(c); }

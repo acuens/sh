@@ -83,10 +83,12 @@ static void catch_signals(void) {
 typedef struct term {
     ash_shell *sh;
     ash_file *out; /* standard error, or else output, when that is one */
+    int told; /* fam->sigs when the last ^C was made a key: it is told once */
+    int cut;  /* a signal came while a job had it: it counts like ^C */
     int known; /* how it was: that is what it gets back, at the end in any case */
 #if ASH_WIN
-    char in[1024];
-    size_t at, n;
+    ash_buf in; /* keys read and not yet asked for */
+    size_t at;
     WCHAR high; /* the first half of a character */
     DWORD mode[3]; /* 0: no console, or one that does not tell */
     UINT cp[2];
@@ -99,21 +101,31 @@ static void term_show(void *ctx, const char *s, size_t n) {
     term *const t = (term *)ctx;
     if (t->out) (void)ash_i_write(t->sh, t->out, s, n);
 }
+/* A signal as a key: 3, its trap runs then, or KEY_END; KEY_NONE. TERM does not wait for the end of the line; others that have a
+ * trap do, as in Bash, but not (any) while there is no line yet. */
+static int heard(const term *t, int any) {
+    const int sig = A_GET(&t->sh->fam->sig);
+    return sig == T_HUP ? KEY_END : sig == T_INT || (sig && t->sh->trap[sig] && (any || sig == T_TERM)) ? 3 : ASH_WIN && sig == T_TERM ? KEY_END : KEY_NONE;
+}
 /* It is the editor's while it reads a line and nobody else's: neither takes for the terminal as it was what the other has
- * made of it for a while. -1: a `read` has it, and before that ends the shell is to. */
-static int take(term *t) {
+ * made of it for a while. A `read` of a job may have it for long: it is asked to give it back when there is a signal. */
+static void take(term *t) {
     ash_fam *const fam = t->sh->fam;
+    t->cut = 0;
     while (A_SWAP(&fam->tty_taken, 1)) {
-        const int sig = A_GET(&fam->sig);
-        if (sig == T_HUP || (ASH_WIN && sig == T_TERM)) return -1;
+        t->cut = heard(t, 1) != KEY_NONE;
+        A_SET(&fam->tty_please, t->cut);
         NAP(5);
     }
-    return 0;
+    A_SET(&fam->tty_please, 0);
 }
-static int given_back(term *t) { /* what a `read` did not want of a line; KEY_NONE */
+static int other_key(term *t) { /* a signal, or what a `read` did not want of a line; KEY_NONE */
     ash_file *const f = t->sh->fd[0];
     char c;
-    int any = 0;
+    const int now = A_GET(&t->sh->fam->sigs);
+    int any = heard(t, t->cut);
+    if (any == KEY_END || (any == 3 && t->told != now)) return t->told = now, any;
+    any = 0;
     if (f) { /* a job may read here, too */
         ash_i_lock(&f->m);
         any = f->kind == F_OS && f->tty && f->mem.n > f->at;
@@ -145,7 +157,8 @@ static int term_raw(void *ctx, int on) {
     for (i = 1; i < 3 && on; i++) /* each time: a program may have left it another way */
         if (t->mode[i] && !SetConsoleMode(std(i), t->mode[i] | ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING)) return -1;
     if (on == 2) return 0;
-    if (!t->out || !t->known || (on && take(t))) return -1;
+    if (!t->out || !t->known) return -1;
+    if (on) take(t);
     ok = SetConsoleMode(std(0), on ? ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS | (t->mode[0] & ENABLE_QUICK_EDIT_MODE) : t->mode[0]);
     if (!on || !ok) A_SET(&t->sh->fam->tty_taken, 0);
     return !ok;
@@ -159,50 +172,46 @@ static void term_size(void *ctx, int *cols, int *rows) {
 static int more_keys(term *t) { /* up to the end of a line; 1: there were some, 0: it has another size, -1: it is gone */
     INPUT_RECORD r[128];
     DWORD n, i;
-    ash_buf b = {0};
     int size = 0, end = 0;
     if (!PeekConsoleInputW(std(0), r, COUNT(r), &n)) return -1;
-    t->at = t->n = 0;
+    t->at = 0;
+    ash_i_bfree(&t->in);
     for (i = 0; i < n && !end; i++) {
         const KEY_EVENT_RECORD *const k = &r[i].Event.KeyEvent;
         WCHAR c;
         int times;
         if (r[i].EventType == WINDOW_BUFFER_SIZE_EVENT) size = 1;
-        if (r[i].EventType != KEY_EVENT || !(c = k->uChar.UnicodeChar) || (!k->bKeyDown && k->wVirtualKeyCode != VK_MENU)) continue; /* Alt and digits: when Alt goes up */
+        if (!(c = (WCHAR)ash_i_typed(r + i))) continue;
         end = c == '\r';
         if (c >= 0xd800 && c < 0xdc00) {
             t->high = c;
             continue;
         }
         for (times = k->bKeyDown ? MIN(MAX(k->wRepeatCount, 1), 40) : 1; times--;)
-            ash_i_put_char(&b, c >= 0xdc00 && c < 0xe000 ? t->high ? 0x10000 + ((uint32_t)(t->high - 0xd800) << 10) + (uint32_t)(c - 0xdc00) : 0xfffd : c);
+            ash_i_put_char(&t->in, c >= 0xdc00 && c < 0xe000 ? t->high ? 0x10000 + ((uint32_t)(t->high - 0xd800) << 10) + (uint32_t)(c - 0xdc00) : 0xfffd : c);
         t->high = 0;
-        if (b.n > sizeof t->in / 2) {
+        if (t->in.n > 512) {
             i++;
             break;
         }
     }
     if (i) ReadConsoleInputW(std(0), r, i, &n);
-    if (!b.err && b.n && b.n <= sizeof t->in) memcpy(t->in, b.p, t->n = b.n);
-    ash_i_bfree(&b);
-    return t->n || !size;
+    return t->in.n || !size;
 }
 static int term_key(void *ctx, int ms) {
     term *const t = (term *)ctx;
-    int c = given_back(t);
-    if (c != KEY_NONE) return c;
-    while (t->at == t->n) {
-        const int sig = A_GET(&t->sh->fam->sig), wait = ms < 0 || ms > 200 ? 200 : ms;
+    int c;
+    while ((c = other_key(t)) == KEY_NONE && t->at == t->in.n) {
+        const int wait = ms < 0 || ms > 200 ? 200 : ms;
         const DWORD r = WaitForSingleObject(std(0), (DWORD)wait);
-        if (sig == T_INT) return A_SET(&t->sh->fam->sig, 0), 3;
-        if (sig == T_TERM || sig == T_HUP || r == WAIT_FAILED) return KEY_END;
+        if (r == WAIT_FAILED) return KEY_END;
         if (r == WAIT_OBJECT_0) {
             if ((c = more_keys(t)) < 1) return c < 0 ? KEY_END : KEY_NONE;
         } else if (ms >= 0 && (ms -= wait) <= 0) {
             return KEY_NONE;
         }
     }
-    return (uint8_t)t->in[t->at++];
+    return c != KEY_NONE ? c : (uint8_t)t->in.p[t->at++];
 }
 #else
 static volatile sig_atomic_t g_resized;
@@ -231,7 +240,8 @@ static int term_raw(void *ctx, int on) {
         sigaction(SIGWINCH, &a, NULL);
         return t->known = !tcgetattr(0, &t->mode), t->known - 1;
     }
-    if (!t->out || !t->known || (on && take(t))) return -1;
+    if (!t->out || !t->known) return -1;
+    if (on) take(t);
     if (on && !tcgetattr(0, &m) && t->sh->status <= 128) t->mode = m; /* `stty` counts; what a program left behind that was killed does not */
     m = t->mode;
     if (on) {
@@ -251,15 +261,11 @@ static void term_size(void *ctx, int *cols, int *rows) {
 }
 static int term_key(void *ctx, int ms) {
     term *const t = (term *)ctx;
-    int c = given_back(t);
-    if (c != KEY_NONE) return c;
-    for (;;) {
-        const int sig = A_GET(&t->sh->fam->sig);
+    int c;
+    while ((c = other_key(t)) == KEY_NONE) {
         struct pollfd p;
         uint8_t b;
         ptrdiff_t n;
-        if (sig == T_INT) return A_SET(&t->sh->fam->sig, 0), 3;
-        if (sig == T_HUP) return KEY_END;
         if (g_resized) return g_resized = 0, KEY_NONE;
         p.fd = 0, p.events = POLLIN, p.revents = 0;
         c = poll(&p, 1, ms < 0 ? 250 : ms); /* a signal just before it is seen then */
@@ -272,6 +278,7 @@ static int term_key(void *ctx, int ms) {
         if (n == 1) return b;
         if (!n || (errno != EINTR && errno != EAGAIN)) return KEY_END;
     }
+    return c;
 }
 #endif
 static ash_edit *term_new(term *t, ash_shell *sh) {
@@ -288,17 +295,17 @@ static ash_edit *term_new(term *t, ash_shell *sh) {
 /* ------------------------------------------------------------------ --bench */
 
 /* the best of three. count: what one run does; 0: how long it takes is the answer */
-static double run_trial(ash_shell *sh, const char *text, double count, int *bad) {
-    double best = 0;
+static int64_t run_trial(ash_shell *sh, const char *text, double count, int *bad) {
+    int64_t best = INT64_MAX;
     int i;
     for (i = 0; i < 3 && !*bad; i++) {
         const int64_t t0 = ash_i_mono();
-        const int r = ash_eval(sh, text, ASH_NTS);
-        const double s = (double)(ash_i_mono() - t0) / 1e9;
-        if (r) *bad = 1;
-        if (s > 0 && (count ? count : 1e-6) / s > best) best = (count ? count : 1e-6) / s;
+        int64_t t;
+        *bad = ash_eval(sh, text, ASH_NTS) != 0;
+        t = ash_i_mono() - t0 + 1; /* never 0 */
+        best = MIN(best, t);
     }
-    return count ? best : 1 / (best + 1e-12);
+    return count ? (int64_t)(count * 1e9 / (double)best) : best / 1000;
 }
 static int bench(int json) {
     ASH_TABLE(char) T[] = /* name, script, unit */
@@ -330,15 +337,15 @@ static int bench(int json) {
     if (ash_open(&sh, NULL) || ash_set_io(sh, &io)) return 1;
     if (json) ash_i_fmt(&b, "{\"schema\":\"%s\",\"version\":\"%s\",\"bench\":{", ASH_SCHEMA, ASH_VERSION);
     for (i = 0; *name; name = unit + strlen(unit) + 1, i++) {
-        double v;
+        int64_t v;
         text = name + strlen(name) + 1, unit = text + strlen(text) + 1;
         if (i == TREE)
             bad |= ash_eval(sh, "d=$(mktemp -d)&&[ -d \"$d\" ]&&cd \"$d\"&&mkdir d{1..20}&&for i in {1..20};do for j in {1..25};do s=\"int f_$i$j(void) {\n    return $i * $j;\n}\n\";"
                             "printf \"$s$s$s$s\" >d$i/f$j.c;printf \"$s\" >d$i/test$j.c;done;done;"
                             "seq 10000|sed 's/.*/{\"id\":&,\"n\":&,\"user\":{\"name\":\"user &\",\"tags\":[\"a\",\"b\"]},\"ok\":true}/' >j;seq 100000|sed 's/.*\\(.\\)$/key\\1 &/' >a", ASH_NTS) != 0;
         v = run_trial(sh, text, i < TREE ? N[i] : 0, &bad);
-        if (i == TREE) us = (int64_t)v;
-        ash_i_fmt(&b, json ? "%s\"%s\":{\"value\":%l,\"unit\":\"%s\"}" : "%s%s: %l %s", json && i ? "," : "", name, (int64_t)v, unit);
+        if (i == TREE) us = v;
+        ash_i_fmt(&b, json ? "%s\"%s\":{\"value\":%l,\"unit\":\"%s\"}" : "%s%s: %l %s", json && i ? "," : "", name, v, unit);
         if (!json) ash_i_fmt(&b, i == TREE ? " (at most %d)\n" : "\n", GATE_US);
         m.out_n = m.err_n = 0;
     }
@@ -372,6 +379,13 @@ static int selftest(void) {
     return bad != 0;
 }
 
+static int complain(const char *s, const char *more) {
+    say(2, "acuens-sh: ", 11);
+    say(2, s, strlen(s));
+    say(2, more, strlen(more));
+    say(2, "\n", 1);
+    return 2;
+}
 static int run(int argc, char **argv) {
     ash_opts o;
     ash_shell *sh;
@@ -394,56 +408,44 @@ static int run(int argc, char **argv) {
     ash_opts_init(&o);
     o.arg0 = name;
     for (i = 1; i < argc && argv[i][0] == '-' && argv[i][1] == '-' && argv[i][2]; i++) {
-        const char *a = argv[i] + 2;
-        if (!strcmp(a, "version")) {
-            ASH_TABLE(char) V[] = "acuens-sh " ASH_VERSION "\n";
-            say(1, V, sizeof V - 1);
-            return 0;
+        ASH_TABLE(char) OPT[] = "version\0help\0selftest\0bench\0restricted\0exec-json\0login\0norc\0noprofile\0posix\0allow=\0max-steps=\0max-output=\0timeout=\0";
+        ASH_TABLE(char) V[] = "acuens-sh " ASH_VERSION "\n";
+        char *const a = argv[i] + 2, *v = a + strcspn(a, "=");
+        uint64_t *num = NULL;
+        v += *v != 0;
+        switch (ash_i_index(OPT, a, (size_t)(v - a))) {
+            case 0: say(1, V, sizeof V - 1); return 0;
+            case 1: say(1, USAGE, sizeof USAGE - 1); return 0;
+            case 2: return selftest();
+            case 3: return bench(argc > i + 1 && !strcmp(argv[i + 1], "--json"));
+            case 4: o.flags |= ASH_RESTRICTED; break;
+            case 5: json = 1; break;
+            case 6: how |= START_LOGIN; break;
+            case 7: how |= START_NORC; break;
+            case 8: how |= START_NOPROFILE; break;
+            case 9: break;
+            case 10:
+                for (p = v; p && n < 64;) {
+                    char *c = strchr(p, ',');
+                    if (c) *c++ = 0;
+                    if (*p) allow[n++] = p;
+                    p = c;
+                }
+                break;
+            case 11: num = &o.max_steps; break;
+            case 12: num = &most; break;
+            case 13: num = &ms; break;
+            default: return complain("no such option, see --help: ", a - 2);
         }
-        if (!strcmp(a, "help")) {
-            say(1, USAGE, sizeof USAGE - 1);
-            return 0;
-        }
-        if (!strcmp(a, "selftest")) return selftest();
-        if (!strcmp(a, "bench")) return bench(argc > i + 1 && !strcmp(argv[i + 1], "--json"));
-        if (!strcmp(a, "restricted")) {
-            o.flags |= ASH_RESTRICTED;
-        } else if (!strncmp(a, "allow=", 6)) {
-            for (p = argv[i] + 8; p && n < 64;) {
-                char *c = strchr(p, ',');
-                if (c) *c++ = 0;
-                if (*p) allow[n++] = p;
-                p = c;
-            }
-        } else if (!strncmp(a, "max-steps=", 10)) {
-            if (!ash_i_size(a + 10, &o.max_steps)) return say(2, "acuens-sh: --max-steps: not a number\n", 37), 2;
-        } else if (!strcmp(a, "exec-json")) {
-            json = 1;
-        } else if (!strncmp(a, "max-output=", 11)) {
-            if (!ash_i_size(a + 11, &most)) return say(2, "acuens-sh: --max-output: not a number\n", 38), 2;
-        } else if (!strncmp(a, "timeout=", 8)) {
-            if (!ash_i_size(a + 8, &ms)) return say(2, "acuens-sh: --timeout: not a number\n", 35), 2;
-        } else if (!strcmp(a, "login")) {
-            how |= START_LOGIN;
-        } else if (!strcmp(a, "norc")) {
-            how |= START_NORC;
-        } else if (!strcmp(a, "noprofile")) {
-            how |= START_NOPROFILE;
-        } else if (strcmp(a, "posix")) {
-            ASH_TABLE(char) M[] = "acuens-sh: no such option, see --help: ";
-            say(2, M, sizeof M - 1);
-            say(2, argv[i], strlen(argv[i]));
-            say(2, "\n", 1);
-            return 2;
-        }
+        if (num && !ash_i_size(v, num)) return v[-1] = 0, complain(a - 2, ": not a number");
     }
     allow[n] = NULL;
     o.allow = allow;
-    if (ash_open(&sh, &o)) return say(2, "acuens-sh: out of memory\n", 25), 2;
+    if (ash_open(&sh, &o)) return complain("out of memory", "");
     sh->fam->owner = 1, sh->fam->start = how;
     if (json) x = ash_i_exec_new(sh, (size_t)MIN(most, ASH_EXEC_OUTPUT_MOST), (int64_t)MIN(ms, INT64_MAX));
     else if (sh->fd[0] && IS_TTY(sh->fd[0])) edit = term_new(&t, sh);
-    if (json && !x) return ash_close(sh), say(2, "acuens-sh: out of memory\n", 25), 2;
+    if (json && !x) return ash_close(sh), complain("out of memory", "");
     g_shell = sh;
     catch_signals();
     ash_i_block_pipe_signal(saved, 1);
@@ -464,6 +466,9 @@ static int run(int argc, char **argv) {
     if (edit) { /* whatever was done to it last */
         restore(&t);
         if (own) ash_i_file_unref(t.out), ash_i_edit_free(edit);
+#if ASH_WIN
+        ash_i_bfree(&t.in);
+#endif
     }
 #if !ASH_WIN
     i = x ? 0 : ash_i_signo(sh->fam->ended_by);

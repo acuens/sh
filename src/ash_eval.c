@@ -365,7 +365,7 @@ int ash_i_wait_job(ash_shell *sh, ash_job *j) {
     while (!j->done) {
         const int sig = A_GET(&sh->fam->sig);
         if ((st = ash_i_stopped(sh)) != 0) break;
-        if (sig && !sh->in_trap) {
+        if (sig && !ash_i_deaf(sh)) {
             st = 128 + ash_i_signo(sig);
             break;
         }
@@ -1070,9 +1070,10 @@ int ash_i_run_trap(ash_shell *sh, int t) {
 
 void ash_i_signals(ash_shell *sh) {
     const int t = A_GET(&sh->fam->sig);
-    if (!t || !sh->top || sh->in_trap) return;
+    if (!t || !sh->top || ash_i_deaf(sh)) return;
     A_SET(&sh->fam->sig, 0);
     if (sh->trap[t]) {
+        if (sh->seen && t <= T_TERM) sh->seen = 1;
         if (*sh->trap[t]) ash_i_run_trap(sh, t);
         return;
     }
@@ -1240,10 +1241,13 @@ int ash_i_finish(ash_shell *sh, int wait) {
         if (sh->trap[T_EXIT] && !sh->stop && !ash_i_token_why(sh->tok)) {
             sh->jump = J_NONE;
             sh->cond = 0;
+            sh->seen = ~A_GET(&sh->fam->sigs);
             if (ash_i_run_trap(sh, T_EXIT)) st = sh->status;
+            wait &= sh->seen < 1;
+            sh->seen = 0;
         }
     }
-    for (j = sh->fam->ended_by ? NULL : sh->jobs; wait && j; j = j->next) { /* threads end with the process; programs do not */
+    for (j = wait && !sh->fam->ended_by ? sh->jobs : NULL; j; j = j->next) { /* threads end with the process; programs do not */
         ash_i_lock(&j->m);
         while (!j->done && !j->external && !ash_i_stopped(sh)) ash_i_wait(&j->c, &j->m);
         ash_i_unlock(&j->m);

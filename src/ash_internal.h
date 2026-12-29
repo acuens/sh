@@ -122,16 +122,23 @@ int ash_i_int(const char *s, int64_t *v);              /* a whole decimal number
 int ash_i_size(const char *s, uint64_t *v);            /* a number with an optional k M G ...: 1, else 0 */
 int ash_i_duration(const char *s, int64_t *ns);        /* 1.5, 2m, 3h: 1, else 0 */
 int ash_i_isname(const char *s, size_t n);
+int ash_i_splits(const char *ifs, char c); /* c is in $IFS; 2: as a blank */
 #define IS_DIGIT(c) ((unsigned)(c) - '0' < 10u)
 #define IS_LOWER(c) ((unsigned)(c) - 'a' < 26u)
 #define IS_UPPER(c) ((unsigned)(c) - 'A' < 26u)
 #define IS_ALPHA(c) (((unsigned)(c) | 32u) - 'a' < 26u)
 #define IS_ALNUM(c) (IS_ALPHA(c) || IS_DIGIT(c))
 #define IS_NAME1(c) (IS_ALPHA(c) || (c) == '_')
-#define IS_NAME(c) (IS_ALNUM(c) || (c) == '_')
-#define IS_SPACE(c) ((c) == ' ' || (unsigned)(c) - 9u < 5u)
-#define TO_LOWER(c) (IS_UPPER(c) ? (c) + 32 : (c))
-#define TO_UPPER(c) (IS_LOWER(c) ? (c) - 32 : (c))
+#define SPACE_HERE(c) ((c) == ' ' || (unsigned)(c) - 9u < 5u) /* for every byte of what is read; else functions do */
+#define UPPER_HERE(c) (IS_LOWER(c) ? (c) - 32 : (c))
+#define IS_NAME(c) ash_i_in_name((unsigned)(c))
+#define IS_SPACE(c) ash_i_is_space((unsigned)(c))
+#define TO_LOWER(c) ash_i_down(c)
+#define TO_UPPER(c) ash_i_up(c)
+int ash_i_in_name(unsigned c);
+int ash_i_is_space(unsigned c);
+int ash_i_down(int c);
+int ash_i_up(int c);
 
 void ash_i_civil(int64_t days, int *y, int *m, int *d);
 int64_t ash_i_days(int64_t y, int m, int d);
@@ -207,7 +214,7 @@ typedef struct ash_file {
     ash_cond c;
     uint8_t part[4]; /* Windows, a terminal: the beginning of a character */
     uint8_t part_n;
-    uint8_t quiet; /* Windows, a terminal: `how` of ash_i_quiet */
+    uint8_t rest; /* Windows, a console: of the line that was read there is more */
 } ash_file;
 
 #define IS_TTY(f) A_GET(&(f)->tty) /* without the lock; so is kind */
@@ -429,6 +436,9 @@ typedef struct ash_host_bi {
 /* blocked in a read that only another thread can end (Windows) */
 typedef struct ash_blocked {
     void *what; /* Windows: the thread; else the name of what is being opened */
+    ash_os tty; /* Windows: a console, or 0 */
+    int64_t until;
+    int32_t woken, over;
     ash_token *tok;
     struct ash_blocked *next;
 } ash_blocked;
@@ -451,6 +461,7 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     size_t max_expand, max_pipe, pipe_bytes;
     int32_t threads, hosting; /* hosting: how many are in a function of the host's, or wait for their turn there */
     int32_t sig;      /* a signal not yet looked at */
+    int32_t sigs;     /* how many there were */
     int32_t trapped, ignored; /* bits T_*: with a trap, with an empty one */
     int ended_by;     /* the signal that did, or 0 */
     int32_t job_seq, alias_seq;
@@ -469,12 +480,14 @@ struct ash_fam { /* one ash_open: the shell and all its subshells */
     int64_t t0;
     ash_buf path_key, path_val; /* the last programs found on PATH: name NUL path NUL ... */
     int32_t tty_taken; /* a terminal is changed by one at a time: a `read`, which found it as in `was`, the editor, the end of the program */
+    int32_t tty_please; /* the prompt waits for it and there is a signal: a `read` gives it back */
     uint64_t was[16];
 };
 
 enum { O_ERREXIT = 1, O_NOUNSET = 2, O_XTRACE = 4, O_PIPEFAIL = 8, O_NOGLOB = 16, O_NOEXEC = 32, O_NOCLOBBER = 64, O_ALLEXPORT = 128, O_VERBOSE = 256 };
 enum { S_NULLGLOB = 1, S_DOTGLOB = 2, S_FAILGLOB = 4, S_NOCASEGLOB = 8, S_NOCASEMATCH = 16, S_GLOBSTAR = 32, S_INHERIT = 64, S_LASTPIPE = 128, S_EXTGLOB = 256, S_ALIASES = 512, S_AUTOCD = 1024 };
 enum { J_NONE, J_BREAK, J_CONTINUE, J_RETURN, J_DISCARD /* the rest of this line */, J_EXIT };
+enum { IN_PROMPT = 16 };
 enum { T_EXIT, T_HUP, T_INT, T_QUIT, T_TERM, T_ERR, T_USR1, T_USR2, T_PIPE, T_COUNT };
 
 typedef struct ash_list { /* of words, NULL behind the last; in sh->mem */
@@ -506,6 +519,8 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int cond; /* in a condition: set -e does not apply */
     int stop; /* ASH_ERR_*: memory, a limit or ash_cancel ended it */
     unsigned spent; /* bytes gone through since the last step they made */
+    int64_t until; /* Windows: a line that is being typed ends then, or 0 */
+    int seen; /* while the trap on EXIT runs: ~fam->sigs when that began, it may run because of them; 1: there was a trapped one, no job is waited for */
     char *cwd;
     ash_params *par;
     ash_token *tok;
@@ -515,7 +530,7 @@ struct ash_shell { /* what is used most comes first: its offsets are short */
     int jump, jump_n;
     int top;   /* the shell of ash_open itself */
     int loops; /* loops around */
-    int in_trap;
+    int in_trap; /* how many are around; IN_PROMPT more: PS4 is expanded */
     int finished;
     int interactive;
     int pipe_n;
@@ -562,6 +577,7 @@ int ash_i_tick(ash_shell *sh, unsigned n); /* 0, or it is time to stop */
 int ash_i_spend(ash_shell *sh, size_t n);  /* the same for bytes, a step for each KiB; a signal that has a trap can wait */
 int ash_i_rest(ash_shell *sh);             /* between two commands: 1 when it is time to stop, and jump and status say so */
 int ash_i_stopped(const ash_shell *sh);    /* the exit status when cancelled, else 0 */
+int ash_i_deaf(const ash_shell *sh);       /* what fam->sig says has to wait */
 void ash_i_token_unref(ash_token *t);
 ash_token *ash_i_token(ash_token *up);
 void ash_i_token_stop(ash_fam *fam, ash_token *t, int why); /* and ends its programs */
@@ -886,9 +902,10 @@ int ash_i_os_null(ash_os *h);
 void ash_i_os_kind(ash_file *f); /* fills in seek, tty, pipe */
 int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got); /* what a pipe holds, left in it; E_NOTSUP on POSIX */
 int ash_i_os_fstat(ash_file *f, ash_stat *st);
-int ash_i_ready(ash_file *f); /* a read would not wait */
+int ash_i_ready(ash_file *f); /* 1: a read would not wait; -1 on Windows: a line is being typed */
 int ash_i_is_pipe(ash_file *f, ash_os *os); /* of the system, with nothing given back; no more can be */
 int ash_i_os_ready(ash_file *f);
+int ash_i_typed(const void *event); /* Windows: what a key of a console gives */
 /* A terminal for one `read` at a time, which gives it back whatever happens. how: 2 shows nothing of what is typed, | 1 has
  * it before a line is complete (Windows: only with 2); 0: as it was before; -4: that, and what was typed and not read is
  * gone, so that half a password does not turn up at the next prompt. 0 or E_*, then there is nothing to give back; E_BUSY:

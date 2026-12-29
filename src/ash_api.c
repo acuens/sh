@@ -49,6 +49,11 @@ int ash_i_defaults(ash_shell *sh) {
     sh->shopts |= S_ALIASES; /* as POSIX has it, and dash; Bash in a terminal only */
     return ash_i_set_quiet(sh, "IFS", " \t\n", 0) | ash_i_set_quiet(sh, "OPTIND", "1", 0) | ash_i_set_quiet(sh, "PS4", "+ ", 0);
 }
+static int give(ash_shell *sh, const char *name, ash_buf *b, int flags) {
+    const int e = ash_i_set_quiet(sh, name, ash_i_str(b), flags);
+    b->n = 0;
+    return e;
+}
 static int variables(ash_shell *sh) {
     ASH_TABLE(char) DYN[] = "RANDOM\0SECONDS\0LINENO\0EPOCHSECONDS\0BASH_SUBSHELL\0";
     ASH_TABLE(char) VER[] = "3\0" "2\0" "57\0" "1\0acuens\0acuens-sh\0";
@@ -60,30 +65,26 @@ static int variables(ash_shell *sh) {
     ash_stat x, y;
     if (s) ash_i_int(s, &level);
     ash_i_puti(&b, level < 0 || level > 1000 ? 1 : level + 1);
-    e |= ash_i_set_quiet(sh, "SHLVL", ash_i_str(&b), V_EXPORT);
-    b.n = 0;
+    e |= give(sh, "SHLVL", &b, V_EXPORT);
     ash_i_puti(&b, ash_i_getpid(1));
-    e |= ash_i_set_quiet(sh, "PPID", ash_i_str(&b), 0);
-    b.n = 0;
+    e |= give(sh, "PPID", &b, 0);
     ash_i_puti(&b, ash_i_getpid(2));
-    e |= ash_i_set_quiet(sh, "UID", ash_i_str(&b), 0) | ash_i_set_quiet(sh, "EUID", ash_i_str(&b), 0);
+    e |= ash_i_set_quiet(sh, "UID", ash_i_str(&b), 0) | give(sh, "EUID", &b, 0);
     e |= ash_i_set_quiet(sh, "BASH_VERSION", "3.2.57(1)-acuens", 0);
     for (s = VER; *s; s += strlen(s) + 1) e |= ash_i_set_at(sh, "BASH_VERSINFO", i++, s);
     e |= ash_i_set_quiet(sh, "ACUENS_SH", ASH_VERSION, 0);
 #if ASH_WIN
     e |= ash_i_set_quiet(sh, "OSTYPE", "msys", 0);
     if (!ash_i_get(sh, "HOME") && (s = ash_i_get(sh, "USERPROFILE")) != NULL) {
-        b.n = 0;
-        if (!ash_i_absolute(sh, s, &b)) e |= ash_i_set_quiet(sh, "HOME", ash_i_str(&b), V_EXPORT);
+        if (!ash_i_absolute(sh, s, &b)) e |= give(sh, "HOME", &b, V_EXPORT);
     }
 #elif defined(__APPLE__)
     e |= ash_i_set_quiet(sh, "OSTYPE", "darwin", 0);
 #else
     e |= ash_i_set_quiet(sh, "OSTYPE", "linux-gnu", 0);
 #endif
-    b.n = 0;
     ash_i_uname('m', &b);
-    e |= ash_i_set_quiet(sh, "HOSTTYPE", ash_i_str(&b), 0);
+    e |= give(sh, "HOSTTYPE", &b, 0);
     s = ash_i_get(sh, "PWD"); /* the way it was reached, when it is the same place */
     if (!ASH_WIN && s && *s == '/' && !strstr(s, "/.") && !(sh->fam->flags & ASH_SANDBOX) && !ash_i_stat(sh, s, 1, &x) && !ash_i_stat(sh, sh->cwd, 1, &y) && x.dev == y.dev && x.ino == y.ino) {
         char *d = ash_i_dup(s, strlen(s));
@@ -155,12 +156,7 @@ int ash_open(ash_shell **out, const ash_opts *o) {
     }
     if (!e && n) {
         if (!(fam->allow = (char **)ash_i_zalloc((n + 1) * sizeof *fam->allow))) e = 1;
-        while (!e && n--) e = !(fam->allow[n] = ash_i_dup(o->allow[n], strlen(o->allow[n])));
-        if (e && fam->allow) { /* only the end is filled in */
-            for (; o->allow[n]; n++) ash_i_free(fam->allow[n]);
-            ash_i_free(fam->allow);
-            fam->allow = NULL;
-        }
+        for (n = 0; !e && o->allow[n]; n++) e = !(fam->allow[n] = ash_i_dup(o->allow[n], strlen(o->allow[n])));
     }
     if (!e) {
         const char *const *env = o->env;
@@ -297,7 +293,9 @@ void ash_cancel(ash_shell *sh) {
     if (sh) ash_i_token_stop(sh->fam, sh->tok, 143);
 }
 void ash_i_signal(ash_shell *sh, int t) {
-    if (!(A_GET(&sh->fam->ignored) >> t & 1)) A_SET(&sh->fam->sig, t);
+    if (A_GET(&sh->fam->ignored) >> t & 1) return;
+    A_INC(&sh->fam->sigs); /* first: who sees the signal knows that it is a new one */
+    A_SET(&sh->fam->sig, t);
 }
 
 int ash_set_args(ash_shell *sh, int argc, const char *const *argv) {

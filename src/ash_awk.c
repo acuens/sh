@@ -575,7 +575,7 @@ static size_t cut(awk *a, const str *t, val *fs, val *to) {
     for (; t->n; s = q) {
         const char *p;
         if (one == ' ')
-            while (s < e && IS_SPACE(*s)) s++;
+            while (s < e && SPACE_HERE(*s)) s++;
         if (s == e && (one == ' ' || !one)) break;
         p = s;
         if (one < 0) {
@@ -590,7 +590,7 @@ static size_t cut(awk *a, const str *t, val *fs, val *to) {
             ash_i_char(&p, e);
             q = p;
         } else {
-            while (p < e && (one == ' ' ? !IS_SPACE(*p) : *p != (char)one && !(lines && *p == '\n'))) p++;
+            while (p < e && (one == ' ' ? !SPACE_HERE(*p) : *p != (char)one && !(lines && *p == '\n'))) p++;
             q = p + (one != ' ');
         }
         n++;

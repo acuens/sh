@@ -229,6 +229,26 @@ def signals():
     time.sleep(0.2)
     p.send_signal(signal.SIGTERM)
     check(p.communicate(timeout=20)[0] == b"" and p.returncode == -signal.SIGTERM and time.time() - t < 3, "TERM ends one that waits for a job: %r" % p.returncode)
+    # what the shell does at its end hears a signal that comes then, and is not cut short by one that came before
+    for script, sig, st, out in (("trap 'echo go; sleep 99; echo never' EXIT", signal.SIGINT, -signal.SIGINT, ""),
+                                 ("trap 'echo go; sleep 99; echo never' EXIT", signal.SIGTERM, -signal.SIGTERM, ""),
+                                 ("trap 'echo go; sleep 99 & wait; echo never' EXIT", signal.SIGTERM, -signal.SIGTERM, ""),
+                                 ("trap 'echo go; while :; do :; done' EXIT", signal.SIGHUP, -signal.SIGHUP, ""),
+                                 ("trap 'echo go; x=$(sleep 99 | cat); echo never' EXIT", signal.SIGTERM, -signal.SIGTERM, ""),
+                                 ("trap 'echo go; sleep 99; exit 5' EXIT; trap 'echo T; exit 6' TERM", signal.SIGTERM, 6, "T\n"),
+                                 ("trap 'sleep 0.2; echo $(echo clean; sleep 0.2; echo up)' EXIT; echo go; sleep 99; echo never", signal.SIGTERM, -signal.SIGTERM, "clean up\n"),
+                                 ("trap 'trap - TERM; kill 0' EXIT; sleep 99 & /bin/sleep 99 & echo go; sleep 99", signal.SIGTERM, -signal.SIGTERM, ""),
+                                 ("trap 'exit 4' TERM; trap 'kill 0; echo never' EXIT; sleep 99 & echo go; sleep 99", signal.SIGTERM, 4, "")):
+        p, t = subprocess.Popen([CLI, "-c", script], stdout=subprocess.PIPE, cwd=WORK, start_new_session=True), time.time()
+        p.stdout.readline()
+        time.sleep(0.1)
+        p.send_signal(sig)
+        try:
+            out1 = p.communicate(timeout=10)[0].decode()
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            out1 = p.communicate()[0].decode() + "(it hangs)"
+        check(p.returncode == st and out1 == out and time.time() - t < 5, "%s, signal %d: %d %r" % (script, sig, p.returncode, out1))
     p = subprocess.Popen([CLI, "-c", "yes"], stdout=subprocess.PIPE, cwd=WORK)
     p.stdout.read(100)
     p.stdout.close()
@@ -496,12 +516,35 @@ def hidden():
     t = time.time()  # nor does it wait for a job that has not been asked
     got = on("trap : INT; \"$SELF\" -c \"printf 'k1 '; sleep 30 & wait; echo never\"; echo \"st $?\"; echo end", (rb"k1 ", "\x03"))
     check(b"st 130" in got and b" never " not in got and time.time() - t < 15, "sleep & wait, ^C: %r" % got[-300:])
+    # in what the shell does at its end, too
+    for script, keys, st in (("trap \"read -s -p 'k1 ' x; echo never\" EXIT", "\x03", 130),
+                             ("trap \"x=\\$(read -s -t 99 -p 'k1 ' y </dev/tty); echo never\" EXIT", "\x03", 130),
+                             ("trap \"read -s -n 99 -p 'k1 ' x; echo never\" EXIT; (sleep 1; kill -TERM $$) &", 0.1, 143),
+                             ("trap \"read -s -p 'k1 ' x; echo never\" EXIT; (sleep 1; kill -HUP $$) & exit 3", 0.1, 129)):
+        got = on("trap : INT; \"$SELF\" -c \"$S\"; echo \"st $?\"; mode; echo end", (rb"k1 ", KEY[:9]), (rb"", keys), S=script)
+        check(re.search(rb"k1 st %d mode 111 end " % st, got), "%s: %r" % (script, got[-300:]))
+    # a time that is over in the middle of a line, however long that is, and the line after it
+    for n, how in ((66, "-r -s -t 0.5"), (1, "-r -t 0.5"), (700, "-s -t 0.5"), (300, "-t 0.5"), (66, "-s -t 0.5 -d q"), (3, "-s -t 0.5 -n 9")):
+        got = on("read %s -p 'k1 ' x; s=$?; echo; echo \"st $s\"; mode; echo k2; read y; z=$x$y; echo \"<${#z}>\"; echo end" % how, (rb"k1 ", "K" * n), (rb"\sk2\s", "next\r"))
+        check(re.search(rb"st 142 mode 111 k2 .*<%d> end " % (n + 4), got), "read %s, %d keys: %r" % (how, n, got[-300:]))
+    # what is behind the end of one is the next one's
+    for n, how, line, more in ((1, "-s -d :", "a:defg\r", "a|defg"), (1, "-d :", "a:defg\r", "a|defg"), (1, "-s -d : -t 9", "a:\r", "a|"), (1, "-s -n 2", "abcd\r", "ab|cd"), (1, "-n 2 -t 9", "abcd\r", "ab|cd"),
+                               (0, "-s -d :", "\u00e9\U0001f600b:\u4e2d\r", "\u00e9\U0001f600b|\u4e2d")):
+        got = on("read %s -p 'k1 ' a; read -s b; echo; echo \"<$a|$b>\"; mode; echo end" % how, (rb"k1 ", line))
+        check(b"<%s> mode 111 end " % more.encode() in got, "read %s, then another: %r" % (how, got[-300:]))
+    for n, how in ((511, "-s"), (512, "-s"), (700, "-s"), (2000, "-s -t 9"), (700, "")):  # one Enter is enough, whatever it takes to read it
+        got = on("read %s -p 'k1 ' x; read -s -p 'k2 ' y; echo \"<${#x}|$y>\"; echo end" % how, (rb"k1 ", "L" * n + "\r"), (rb"k2 ", "next\r"))
+        check(b"<%d|next> end " % n in got, "read %s, %d keys: %r" % (how, n, got[-300:]))
+    got = on("read -t 9 -p 'k1 ' x; echo \"<$x>\"; echo end", (rb"k1 ", "seen"), (rb"seen", "\r"))
+    check(b"k1 seen <seen> end " in got, "read -t shows what is typed: %r" % got[-300:])
+    got = on("trap : INT; read -p 'k1 ' x; read -p 'k2 ' y; echo \"<$y>\"; echo end", (rb"k1 ", "\x03"), (rb"k2 ", "next\r"))
+    check(b"<next> end " in got, "the line after ^C: %r" % got[-300:])
     if WIN:
         return
     import termios
 
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # and when it is told to end, whoever reads
-        for script in ("read -s -p 'k1 ' x", BY_TRAP + "sleep 99", BY_TRAP + "sleep 0.5; read -s y"):
+        for script in ("read -s -p 'k1 ' x", "trap \"read -s -p 'k1 ' x; echo never\" EXIT", BY_TRAP + "sleep 99", BY_TRAP + "sleep 0.5; read -s y"):
             t = Pty([CLI, "-c", script], env, WORK)
             t.until(rb"k1 ")
             was = termios.tcgetattr(t.fd)[3]
@@ -512,7 +555,7 @@ def hidden():
             end = time.time() + 10
             while time.time() < end and not termios.tcgetattr(t.fd)[3] & termios.ECHO:
                 time.sleep(0.01)
-                if script != "read -s -p 'k1 ' x":
+                if BY_TRAP in script:
                     os.kill(t.pid, signal.SIGUSR1)  # it hears the last one only
             ok = check(not was & termios.ECHO and termios.tcgetattr(t.fd)[3] & termios.ECHO, "%s, signal %d: the terminal stays silent" % (script, sig))
             if not ok:
@@ -552,7 +595,19 @@ def shared():
                          ("read -s -n 99 -p k$((1))' ' x & sleep 0.3", [(rb"k1 ", KEY + "\r"), bye], 0),
                          ("read -s -p k$((1))' ' x & sleep 9", [(rb"k1 ", KEY[:9]), (rb"", "\x03"), (rb"", 0.5), (rb"", "\x03"), (rb"", 0.5), bye], 130),  # the first ends `sleep`
                          ("read -s -p k$((1))' ' x & sleep 0.3; kill %1; wait %1; echo \"w$?\"", [(rb"\sw143\s", ""), bye], 0),
-                         ("(trap \"read -s -p 'k$((1)) ' x </dev/tty\" EXIT; :) & (sleep 1.5; kill -HUP $$) & sleep 0.3", [(rb"k1 ", KEY[:9])], None)):
+                         ("(trap \"read -s -p 'k$((1)) ' x </dev/tty\" EXIT; :) & (sleep 1.5; kill -HUP $$) & sleep 0.3", [(rb"k1 ", KEY[:9])], None),
+                         # a job that reads where no signal ends it: ^C, or one that has a trap, takes the terminal back
+                         ("(trap \"read -s -p 'k$((1)) ' x </dev/tty\" EXIT; :) & sleep 0.3", [(rb"k1 ", 0.6), (rb"", KEY[:9]), (rb"", "\x03"), (rb"", 0.5), (rb"@ \s*$", "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0),
+                         ("trap 'exit 143' TERM; (trap \"read -s -n 99 -p 'k$((1)) ' x </dev/tty\" EXIT; :) & (sleep 1.5; kill -TERM $$) & sleep 0.3", [(rb"k1 ", KEY[:9])], 143),
+                         ("trap 'echo T$((1))' TERM; (trap \"read -s -p 'k$((1)) ' x </dev/tty\" EXIT; :) & (sleep 1.5; kill -TERM $$) & sleep 0.3", [(rb"k1 ", KEY[:9]), (rb"\sT1\s", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0),
+                         # nobody reads but the prompt: a trap on INT or TERM runs at once, any other when the line is complete, and HUP is the end
+                         ("trap 'echo I$((1))' INT; (sleep 0.8; kill -INT $$) &", [(p, "echo ab"), (rb"\sI1\s", ""), bye], 130),
+                         ("trap 'echo T$((1))' TERM; (sleep 0.8; kill -TERM $$) &", [(p, "echo ab"), (rb"\sT1\s", ""), bye], 130),
+                         ("trap 'echo U$((1))' USR1; (sleep 0.8; kill -USR1 $$) &", [(p, "echo ab"), (rb"", 1.2), (rb"", "cd$?\r"), (rb"\sU1\s", ""), (rb"\sabcd0\s", ""), bye], 0),
+                         ("trap 'echo H$((1))' HUP; (sleep 0.8; kill -HUP $$) &", [(p, "echo ab")], None),
+                         # so does the second `read`, when the first was too late for half a line
+                         ("trap 'echo T$((1))' TERM; (trap \"{ read -t 0.6 -p 'k$((0)) ' x; read -s -p 'k$((1)) ' y; } </dev/tty\" EXIT; :) & (sleep 2; kill -TERM $$) & sleep 1.2",
+                          [(rb"k0 ", "ab"), (rb"k1 ", KEY[:9]), (rb"\sT1\s", ""), (p, "echo we$((1))ll\r"), (rb"\swe1ll\s", ""), bye], 0)):
         got = on(run, (p, s + "\r"), *steps, S=s, **env)
         check(re.search(rb"st %s mode 111 end " % (rb"\d+" if st is None else b"%d" % st), got), "the editor and %s: %r" % (s, got[-400:]))
     with open(env["HISTFILE"], encoding="utf-8") as f:

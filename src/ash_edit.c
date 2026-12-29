@@ -1199,7 +1199,7 @@ static void paste(ash_edit *e) {
     int c;
     t.max = LINE_MOST;
     while (m < 6 && (c = byte(e, -1)) != KEY_END) {
-        if (c == KEY_NONE) continue;
+        if (c == KEY_NONE || c == 3) continue; /* a signal, which may come in the middle of the end */
         ash_i_putc(&t, c), n++;
         m = c == END[m] ? m + 1 : c == END[0];
     }
@@ -1662,7 +1662,11 @@ int ash_i_edit_line(ash_shell *sh, void *ctx, ash_buf *out, int more) {
         tell(e, r || more ? "\x1b[?2004l\r\n" : "\x1b[?2004lexit\r\n");
         e->t.raw(e->t.ctx, 0);
     }
-    if (r < 0) sh->status = 130;
+    if (r < 0) {
+        sh->status = 130;
+        ash_i_signals(sh);
+        if (sh->jump != J_EXIT) sh->jump = J_NONE;
+    }
     if (b->err) return out->err = b->err, 0;
     if (r <= 0) return r;
     hist_line(e, ash_i_str(b), b->n, more);

@@ -193,24 +193,24 @@ const char *ash_i_list_next(const char *p, const char **s, size_t *n) {
 }
 
 /* a name of /dev that a shell knows by itself: the kind of file, or -1; *fd for /dev/fd/N */
+#if ASH_WIN
+ASH_TABLE(char) DEV[] = "stdin\0stdout\0stderr\0null\0zero\0random\0urandom\0";
+#else
+ASH_TABLE(char) DEV[] = "stdin\0stdout\0stderr\0null\0"; /* the others are there */
+#endif
 static int dev_kind(const char *p, int *fd) {
+    int k;
     *fd = -1;
 #if ASH_WIN
     if ((TO_LOWER(p[0]) == 'n') && (TO_LOWER(p[1]) == 'u') && (TO_LOWER(p[2]) == 'l') && !p[3]) return F_NULL;
 #endif
     if (strncmp(p, "/dev/", 5)) return -1;
     p += 5;
-    if (!strcmp(p, "null")) return F_NULL;
-    if (!strcmp(p, "stdin")) *fd = 0;
-    else if (!strcmp(p, "stdout")) *fd = 1;
-    else if (!strcmp(p, "stderr")) *fd = 2;
-    else if (!strncmp(p, "fd/", 3) && IS_DIGIT(p[3]) && (!p[4] || (IS_DIGIT(p[4]) && !p[5]))) *fd = p[4] ? (p[3] - '0') * 10 + p[4] - '0' : p[3] - '0';
-    if (*fd >= 0) return F_OS;
-#if ASH_WIN
-    if (!strcmp(p, "zero")) return F_ZERO;
-    if (!strcmp(p, "urandom") || !strcmp(p, "random")) return F_RANDOM;
-#endif
-    return -1;
+    k = ash_i_index(DEV, p, strlen(p));
+    if (k > 2) return k == 3 ? F_NULL : k == 4 ? F_ZERO : F_RANDOM;
+    *fd = k;
+    if (!strncmp(p, "fd/", 3) && IS_DIGIT(p[3]) && (!p[4] || (IS_DIGIT(p[4]) && !p[5]))) *fd = p[4] ? (p[3] - '0') * 10 + p[4] - '0' : p[3] - '0';
+    return *fd >= 0 ? F_OS : -1;
 }
 
 static int open_dev(ash_shell *sh, const char *path, ash_file **f, int *e) {
@@ -304,6 +304,9 @@ static int werr(DWORD e) {
     return code_of(T, e);
 }
 
+static int last(void) { return werr(GetLastError()); }
+static int a_dir(const char *s) { return IS_SEP(s[strlen(s) - 1]); } /* a name that ends like one */
+
 /* UTF-8 to UTF-16, `front` characters free in front, in a or to be freed; NULL: *e says why */
 static WCHAR *widen(ash_arena *a, const char *s, size_t n, size_t front, int *e) {
     WCHAR *w;
@@ -394,13 +397,20 @@ static void fill_stat(ash_stat *st, const void *a, DWORD tag, const char *name) 
     st->nlink = 1;
     st->mtime = st->ctime = from_filetime(d.ftLastWriteTime), st->atime = from_filetime(d.ftLastAccessTime), st->btime = from_filetime(d.ftCreationTime);
 }
+static int open_w(const WCHAR *w, DWORD access, DWORD how, DWORD flags, HANDLE *h) {
+    *h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, how, flags, NULL);
+    return *h == INVALID_HANDLE_VALUE ? last() : 0;
+}
+static DWORD attributes(const WCHAR *w) { /* 0: none to be had */
+    const DWORD a = GetFileAttributesW(w);
+    return a == INVALID_FILE_ATTRIBUTES ? 0 : a;
+}
 /* what is there already, for anything but its data */
 static int open_there(ash_shell *sh, const char *path, DWORD access, DWORD flags, HANDLE *h) {
     int e;
     WCHAR *const w = wide_path(sh, path, NULL, &e);
     if (!w) return e;
-    *h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | flags, NULL);
-    e = *h == INVALID_HANDLE_VALUE ? werr(GetLastError()) : 0;
+    e = open_w(w, access, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | flags, h);
     ash_i_free(w);
     return e;
 }
@@ -409,7 +419,7 @@ static int stat_handle(HANDLE h, ash_stat *st, const char *name) {
     BY_HANDLE_FILE_INFORMATION i;
     FILE_ATTRIBUTE_TAG_INFO t;
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileInformationByHandle(h, &i)) return werr(GetLastError());
+    if (!GetFileInformationByHandle(h, &i)) return last();
     if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t)) t.ReparseTag = 0;
     memcpy(&d, &i, sizeof d); /* the same up to the times */
     d.nFileSizeHigh = i.nFileSizeHigh, d.nFileSizeLow = i.nFileSizeLow;
@@ -418,6 +428,10 @@ static int stat_handle(HANDLE h, ash_stat *st, const char *name) {
     return 0;
 }
 
+static void device(ash_stat *st, char type) {
+    memset(st, 0, sizeof *st);
+    st->type = type, st->mode = 0666, st->nlink = 1;
+}
 int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
     HANDLE h;
     WCHAR *w;
@@ -425,8 +439,7 @@ int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
     const int k = dev_kind(path, &fd);
     if (k >= 0) {
         if (fd >= 0) return sh->fd[fd < ASH_NFD ? fd : 0] && fd < ASH_NFD ? ash_i_os_fstat(sh->fd[fd], st) : E_NOENT;
-        memset(st, 0, sizeof *st);
-        st->type = 'c', st->mode = 0666, st->nlink = 1;
+        device(st, 'c');
         return 0;
     }
     e = open_there(sh, path, FILE_READ_ATTRIBUTES, follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT, &h);
@@ -435,19 +448,18 @@ int ash_i_stat(ash_shell *sh, const char *path, int follow, ash_stat *st) {
         CloseHandle(h);
     } else if ((e == E_ACCES || e == E_BUSY) && (w = wide_path(sh, path, NULL, &e)) != NULL) { /* it may be asked about all the same */
         WIN32_FILE_ATTRIBUTE_DATA d;
-        e = GetFileAttributesExW(w, GetFileExInfoStandard, &d) ? 0 : werr(GetLastError());
+        e = GetFileAttributesExW(w, GetFileExInfoStandard, &d) ? 0 : last();
         if (!e) fill_stat(st, &d, 0, path);
         ash_i_free(w);
     }
-    if (!e && st->type == 'f' && IS_SEP(path[strlen(path) - 1])) e = E_NOTDIR;
+    if (!e && st->type == 'f' && a_dir(path)) e = E_NOTDIR;
     return e;
 }
 
 int ash_i_os_fstat(ash_file *f, ash_stat *st) {
     int e = 0;
-    memset(st, 0, sizeof *st);
     ash_i_lock(&f->m);
-    st->type = f->kind == F_NULL || f->tty ? 'c' : 'p', st->mode = 0666, st->nlink = 1;
+    device(st, f->kind == F_NULL || f->tty ? 'c' : 'p');
     if (f->kind == F_OS && f->seek) e = stat_handle((HANDLE)f->os, st, "");
     ash_i_unlock(&f->m);
     return e;
@@ -520,7 +532,6 @@ void ash_i_dir_close(ash_dir *d) {
 }
 
 int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file **f) {
-    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const DWORD acc = (how & HOW_READ ? GENERIC_READ : 0) | (how & HOW_APPEND ? FILE_APPEND_DATA | SYNCHRONIZE : how & HOW_WRITE ? GENERIC_WRITE : 0);
     const DWORD disp = how & HOW_EXCL ? CREATE_NEW : how & HOW_CREATE ? (how & HOW_TRUNC ? CREATE_ALWAYS : OPEN_ALWAYS) : how & HOW_TRUNC ? TRUNCATE_EXISTING : OPEN_EXISTING;
     HANDLE h;
@@ -532,25 +543,20 @@ int ash_i_open(ash_shell *sh, const char *path, int how, unsigned mode, ash_file
     if (how & (HOW_WRITE | HOW_APPEND | HOW_CREATE | HOW_TRUNC) && held(sh)) return E_RESTRICTED;
     if (closed_off(sh)) return E_ACCES;
     if (!strcmp(path, "/dev/tty")) {
-        h = CreateFileW(how & HOW_WRITE ? L"CONOUT$" : L"CONIN$", GENERIC_READ | GENERIC_WRITE, share, NULL, OPEN_EXISTING, 0, NULL);
-        if (h == INVALID_HANDLE_VALUE) return E_NOENT;
+        if (open_w(how & HOW_WRITE ? L"CONOUT$" : L"CONIN$", GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING, 0, &h)) return E_NOENT;
         return (*f = ash_i_file_os(sh->fam, (ash_os)h, 1)) ? 0 : E_NOMEM;
     }
-    if (how & HOW_WRITE && *path && IS_SEP(path[strlen(path) - 1])) return E_ISDIR; /* before there is an empty file */
+    if (how & HOW_WRITE && *path && a_dir(path)) return E_ISDIR; /* before there is an empty file */
     if (!(w = wide_path(sh, path, NULL, &e))) return e;
     for (tries = 0;; tries++) { /* a virus scanner may hold a new file for a moment */
-        h = CreateFileW(w, acc, share, NULL, disp, FILE_ATTRIBUTE_NORMAL, NULL);
-        e = h == INVALID_HANDLE_VALUE ? werr(GetLastError()) : 0;
+        e = open_w(w, acc, disp, FILE_ATTRIBUTE_NORMAL, &h);
         if (e != E_BUSY || tries > 20) break;
         Sleep(10);
     }
-    if (e == E_ACCES) {
-        const DWORD a = GetFileAttributesW(w);
-        if (a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_DIRECTORY) e = E_ISDIR;
-    }
+    if (e == E_ACCES && attributes(w) & FILE_ATTRIBUTE_DIRECTORY) e = E_ISDIR;
     ash_i_free(w);
     if (e) return e;
-    if (IS_SEP(path[strlen(path) - 1])) {
+    if (a_dir(path)) {
         CloseHandle(h);
         return E_NOTDIR;
     }
@@ -574,7 +580,7 @@ static int new_symlink(ash_shell *sh, const WCHAR *w, const char *path, const ch
     else ash_i_puts(&b, target);
     if ((t = b.err ? NULL : widen(NULL, b.p, b.n, 0, &e)) != NULL) {
         backslashes(t);
-        e = CreateSymbolicLinkW(w, t, fl) ? 0 : werr(GetLastError());
+        e = CreateSymbolicLinkW(w, t, fl) ? 0 : last();
         ash_i_free(t);
     }
     ash_i_bfree(&b);
@@ -586,12 +592,11 @@ static int path_op(ash_shell *sh, int op, const char *path, const char *other, u
     int e = E_RESTRICTED, tries, ok = 0, dir;
     if (held(sh) || !(a = wide_path(sh, path, NULL, &e))) return e;
     if (other && op != U_SYMLINK && !(b = wide_path(sh, other, NULL, &e))) goto out;
-    at = GetFileAttributesW(a);
-    if (at == INVALID_FILE_ATTRIBUTES) at = 0; /* the call itself will say it */
+    at = attributes(a); /* none: the call itself will say it */
     dir = (at & FILE_ATTRIBUTE_DIRECTORY) != 0;
     if (op == U_SYMLINK) e = new_symlink(sh, a, path, other);
     else if (op == U_UNLINK && dir && !(at & FILE_ATTRIBUTE_REPARSE_POINT)) e = E_ISDIR; /* a link to a directory goes, a directory does not */
-    else if (at && !dir && (op == U_RMDIR || (op == U_RENAME && (IS_SEP(path[strlen(path) - 1]) || (*other && IS_SEP(other[strlen(other) - 1])))))) e = E_NOTDIR;
+    else if (at && !dir && (op == U_RMDIR || (op == U_RENAME && (a_dir(path) || (*other && a_dir(other)))))) e = E_NOTDIR;
     else for (tries = 0;; tries++) { /* a scanner or an indexer may hold it for a moment */
         if (op <= U_RMDIR) {
             if (at & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(a, at & ~(DWORD)FILE_ATTRIBUTE_READONLY);
@@ -605,15 +610,15 @@ static int path_op(ash_shell *sh, int op, const char *path, const char *other, u
         } else {
             ok = MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
         }
-        e = ok ? 0 : werr(GetLastError());
+        e = ok ? 0 : last();
         if (e != E_BUSY && !(e == E_ACCES && (tries < 3 || op == U_RENAME)) && !(e == E_NOTEMPTY && tries < 3)) break;
         if (e == E_ACCES && op == U_RENAME && !tries) {
-            const DWORD t = GetFileAttributesW(b);
-            if (t != INVALID_FILE_ATTRIBUTES && t & FILE_ATTRIBUTE_DIRECTORY && !RemoveDirectoryW(b) && GetLastError() == ERROR_DIR_NOT_EMPTY) { /* an empty one is replaced */
+            const DWORD t = attributes(b);
+            if (t & FILE_ATTRIBUTE_DIRECTORY && !RemoveDirectoryW(b) && GetLastError() == ERROR_DIR_NOT_EMPTY) { /* an empty one is replaced */
                 e = E_NOTEMPTY;
                 break;
             }
-            if (t != INVALID_FILE_ATTRIBUTES && !(t & FILE_ATTRIBUTE_DIRECTORY) && t & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(b, t & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+            if (!(t & FILE_ATTRIBUTE_DIRECTORY) && t & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(b, t & ~(DWORD)FILE_ATTRIBUTE_READONLY);
         }
         if (tries > 22) break;
         Sleep(tries < 5 ? 2 : 20);
@@ -664,7 +669,7 @@ int ash_i_utimes(ash_shell *sh, const char *path, int64_t at, int64_t mt) {
     FILETIME a = to_filetime(at == INT64_MIN ? 0 : at), m = to_filetime(mt == INT64_MIN ? 0 : mt);
     if (held(sh)) return E_RESTRICTED;
     if ((e = open_there(sh, path, FILE_WRITE_ATTRIBUTES, 0, &h)) != 0) return e;
-    if (!SetFileTime(h, NULL, at == INT64_MIN ? NULL : &a, mt == INT64_MIN ? NULL : &m)) e = werr(GetLastError());
+    if (!SetFileTime(h, NULL, at == INT64_MIN ? NULL : &a, mt == INT64_MIN ? NULL : &m)) e = last();
     CloseHandle(h);
     return e;
 }
@@ -722,56 +727,82 @@ int ash_i_os_seek(ash_os h, int64_t off, int whence, int64_t *at) {
 }
 int ash_i_os_pipe(ash_os *r, ash_os *w) {
     HANDLE a, b;
-    if (!CreatePipe(&a, &b, NULL, 65536)) return werr(GetLastError());
+    if (!CreatePipe(&a, &b, NULL, 65536)) return last();
     *r = (ash_os)a, *w = (ash_os)b;
     return 0;
 }
 int ash_i_os_null(ash_os *h) {
-    HANDLE x = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (x == INVALID_HANDLE_VALUE) return werr(GetLastError());
+    HANDLE x;
+    const int e = open_w(L"NUL", GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING, 0, &x);
     *h = (ash_os)x;
-    return 0;
+    return e;
 }
 int ash_i_os_peek(ash_os h, void *p, size_t n, size_t *got) {
     DWORD k = 0;
-    if (!PeekNamedPipe((HANDLE)h, p, (DWORD)n, &k, NULL, NULL)) return werr(GetLastError());
+    if (!PeekNamedPipe((HANDLE)h, p, (DWORD)n, &k, NULL, NULL)) return last();
     *got = k;
     return 0;
 }
 
-static int read_console(ash_file *f, char *p, size_t n, size_t *got) {
-    WCHAR w[512];
-    DWORD k = 0;
-    const DWORD want = n / 3 < COUNT(w) ? (DWORD)(n / 3) : (DWORD)COUNT(w);
+static int read_console(ash_file *f, const ash_blocked *b, char *p, size_t n, size_t *got) {
+    WCHAR w[513];
+    DWORD k = 0, j = 0;
+    const DWORD want = (DWORD)MIN((n - (n > 3)) / 3, 512); /* four bytes: one that is in two halves */
+    CONSOLE_READCONSOLE_CONTROL c = {sizeof c, 0, 1u << 30, 0}; /* wake: ^^ ends a line, too */
     if (!want) return E_INVAL;
     SetLastError(0);
-    if (!ReadConsoleW((HANDLE)f->os, w, want, &k, NULL)) return werr(GetLastError());
+    if (!ReadConsoleW((HANDLE)f->os, w, want, &k, &c)) return last();
     if (!k && GetLastError() == ERROR_OPERATION_ABORTED) return E_INTR; /* Ctrl-C */
-    if (k && w[0] == 26) k = 0;                                         /* Ctrl-Z in front of a line */
+    f->rest = k == want && w[k - 1] != '\n' && w[k - 1] != 30;
+    if (k && w[k - 1] == 30 && (want > 1 || A_GET(&b->woken)) && !--k) return E_INTR; /* one key: it may be meant */
+    if (k == want && n > 3 && (w[k - 1] & 0xfc00) == 0xd800 && ReadConsoleW((HANDLE)f->os, w + k, 1, &j, NULL)) k += j; /* the other half */
+    if (k && w[0] == 26) k = 0; /* Ctrl-Z in front of a line */
     *got = k ? (size_t)WideCharToMultiByte(CP_UTF8, 0, w, (int)k, p, (int)n, NULL, NULL) : 0;
     return 0;
 }
 
 static HANDLE this_thread(void) { return OpenThread(THREAD_TERMINATE, FALSE, GetCurrentThreadId()); }
-static void wake(const ash_blocked *b) { CancelSynchronousIo((HANDLE)b->what); }
+/* A console goes on with a line that is given up, behind the back, and takes the next one for it. A key that ends it does not. */
+static void wake(ash_blocked *b) {
+    static const INPUT_RECORD R = {KEY_EVENT, {{TRUE, 1, 0, 0, {30}, 0}}};
+    DWORD n;
+    if (!b->tty) {
+        CancelSynchronousIo((HANDLE)b->what);
+    } else if (!A_SWAP(&b->woken, 1)) {
+        WriteConsoleInputW((HANDLE)b->tty, &R, 1, &n);
+    }
+}
+static DWORD WINAPI too_late(void *p) { /* ends a line that is still being typed then */
+    ash_blocked *const b = (ash_blocked *)p;
+    while (!A_GET(&b->over)) {
+        if (ash_i_mono() >= b->until) wake(b);
+        nap(1000000);
+    }
+    return 0;
+}
 int ash_i_os_read(ash_shell *sh, ash_file *f, void *p, size_t n, size_t *got) {
     ash_blocked b;
+    HANDLE t = NULL;
     DWORD k = 0, have = 0;
-    int e = 0;
+    int e = 0, at_once;
     *got = 0;
     if (n > 1u << 30) n = 1u << 30;
-    if (f->seek || (f->pipe && PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &have, NULL) && have)) {
-        if (!ReadFile((HANDLE)f->os, p, (DWORD)n, &k, NULL)) e = werr(GetLastError());
-        *got = k;
-        return e == E_PIPE ? 0 : e;
-    }
-    hold(sh, &b, this_thread());
-    if (ash_i_stopped(sh)) e = E_INTR;
+    at_once = f->seek || (f->pipe && PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &have, NULL) && have);
+    b.tty = f->tty ? f->os : 0, b.until = sh->until, b.woken = b.over = 0;
+    if (!at_once) hold(sh, &b, this_thread());
+    if (!at_once && ash_i_stopped(sh)) e = E_INTR;
+    else if (b.until && ash_i_os_ready(f) < 1 && !(t = CreateThread(NULL, 65536, too_late, &b, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL))) e = E_AGAIN;
     else if (f->tty)
-        for (e = read_console(f, (char *)p, n, got); e == E_INTR && k < 100 && !ash_i_stopped(sh); k++) nap(1000000); /* the thread that hears of a ^C comes later */
+        for (e = read_console(f, &b, (char *)p, n, got); e == E_INTR && k < 100 && !A_GET(&b.woken) && !ash_i_sleep(sh, 1000000); k++) {
+        } /* the thread that hears of a ^C comes later */
     else if (ReadFile((HANDLE)f->os, p, (DWORD)n, &k, NULL)) *got = k;
-    else e = werr(GetLastError());
-    CloseHandle(let_go(sh, &b));
+    else e = last();
+    if (!at_once) CloseHandle(let_go(sh, &b));
+    if (t) {
+        A_SET(&b.over, 1);
+        WaitForSingleObject(t, INFINITE);
+        CloseHandle(t);
+    }
     return e == E_PIPE ? 0 : e;
 }
 
@@ -796,7 +827,7 @@ static int write_console(ash_file *f, const char *p, size_t n) { /* whatever cod
         f->part_n = (uint8_t)(k - cut);
         memcpy(f->part, t + cut, k - cut);
         c = cut ? MultiByteToWideChar(CP_UTF8, 0, t, (int)cut, w, (int)COUNT(w)) : 0;
-        if (c && !WriteConsoleW((HANDLE)f->os, w, (DWORD)c, &done, NULL)) return werr(GetLastError());
+        if (c && !WriteConsoleW((HANDLE)f->os, w, (DWORD)c, &done, NULL)) return last();
     }
     return 0;
 }
@@ -810,11 +841,12 @@ int ash_i_os_write(ash_shell *sh, ash_file *f, const void *data, size_t n) {
         ash_i_unlock(&f->m);
         return e;
     }
+    b.tty = 0;
     if (f->pipe) hold(sh, &b, this_thread());
     while (n && !e) {
         DWORD k = 0;
         if (f->pipe && ash_i_stopped(sh)) e = E_INTR;
-        else if (!WriteFile((HANDLE)f->os, p, n > 1u << 30 ? 1u << 30 : (DWORD)n, &k, NULL)) e = werr(GetLastError());
+        else if (!WriteFile((HANDLE)f->os, p, n > 1u << 30 ? 1u << 30 : (DWORD)n, &k, NULL)) e = last();
         else if (!k) e = E_NOSPC;
         p += k, n -= k;
     }
@@ -995,14 +1027,14 @@ int ash_i_spawn(ash_shell *sh, const char *exe, char **argv, char **env, ash_fil
         si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)ash_i_anew(mem, size);
         if (!si.lpAttributeList) e = E_NOMEM;
         else if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) ||
-                 (nu && !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, uniq, (size_t)nu * sizeof *uniq, NULL, NULL))) e = werr(GetLastError());
+                 (nu && !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, uniq, (size_t)nu * sizeof *uniq, NULL, NULL))) e = last();
     }
     if (!e) {
         si.StartupInfo.cb = sizeof si;
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         si.StartupInfo.hStdInput = h[0], si.StartupInfo.hStdOutput = h[1], si.StartupInfo.hStdError = h[2];
         if (!GetConsoleCP()) flags |= CREATE_NO_WINDOW;
-        if (!CreateProcessW(wapp, wline, NULL, NULL, nu > 0, flags, wenv, wdir, &si.StartupInfo, &pi)) e = GetLastError() == ERROR_ELEVATION_REQUIRED ? E_ACCES : werr(GetLastError());
+        if (!CreateProcessW(wapp, wline, NULL, NULL, nu > 0, flags, wenv, wdir, &si.StartupInfo, &pi)) e = GetLastError() == ERROR_ELEVATION_REQUIRED ? E_ACCES : last();
         DeleteProcThreadAttributeList(si.lpAttributeList);
     }
     if (!e) {
@@ -1056,7 +1088,7 @@ int ash_i_kill_pid(int64_t pid, int sig) {
     int e = 0;
     if (!h) return pid > 0 && GetLastError() == ERROR_ACCESS_DENIED ? E_PERM : E_NOENT;
     if (WaitForSingleObject(h, 0) == WAIT_OBJECT_0) e = E_NOENT;
-    else if (sig && !TerminateProcess(h, (UINT)(128 + sig))) e = werr(GetLastError());
+    else if (sig && !TerminateProcess(h, (UINT)(128 + sig))) e = last();
     CloseHandle(h);
     return e;
 }
@@ -1274,7 +1306,7 @@ int ash_i_nproc(void) {
 int ash_i_login_name(ash_buf *b) {
     WCHAR w[257];
     DWORD n = COUNT(w);
-    if (!GetUserNameW(w, &n) || !n) return werr(GetLastError());
+    if (!GetUserNameW(w, &n) || !n) return last();
     narrow(b, w, -1);
     return b->err;
 }
@@ -1286,7 +1318,7 @@ int ash_i_program(ash_buf *b) {
         k = GetModuleFileNameW(NULL, w, n);
         if (k && k < n) narrow(b, w, (int)k);
         ash_i_free(w);
-        if (!k || k < n || n > 32768) return !k ? werr(GetLastError()) : b->err;
+        if (!k || k < n || n > 32768) return !k ? last() : b->err;
     }
 }
 size_t ash_i_exe_name(ash_shell *sh, const char *path, const ash_ent *e) {
@@ -1318,22 +1350,28 @@ int ash_i_quiet(ash_file *f, int how) {
     }
     while (how < 0 && PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n) && n) ReadConsoleInputW((HANDLE)f->os, r, n, &n);
     ok = SetConsoleMode((HANDLE)f->os, *was & ~(DWORD)(how & 2 ? how << 1 : 0));
-    f->quiet = (uint8_t)how;
     if (how <= 0 || !ok) A_SET(&fam->tty_taken, 0);
     return ok ? 0 : E_IO;
 }
+int ash_i_typed(const void *event) { /* a character, or 0. Alt and digits: when Alt goes up */
+    const INPUT_RECORD *const r = (const INPUT_RECORD *)event;
+    return r->EventType == KEY_EVENT && (r->Event.KeyEvent.bKeyDown || r->Event.KeyEvent.wVirtualKeyCode == VK_MENU) ? r->Event.KeyEvent.uChar.UnicodeChar : 0;
+}
 int ash_i_os_ready(ash_file *f) {
-    DWORD n = 0, i;
-    if (f->tty) { /* a mouse that moves is no input, nor is a key that goes up. A line that nobody sees being typed is there when it is complete */
-        INPUT_RECORD r[128];
-        PeekConsoleInputW((HANDLE)f->os, r, COUNT(r), &n);
-        for (i = 0; i < n; i++) {
-            const WCHAR c = r[i].Event.KeyEvent.uChar.UnicodeChar;
-            if (r[i].EventType == KEY_EVENT && r[i].Event.KeyEvent.bKeyDown && (f->quiet == 2 ? c == '\r' : c != 0)) return 1;
-        }
-        return n == COUNT(r);
-    }
-    return !PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &n, NULL) || n;
+    DWORD n = 0, mode = 0;
+    INPUT_RECORD *r;
+    WCHAR c;
+    int yes = 0;
+    if (!f->tty) return !PeekNamedPipe((HANDLE)f->os, NULL, 0, NULL, &n, NULL) || n;
+    /* a mouse that moves is no input, nor is a key that goes up. A line is there when it is complete, however long it is */
+    GetConsoleMode((HANDLE)f->os, &mode);
+    GetNumberOfConsoleInputEvents((HANDLE)f->os, &n);
+    if (!n || !(r = (INPUT_RECORD *)ash_i_alloc(n * sizeof *r))) return 0; /* no memory: it is asked again */
+    PeekConsoleInputW((HANDLE)f->os, r, n, &n);
+    while (n-- && yes < 1)
+        if ((c = (WCHAR)ash_i_typed(r + n)) != 0) yes = c == '\r' || !(mode & ENABLE_LINE_INPUT) ? 1 : -1;
+    ash_i_free(r);
+    return yes;
 }
 unsigned ash_i_umask(int set) {
     (void)set;
@@ -1347,7 +1385,7 @@ unsigned ash_i_umask(int set) {
 #define PIPE_BUF 512 /* what POSIX asks for at least */
 #endif
 
-static void wake(const ash_blocked *b) { /* somebody waits for the other end of a FIFO: here it is */
+static void wake(ash_blocked *b) { /* somebody waits for the other end of a FIFO: here it is */
     const char *const p = (const char *)b->what;
     struct stat s;
     const int fd = !stat(p, &s) && S_ISFIFO(s.st_mode) ? open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC) : -1;
@@ -2116,7 +2154,7 @@ int64_t ash_i_until(int64_t ns) {
 void ash_i_unblock(ash_fam *fam, ash_token *t) {
     int i;
     for (i = 0; i < 200; i++) { /* it may be on the list and not yet where it waits */
-        const ash_blocked *b;
+        ash_blocked *b;
         int any = 0;
         ash_i_lock(&fam->m);
         for (b = fam->blocked; b; b = b->next)

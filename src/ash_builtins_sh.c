@@ -479,30 +479,39 @@ FN(umask) {
 /* a moment more; 2: it is too late, -E_INTR: sh is stopped */
 static int linger(ash_shell *sh, int64_t until) {
     if (until && ash_i_mono() >= until) return 2;
-    return ash_i_sleep(sh, 2000000) ? -E_INTR : 0;
+    return ash_i_sleep(sh, 2000000) || A_GET(&sh->fam->tty_please) ? -E_INTR : 0;
 }
 /* Bytes up to delim (-1: none) or `max` of them (0: no limit) into b, and not one more taken from f: whoever reads it
  * next, another program even, goes on right behind. raw: 1 leaves \\ as it is; more: `how` for ash_i_quiet, twice.
  * 1: found; 0: the end came first; 2: too late; -E_*. */
 int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t until, int raw, ash_buf *b) {
-    const size_t console = ASH_WIN && IS_TTY(f) ? 3 : 0; /* what a character may take there */
+    const size_t console = ASH_WIN && IS_TTY(f) ? 4 : 0; /* what a character may take there */
     char t[4096];
-    int esc = 0, more = 1;
+    int esc = 0, more = 1, r;
     while (more) {
         size_t want = sizeof t, i, got = 0;
         ptrdiff_t n;
         ash_os os;
-        while ((until || raw > 3) && !ash_i_ready(f)) /* a console: Ctrl+C does not end a wait for one key, and one for a line that is given up takes the next line all the same */
-            if ((n = linger(sh, until)) != 0) return (int)n;
-        if (max && max < want) want = max | console;
+        /* nothing else ends a wait for one key; but a line is seen being typed only when it is read */
+        if (console && f->rest) {
+            if (until && ash_i_mono() >= until) return 2;
+        } else {
+            while ((raw > 1 || until) && (r = ash_i_ready(f)) < 1 && (!r || raw > 1))
+                if ((r = linger(sh, until)) != 0) return r;
+        }
+        if (console && raw > 5) want = console; /* what is behind it stays there, and Enter is not \r\n */
+        else if (max && max < want && !(console && until)) want = max | console;
         if (ash_i_is_pipe(f, &os)) {
             if (ash_i_os_peek(os, t, want, &got) || !got) got = 1, *t = (char)delim;
             for (want = 0; want < got && (uint8_t)t[want] != delim; want++) {
             }
             want += want < got;
         }
+        sh->until = until;
         n = ash_i_read(sh, f, t, want);
-        if (n <= 0) return (int)n;
+        sh->until = 0;
+        if (n <= 0) return n && (r = linger(sh, until)) ? r : (int)n;
+        if (ASH_WIN && raw > 5) f->rest = 0;
         if (ash_i_spend(sh, (size_t)n + 256)) return -E_INTR; /* it may be one byte at a time */
         for (i = 0; more && i < (size_t)n; i++) {
             char ch = t[i];
@@ -526,8 +535,8 @@ int ash_i_read_to(ash_shell *sh, ash_file *f, int delim, size_t max, int64_t unt
 }
 
 #define ESC(p) (!raw && *(p) == '\\' && (p)[1])
-#define WS(ch) (((ch) == ' ' || (ch) == '\t' || (ch) == '\n') && strchr(ifs, ch))
-#define SEP(ch) ((ch) && strchr(ifs, ch))
+#define WS(ch) (ash_i_splits(ifs, ch) > 1)
+#define SEP(ch) ash_i_splits(ifs, ch)
 FN(read) {
     ash_shell *const sh = c->sh;
     const char *ifs = ash_i_get(sh, "IFS");
@@ -547,9 +556,10 @@ FN(read) {
     for (i = 0; i < n; i++) is_name(c, c->argv[i]);
     if (arr) is_name(c, arr);
     if (fd < 0 || !(f = sh->fd[fd])) ash_i_fail(c, "%s: invalid file descriptor: %e", c->oa[4] ? c->oa[4] : "0", E_BADF);
-    if (c->oa[3] && !wait) return !ash_i_ready(f);
+    if (c->oa[3] && !wait) return ash_i_ready(f) < 1;
     if (wait) wait = ash_i_until(wait);
     how = !IS_TTY(f) ? 0 : (int)(o & 2) | (max || delim != '\n');
+    if (ASH_WIN && how == 1) how = 0;
     for (r = 0; how && (r = -ash_i_quiet(f, how)) == -E_BUSY && !(r = linger(sh, wait));) { /* another `read` has the terminal, or the editor */
     }
     if (!r) { /* from here on nothing leaves without giving it back */

@@ -234,7 +234,9 @@ ptrdiff_t ash_i_read(ash_shell *sh, ash_file *f, void *p, size_t n) {
     ash_i_unlock(&f->m);
     switch (e) {
         case F_OS:
+            s.rest = 0;
             e = ash_i_os_read(sh, &s, p, n, &got);
+            if (ASH_WIN) f->rest = s.rest;
             return e ? -e : (ptrdiff_t)got;
         case F_RING_R: return ring_read(sh, s.ring, p, n);
         case F_ZERO: memset(p, 0, n); return (ptrdiff_t)n;
@@ -313,7 +315,7 @@ int ash_i_ready(ash_file *f) {
     ash_i_lock(&f->m);
     if (f->mem.n > f->at) {
     } else if (f->kind == F_OS) {
-        r = f->seek || ash_i_os_ready(f);
+        r = f->seek ? 1 : ash_i_os_ready(f);
     } else if (f->kind == F_RING_R) {
         ash_i_lock(&f->ring->m);
         r = f->ring->n || f->ring->no_writer;
@@ -523,9 +525,15 @@ void ash_i_token_stop(ash_fam *fam, ash_token *t, int why) {
     ash_i_unblock(fam, t);
 }
 
+/* In a trap a signal waits that has one itself; whatever ends the shell does not, or nothing but a key ends a `read` there.
+ * The trap on EXIT runs to its end when that signal is why it runs, but the next one is heard, with a trap or without. */
+int ash_i_deaf(const ash_shell *sh) {
+    const int n = sh->in_trap;
+    return n >= IN_PROMPT || sh->seen == ~A_GET(&sh->fam->sigs) || (n > (sh->top && sh->seen) && A_GET(&sh->fam->trapped) >> A_GET(&sh->fam->sig) & 1);
+}
 int ash_i_stopped(const ash_shell *sh) {
     const int why = ash_i_token_why(sh->tok);
-    if (why || sh->in_trap) return why;
+    if (why || ash_i_deaf(sh)) return why;
     switch (A_GET(&sh->fam->sig)) {
         case T_HUP: return 129;
         case T_INT: return 130;

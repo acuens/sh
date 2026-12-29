@@ -9,13 +9,20 @@ All notable user-facing changes to this project are documented here.
   of the input, a timeout, ^C, `ash_cancel`, an error; also when a trap runs. A terminal that cannot be made silent is an
   error, and nothing is read from it. What was typed when `read` is interrupted is gone; it does not turn up at the next prompt.
   Such a `read` in a job and the prompt take turns: the job waits while a line is typed (`-t` counts), the prompt until the job
-  has its line. A signal ends the script and gives the terminal back also when a job reads in a trap; programs in the background go on.
+  has its line, or ^C or a signal with a trap comes. A signal ends the script and gives the terminal back also when a job reads in a trap;
+  programs in the background go on.
+- Fixed: **a signal was not heard while a trap ran**, so that ^C and `kill` could not end a script that hung in what it does on `EXIT`.
+  Now one that has no trap ends it there too, as in Bash, and one that has a trap runs it. The signal that ended the script does not
+  cut its `EXIT` trap short; a second one does.
 - Fixed: **`awk` took a letter behind a `\` in a pattern for the letter itself**, so that `sub(/\r$/, "")` made `heade` of
   `header`. `\t \r \n \f \v \a \b`, `\015` and `\x0d` are characters now, in brackets and outside, in `/.../` and in a string
   (`"\\r$"`), wherever a pattern goes: `~ !~ sub gsub match split FS RS -F`. `\b` was the edge of a word there and `\1` an
   error; a `\` that ends a pattern stands for itself.
 - Fixed: `read -n`, `-N` and `-d` on a terminal come back as soon as they have what they want, without Enter (on
-  Windows only with `-s`). There `-n` and `-N` said `Invalid argument`, and `-t` did not end once half a line was typed.
+  Windows only with `-s`). There `-n` and `-N` said `Invalid argument`, and `-t` did not end once part of a line was typed.
+- Fixed, on the console of Windows: what is typed behind the `:` of `read -d :` is there for the next `read`, Enter included; a line of
+  more than 512 characters for `read -s` needs Enter once, not twice; a character typed with Alt and digits, or an emoji, ends
+  `read -s -n 1`; the line after a `read` that `timeout` ended is not lost.
 - Fixed: ^C at a `read` on Windows let the script run its next command before it ended. A script that ^C or `kill` ends while it
   waits for a job of built-in commands does not wait for that job any more.
 

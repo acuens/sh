@@ -527,7 +527,7 @@ static int num_cmp(line a, line b, int units) {
 static int text_cmp(line a, line b, unsigned fold) {
     size_t i;
     int r = 0;
-    for (i = 0; fold && !r && i < MIN(a.n, b.n); i++) r = TO_UPPER((uint8_t)a.s[i]) - TO_UPPER((uint8_t)b.s[i]);
+    for (i = 0; fold && !r && i < MIN(a.n, b.n); i++) r = UPPER_HERE((uint8_t)a.s[i]) - UPPER_HERE((uint8_t)b.s[i]);
     return !fold ? bytes_cmp(a, b) : r ? r : (a.n > b.n) - (a.n < b.n);
 }
 static int line_cmp(const void *pa, const void *pb, void *ctx) {

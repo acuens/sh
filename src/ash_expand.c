@@ -484,6 +484,7 @@ static void field(ex *x, size_t n, ash_list *l) { /* the first n bytes of the te
     if (ash_i_add(sh, l, ash_i_adup(&sh->mem, ash_i_str(&x->t), n))) lost(x);
 }
 
+int ash_i_splits(const char *ifs, char c) { return !c || !strchr(ifs, c) ? 0 : c == ' ' || c == '\t' || c == '\n' ? 2 : 1; }
 static void fields(ex *x, ash_list *l) {
     const char *ifs = ash_i_get(x->sh, "IFS");
     char *const t = x->t.p, *const a = x->a.p;
@@ -492,8 +493,8 @@ static void fields(ex *x, ash_list *l) {
     if (!ifs) ifs = " \t\n";
     for (i = 0; i < x->t.n; i++) { /* o never overtakes i */
         const char c = t[i];
-        const int at = a[i];
-        if (at & (BRK | EMP) || !(at & SP && c && strchr(ifs, c))) {
+        const int at = a[i], by = at & SP ? ash_i_splits(ifs, c) : 0;
+        if (at & (BRK | EMP) || !by) {
             if (at & BRK) {
                 if (have) field(x, o, l);
                 have = pend = 0, o = 0;
@@ -502,7 +503,7 @@ static void fields(ex *x, ash_list *l) {
             if (!(at & EMP)) t[o] = c, a[o++] = (char)at;
             have = 1;
         } else {
-            const int ws = c == ' ' || c == '\t' || c == '\n';
+            const int ws = by > 1;
             if (have || (!ws && !pend)) field(x, o, l);
             if (have || !ws) pend = have && ws;
             have = 0, o = 0;
@@ -554,9 +555,9 @@ char *ash_i_expand_text(ash_shell *sh, const char *s) {
     ash_i_fmt(&t, "<<\1\n%s.\n\1\n", s); /* the full stop for a \ at its end */
     ash_i_parse_init(&p, sh, ash_i_str(&t), t.n, sh->line);
     sh->opts &= ~O_XTRACE;
-    sh->in_trap++; /* a signal waits until this is over: it would end the shell here, or run a trap that does */
+    sh->in_trap += IN_PROMPT; /* a signal waits until this is over: it would end the shell here, or run a trap that does */
     r = !t.err && ash_i_parse(&p, &g) > 0 ? sh->prog = g, ash_i_expand1(sh, g->root->re->w) : NULL;
-    sh->in_trap--;
+    sh->in_trap -= IN_PROMPT;
     sh->opts |= x;
     sh->prog = old;
     ash_i_prog_unref(g);
